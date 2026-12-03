@@ -48,12 +48,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lensstage.app.domain.MotionAnalysis
 import com.lensstage.app.domain.MotionType
-import com.lensstage.app.domain.Still
 import com.lensstage.app.state.ExportResult
 import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.StoryboardExporter
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.graphics.SpatialHoverStyle
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,7 +63,7 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class BoardMode { STILL, GUIDE, COMPARE, PROMPT, VIDEO }
+private enum class BoardMode { STILL, COMPARE, GUIDE, EXPORT, VIDEO }
 
 private suspend fun decodeBoundedBitmap(ctx: Context, path: String?, maxDim: Int = 1280): Bitmap? {
     if (path.isNullOrBlank()) return null
@@ -132,7 +133,6 @@ private fun CompareSplitView(
                 )
             }
 
-            // Center vertical divider line + draggable handle
             Box(
                 Modifier.offset { IntOffset((boxWidthPx * split - with(density) { 1.25.dp.toPx() }).roundToInt(), 0) }
                     .fillMaxHeight()
@@ -143,6 +143,7 @@ private fun CompareSplitView(
                 Modifier.align(Alignment.CenterStart)
                     .offset { IntOffset((boxWidthPx * split - with(density) { 18.dp.toPx() }).roundToInt(), 0) }
                     .size(36.dp)
+                    .spatialHoverEffect(SpatialHoverStyle.Highlight)
                     .clip(CircleShape)
                     .background(Color(0xEE101A1E))
                     .border(2.dp, GlassMint, CircleShape),
@@ -151,7 +152,6 @@ private fun CompareSplitView(
                 Text("↔", color = GlassMint, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
 
-            // Corner comparison labels
             Box(
                 Modifier.align(Alignment.TopStart)
                     .padding(10.dp)
@@ -278,7 +278,6 @@ private fun OfflineMotionPreview(
         ),
         label = "video-phase"
     )
-    // Ease-in-out progress across 5s
     val u = phase * phase * (3f - 2f * phase)
     val motionType = analysis?.primary ?: MotionType.STATIC
 
@@ -287,12 +286,8 @@ private fun OfflineMotionPreview(
         val tx: Float
         val ty: Float
         when (motionType) {
-            MotionType.DOLLY_IN -> {
-                sx = 1.0f + 0.16f * progress; tx = 0f; ty = 0f
-            }
-            MotionType.DOLLY_OUT -> {
-                sx = 1.16f - 0.16f * progress; tx = 0f; ty = 0f
-            }
+            MotionType.DOLLY_IN -> { sx = 1.0f + 0.16f * progress; tx = 0f; ty = 0f }
+            MotionType.DOLLY_OUT -> { sx = 1.16f - 0.16f * progress; tx = 0f; ty = 0f }
             MotionType.TRUCK_RIGHT, MotionType.ORBIT_RIGHT, MotionType.PAN_RIGHT -> {
                 sx = 1.12f; tx = (0.5f - progress) * 70f; ty = 0f
             }
@@ -305,9 +300,7 @@ private fun OfflineMotionPreview(
             MotionType.CRANE_DOWN, MotionType.TILT_DOWN -> {
                 sx = 1.12f; tx = 0f; ty = (0.5f - progress) * 48f
             }
-            MotionType.STATIC -> {
-                sx = 1.02f + 0.05f * progress; tx = 0f; ty = 0f
-            }
+            MotionType.STATIC -> { sx = 1.02f + 0.05f * progress; tx = 0f; ty = 0f }
         }
         scaleX = sx
         scaleY = sx
@@ -341,7 +334,6 @@ private fun OfflineMotionPreview(
                 )
             }
 
-            // Top-left motion tag & top-right offline badge
             Box(
                 Modifier.align(Alignment.TopStart)
                     .padding(10.dp)
@@ -368,7 +360,6 @@ private fun OfflineMotionPreview(
                 Text(badgeText, color = GlassPaper, fontSize = 12.sp, maxLines = 1)
             }
 
-            // Bottom 5s progress track & timecode
             Column(
                 Modifier.align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -381,7 +372,8 @@ private fun OfflineMotionPreview(
                         String.format(Locale.ROOT, "00:%04.1f / 00:05.0", phase * 5.0f),
                         color = GlassMint,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        style = MonoNumStyle
                     )
                     Text("24fps · 离线预览环回", color = GlassMuted, fontSize = 12.sp)
                 }
@@ -409,11 +401,12 @@ fun StoryboardPanel(slot: Int) {
     val ctx = LocalContext.current
     val nav = LocalSpatialNavigator.current
     val scope = rememberCoroutineScope()
-    // On a fresh app launch, restore successive neighbours after their placement anchor exists.
+
     LaunchedEffect(Unit) {
         if (slot < 2 && state.board.any { (it.number - 1) % 3 == slot + 1 })
             nav.openWindowContainer(com.lensstage.app.boardId(slot + 1), tag = "wall")
     }
+
     var index by remember(frames.lastOrNull()?.id) { mutableIntStateOf(frames.lastIndex.coerceAtLeast(0)) }
     val frame = frames.getOrNull(index)
     var mode by remember(frame?.id) { mutableStateOf(BoardMode.STILL) }
@@ -424,22 +417,41 @@ fun StoryboardPanel(slot: Int) {
     var videoStatus by remember(frame?.id) { mutableStateOf("") }
     var notice by remember(frame?.id) { mutableStateOf("") }
 
+    fun runExport(target: com.lensstage.app.domain.Still) {
+        if (exporting) return
+        exporting = true
+        val snapProps = state.props
+        scope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    StoryboardExporter.export(ctx, target, snapProps)
+                }
+                exported = res
+                notice = "已导出 ${res.files.size} 个文件: ${res.displayPath}"
+            } catch (e: Exception) {
+                notice = "导出失败: ${e.message ?: "未知错误"}"
+            } finally {
+                exporting = false
+            }
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().glassPanel(22.dp).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (frame == null) {
-            Text("定妆参考   /   " + state.style.label, color = Color.White, fontSize = 28.sp)
+            Text("定妆参考  ·  " + state.style.label, color = GlassPaper, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             val reference = remember(state.style) {
                 ctx.assets.open(state.style.asset("cast")).use(BitmapFactory::decodeStream)
             }
             Image(
                 reference.asImageBitmap(),
                 state.style.label,
-                Modifier.fillMaxWidth().weight(1f),
+                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)),
                 contentScale = ContentScale.Fit
             )
-            Text("拍摄或录制运镜后在这里查看剧照、白模对比与 5 秒动态片花", color = Color.LightGray, fontSize = 18.sp)
+            StatusPill("拍摄或录制运镜后可对比白模、生成 5 秒片花并导出分镜包")
             return@Column
         }
 
@@ -451,13 +463,14 @@ fun StoryboardPanel(slot: Int) {
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    String.format(Locale.ROOT, "镜头 %02d  ·  %d mm", frame.number, frame.focal),
-                    color = Color.White,
+                    String.format(Locale.ROOT, "镜头 %02d · %d mm", frame.number, frame.focal),
+                    color = GlassPaper,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 24.sp
+                    fontSize = 22.sp,
+                    style = MonoNumStyle
                 )
                 if (motion != null) {
                     Box(
@@ -467,10 +480,21 @@ fun StoryboardPanel(slot: Int) {
                     ) {
                         Text(
                             "${motion.analysis.summaryZh} · ${String.format(Locale.ROOT, "%.1fs", motion.analysis.durationSeconds)}",
-                            color = Color(0xFFB8EAD4),
-                            fontSize = 15.sp,
+                            color = GlassMint,
+                            fontSize = 14.sp,
+                            style = MonoNumStyle,
                             maxLines = 1
                         )
+                    }
+                    Control(
+                        text = if (endFrame) "尾帧" else "首帧",
+                        chosen = endFrame,
+                        fontSize = 14.sp,
+                        horizontalPadding = 10.dp,
+                        minHeight = 34.dp
+                    ) {
+                        if (mode == BoardMode.EXPORT || mode == BoardMode.VIDEO) mode = BoardMode.STILL
+                        endFrame = !endFrame
                     }
                 }
             }
@@ -480,7 +504,7 @@ fun StoryboardPanel(slot: Int) {
                 motion != null && endFrame -> motion.endSource
                 else -> frame.source
             }
-            Text(activeSource, color = Color(0xffb8ead4), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(activeSource, color = GlassMint, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
         val activeGuidePath = if (motion != null && endFrame) motion.endGuide.absolutePath else frame.guide.absolutePath
@@ -491,7 +515,7 @@ fun StoryboardPanel(slot: Int) {
         }
 
         when (mode) {
-            BoardMode.PROMPT -> {
+            BoardMode.EXPORT -> {
                 val previewText = remember(frame.id, motion?.analysis?.promptZh, frame.prompt, exported?.files) {
                     StoryboardExporter.buildPromptText(frame, state.props, exported?.files.orEmpty())
                 }
@@ -503,21 +527,31 @@ fun StoryboardPanel(slot: Int) {
                 ) {
                     Text(
                         previewText,
-                        color = Color(0xFFF1F1E9),
+                        color = GlassPaper,
                         fontSize = 15.sp,
                         modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Control("复制提示词") {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Control("复制提示词", chosen = true, fontSize = 15.sp, horizontalPadding = 12.dp) {
                             val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("LensStage Prompt", previewText))
-                            notice = "已复制中英文提示词"
+                            notice = "已复制中英文运镜分镜提示词"
                         }
+                        Control(
+                            text = if (exporting) "导出中…" else "重新导出分镜包",
+                            fontSize = 15.sp,
+                            horizontalPadding = 12.dp
+                        ) { runExport(frame) }
                         exported?.let { res ->
                             Text(
-                                "路径: ${res.displayPath}",
-                                color = Color(0xFFB8EAD4),
+                                res.displayPath,
+                                color = GlassMint,
                                 fontSize = 13.sp,
+                                style = MonoNumStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -573,36 +607,40 @@ fun StoryboardPanel(slot: Int) {
         }
 
         if (notice.isNotBlank()) {
-            Text(
-                notice,
-                color = Color(0xFFB8EAD4),
-                fontSize = 14.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            StatusPill(notice, pulsing = exporting, modifier = Modifier.fillMaxWidth())
         }
 
+        // Streamlined 4-item cinema storyboard bar: 1. 白模/对比  2. 动态片花  3. 导出  4. ‹ ›
         Row(
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Control(if (mode == BoardMode.GUIDE) "看剧照" else "看白模", mode == BoardMode.GUIDE, fontSize = 17.sp, horizontalPadding = 10.dp) {
-                mode = if (mode == BoardMode.GUIDE) BoardMode.STILL else BoardMode.GUIDE
-            }
-            Control("对比", mode == BoardMode.COMPARE, fontSize = 17.sp, horizontalPadding = 10.dp) {
-                mode = if (mode == BoardMode.COMPARE) BoardMode.STILL else BoardMode.COMPARE
-            }
-            if (motion != null) {
-                Control(if (endFrame) "尾帧" else "首帧", endFrame, fontSize = 17.sp, horizontalPadding = 10.dp) {
-                    if (mode == BoardMode.PROMPT || mode == BoardMode.VIDEO) mode = BoardMode.STILL
-                    endFrame = !endFrame
-                }
+            val compareLabel = when (mode) {
+                BoardMode.COMPARE -> "对比 · 纯白模 ›"
+                BoardMode.GUIDE -> "白模 · 看剧照 ›"
+                else -> "白模/对比"
             }
             Control(
-                if (videoBusy) "片花中…" else "动态片花",
-                mode == BoardMode.VIDEO,
+                text = compareLabel,
+                chosen = mode == BoardMode.COMPARE || mode == BoardMode.GUIDE,
                 fontSize = 17.sp,
-                horizontalPadding = 10.dp
+                horizontalPadding = 14.dp,
+                modifier = Modifier.weight(1f)
+            ) {
+                mode = when (mode) {
+                    BoardMode.STILL -> BoardMode.COMPARE
+                    BoardMode.COMPARE -> BoardMode.GUIDE
+                    else -> BoardMode.STILL
+                }
+            }
+
+            Control(
+                text = if (videoBusy) "片花中…" else "动态片花",
+                chosen = mode == BoardMode.VIDEO,
+                fontSize = 17.sp,
+                horizontalPadding = 14.dp,
+                modifier = Modifier.weight(1f)
             ) {
                 if (mode == BoardMode.VIDEO && !videoBusy) {
                     mode = BoardMode.STILL
@@ -630,31 +668,36 @@ fun StoryboardPanel(slot: Int) {
                     }
                 }
             }
-            Control("提示词", mode == BoardMode.PROMPT, fontSize = 17.sp, horizontalPadding = 10.dp) {
-                mode = if (mode == BoardMode.PROMPT) BoardMode.STILL else BoardMode.PROMPT
-            }
-            Control(if (exporting) "导出中…" else "导出包", exported != null, fontSize = 17.sp, horizontalPadding = 10.dp) {
-                if (!exporting) {
-                    exporting = true
-                    val snapProps = state.props
-                    scope.launch {
-                        try {
-                            val res = withContext(Dispatchers.IO) {
-                                StoryboardExporter.export(ctx, frame, snapProps)
-                            }
-                            exported = res
-                            notice = "已导出 ${res.files.size} 个文件: ${res.displayPath}"
-                        } catch (e: Exception) {
-                            notice = "导出失败: ${e.message ?: "未知错误"}"
-                        } finally {
-                            exporting = false
-                        }
-                    }
+
+            Control(
+                text = if (exporting) "导出中…" else "导出",
+                chosen = mode == BoardMode.EXPORT || exported != null,
+                fontSize = 17.sp,
+                horizontalPadding = 14.dp,
+                hapticType = HapticStrong,
+                modifier = Modifier.weight(1f)
+            ) {
+                if (mode == BoardMode.EXPORT) {
+                    mode = BoardMode.STILL
+                } else {
+                    mode = BoardMode.EXPORT
+                    if (exported == null) runExport(frame)
                 }
             }
-            if (frames.size > 1) {
-                Control("‹", fontSize = 17.sp, horizontalPadding = 9.dp) { index = Math.floorMod(index - 1, frames.size) }
-                Control("›", fontSize = 17.sp, horizontalPadding = 9.dp) { index = (index + 1) % frames.size }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Control(
+                    text = "‹",
+                    enabled = frames.size > 1,
+                    fontSize = 18.sp,
+                    horizontalPadding = 12.dp
+                ) { index = Math.floorMod(index - 1, frames.size) }
+                Control(
+                    text = "›",
+                    enabled = frames.size > 1,
+                    fontSize = 18.sp,
+                    horizontalPadding = 12.dp
+                ) { index = (index + 1) % frames.size }
             }
         }
     }

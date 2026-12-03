@@ -1,5 +1,9 @@
 package com.lensstage.app.ui
 
+import android.content.ActivityNotFoundException
+import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -9,20 +13,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.ai.CodeCadClient
+import com.lensstage.app.ai.SceneBlueprintClient
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CompileReport
 import com.lensstage.app.domain.Model
+import com.lensstage.app.domain.Style
+import com.lensstage.app.domain.VoiceStatus
+import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.ui.design.Text
 import kotlinx.coroutines.Dispatchers
@@ -30,30 +42,34 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+private enum class AiMode { SCENE, CODECAD }
+
 @Composable
-internal fun CodeCadPanel() {
+internal fun AiDirectorPanel() {
     val store = LensStageStore
     val state by store.state.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val selectedCodeMesh = state.subject.model as? Model.CodeMesh
+    var aiMode by rememberSaveable { mutableStateOf(AiMode.SCENE) }
     var refineMode by remember(selectedCodeMesh != null) { mutableStateOf(selectedCodeMesh != null) }
-    var prompt by remember { mutableStateOf(CodeCadClient.PRESETS[1].prompt) }
+
+    var sceneScript by rememberSaveable { mutableStateOf(state.script) }
+    var cadPrompt by rememberSaveable { mutableStateOf(CodeCadClient.PRESETS[1].prompt) }
+    var refBytes by remember { mutableStateOf<ByteArray?>(null) }
     var activeCode by remember(selectedCodeMesh?.code) { mutableStateOf(selectedCodeMesh?.code ?: "") }
     var activeStats by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("") }
+    var statusMsg by remember { mutableStateOf("支持语音或文字口令 · 未填 Key 自动离线演练") }
     var showCode by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
-    fun formatStats(report: CompileReport): String =
-        String.format(
-            Locale.ROOT,
-            "%d 顶点 · %d 三角面 · %d 批次 · %.2f ms",
-            report.vertexCount, report.triangleCount, report.parts.size, report.compileMillis
-        )
+    fun formatStats(report: CompileReport): String = String.format(
+        Locale.ROOT,
+        "%d 顶点 · %d 三角面 · %d 批次 · %.2f ms",
+        report.vertexCount, report.triangleCount, report.parts.size, report.compileMillis
+    )
 
-    // Sync stats when selecting an already-compiled CodeMesh on stage
     LaunchedEffect(selectedCodeMesh) {
         if (selectedCodeMesh != null) {
             activeCode = selectedCodeMesh.code
@@ -65,160 +81,368 @@ internal fun CodeCadPanel() {
         }
     }
 
+    fun executeScene(text: String) {
+        if (busy || (text.isBlank() && refBytes == null)) return
+        busy = true
+        val trimmed = text.trim()
+        val image = refBytes
+        val style = state.style
+        scope.launch {
+            try {
+                val res = SceneBlueprintClient().build(ctx, store.config, trimmed, image, style)
+                store.applyBlueprint(res.props, trimmed)
+                statusMsg = "${res.source} · ${res.props.size} 件道具已布景"
+            } catch (e: Exception) {
+                statusMsg = "布景失败: ${e.message ?: "未知错误"}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun executeCodeCad(text: String) {
+        if (busy || text.isBlank()) return
+        busy = true
+        val cfg = store.config
+        val inst = text.trim()
+        val editingId = state.subject.id
+        val editingMesh = selectedCodeMesh
+        val isRefine = refineMode && editingMesh != null
+        scope.launch {
+            try {
+                val res = if (isRefine) {
+                    CodeCadClient().refine(cfg, editingMesh!!.title, editingMesh.code, inst)
+                } else {
+                    CodeCadClient().generate(ctx, cfg, inst)
+                }
+                if (isRefine) {
+                    store.replaceModel(editingId, res.model)
+                } else {
+                    store.add(res.model)
+                    refineMode = true
+                }
+                activeCode = res.model.code
+                activeStats = "${res.model.title} · ${formatStats(res.report)}"
+                statusMsg = "${res.source} · ${res.model.title}"
+            } catch (e: Exception) {
+                statusMsg = "造物失败: ${e.message ?: "未知错误"}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val voiceController = rememberVoiceInputController { spoken ->
+        if (aiMode == AiMode.SCENE) {
+            sceneScript = spoken
+            executeScene(spoken)
+        } else {
+            cadPrompt = spoken
+            executeCodeCad(spoken)
+        }
+    }
+    val voiceState by voiceController.state.collectAsState()
+
+    val picker = rememberReferenceImagePicker(
+        onBytesReady = {
+            refBytes = it
+            statusMsg = "参考图已加载"
+        },
+        onError = { msg -> statusMsg = msg }
+    )
+
+    val listening = voiceState.status == VoiceStatus.LISTENING || voiceState.status == VoiceStatus.PROCESSING
+    val activeInput = if (aiMode == AiMode.SCENE) sceneScript else cadPrompt
+
     Column(
-        Modifier.fillMaxWidth().glassCard().padding(14.dp),
+        Modifier.fillMaxWidth().glassCard(16.dp).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Mode switcher banner when selected prop is a CodeMesh
+        // Mode switcher row
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Control("新建空投", chosen = !refineMode, fontSize = 17.sp, horizontalPadding = 11.dp) {
-                    refineMode = false
+                Control("整场布景", chosen = aiMode == AiMode.SCENE, fontSize = 17.sp, horizontalPadding = 14.dp) {
+                    aiMode = AiMode.SCENE
                 }
-                if (selectedCodeMesh != null) {
-                    Control(
-                        "对话改模 · ${selectedCodeMesh.title}",
-                        chosen = refineMode,
-                        fontSize = 17.sp,
-                        horizontalPadding = 11.dp
-                    ) {
-                        refineMode = true
-                    }
+                Control("代码造物", chosen = aiMode == AiMode.CODECAD, fontSize = 17.sp, horizontalPadding = 14.dp) {
+                    aiMode = AiMode.CODECAD
                 }
             }
-            Text("Code-to-Mesh", color = GlassMint, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        }
-
-        Text(
-            if (refineMode && selectedCodeMesh != null) "修改指令（如：把灯笼改成青蓝色，整体加高 20%）"
-            else "造物描述（支持自由曲面、阵列与自定义材质）",
-            color = GlassMuted,
-            fontSize = 16.sp
-        )
-        BasicTextField(
-            value = prompt,
-            onValueChange = { prompt = it },
-            modifier = Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(GlassTile)
-                .border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp))
-                .padding(10.dp),
-            singleLine = true,
-            textStyle = TextStyle(color = GlassPaper, fontSize = 19.sp)
-        )
-
-        // 4 showcase presets — each runs real CodeCadEngine.compile() on click
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            CodeCadClient.PRESETS.forEach { preset ->
+            if (selectedCodeMesh != null) {
                 Control(
-                    preset.shortLabel,
-                    chosen = selectedCodeMesh?.title == preset.title,
-                    fontSize = 17.sp,
+                    text = "对话改模 · ${selectedCodeMesh.title}",
+                    chosen = aiMode == AiMode.CODECAD && refineMode,
+                    fontSize = 15.sp,
                     horizontalPadding = 11.dp
                 ) {
-                    if (!busy) {
-                        busy = true
-                        scope.launch {
-                            try {
-                                val (model, report) = withContext(Dispatchers.Default) {
-                                    CodeCadEngine.compileToModel(preset.title, preset.code)
-                                }
-                                store.add(model)
-                                prompt = preset.prompt
-                                activeCode = model.code
-                                activeStats = "${model.title} · ${formatStats(report)}"
-                                status = "已代码编译空投「${model.title}」"
-                                refineMode = true
-                            } catch (e: Exception) {
-                                status = "编译失败: ${e.message ?: "未知错误"}"
-                            } finally {
-                                busy = false
-                            }
-                        }
+                    val wasCad = aiMode == AiMode.CODECAD
+                    aiMode = AiMode.CODECAD
+                    refineMode = if (wasCad) !refineMode else true
+                }
+            } else {
+                Text(
+                    if (aiMode == AiMode.SCENE) "多模态场景生成" else "Code-to-Mesh",
+                    color = GlassMint,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        // Core command bar: Large Voice Mic + Single-line Text Input + Primary Execute
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (listening) Color(0xFF285549) else GlassTile)
+                    .border(
+                        width = if (listening) 2.dp else 1.dp,
+                        color = if (listening) GlassMint else GlassTileBorder,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    .spatialClickable(hapticType = HapticStrong) { voiceController.toggle() }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (listening) {
+                        PulsingDot(GlassMint, active = true, size = 10.dp)
+                        Text("停止", color = GlassMint, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("🎙 语音", color = GlassPaper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
+                }
+            }
+
+            BasicTextField(
+                value = if (listening && voiceState.partialText.isNotEmpty()) voiceState.partialText else activeInput,
+                onValueChange = { next ->
+                    if (aiMode == AiMode.SCENE) sceneScript = next else cadPrompt = next
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xD0192529))
+                    .border(1.dp, GlassTileBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                singleLine = true,
+                textStyle = TextStyle(color = GlassPaper, fontSize = 17.sp)
+            )
+
+            Box(
+                Modifier
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (busy) Color(0xFF396356) else GlassMint)
+                    .spatialClickable(enabled = !busy, hapticType = HapticStrong) {
+                        if (aiMode == AiMode.SCENE) executeScene(sceneScript) else executeCodeCad(cadPrompt)
+                    }
+                    .padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (busy) PulsingDot(GlassInk, active = true, size = 9.dp)
+                    Text(
+                        when {
+                            busy && aiMode == AiMode.SCENE -> "布景中"
+                            busy -> "编译中"
+                            aiMode == AiMode.CODECAD && refineMode && selectedCodeMesh != null -> "改模"
+                            else -> "执行"
+                        },
+                        color = GlassInk,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val actionLabel = when {
-                busy -> "编译中…"
-                refineMode && selectedCodeMesh != null -> "应用改模"
-                else -> "生成空投"
-            }
-            Control(actionLabel, chosen = true, fontSize = 18.sp, horizontalPadding = 13.dp) {
-                if (!busy && prompt.isNotBlank()) {
-                    busy = true
-                    val cfg = store.config
-                    val inst = prompt.trim()
-                    val editingId = state.subject.id
-                    val editingMesh = selectedCodeMesh
-                    val isRefine = refineMode && editingMesh != null
-                    scope.launch {
-                        try {
-                            val res = if (isRefine) {
-                                CodeCadClient().refine(cfg, editingMesh!!.title, editingMesh.code, inst)
-                            } else {
-                                CodeCadClient().generate(ctx, cfg, inst)
+        // Fixed status pill (prevents layout jitter)
+        val pillText = when {
+            voiceState.message.isNotBlank() &&
+                (voiceState.status != VoiceStatus.IDLE || statusMsg.startsWith("支持语音")) -> voiceState.message
+            else -> statusMsg
+        }
+        val pillAccent = when (voiceState.status) {
+            VoiceStatus.UNAVAILABLE, VoiceStatus.ERROR -> Color(0xFFF6C270)
+            VoiceStatus.LISTENING, VoiceStatus.PROCESSING -> GlassMint
+            else -> GlassMint
+        }
+        StatusPill(
+            text = pillText,
+            accent = pillAccent,
+            pulsing = listening || busy,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Bottom mode-specific visual controls
+        if (aiMode == AiMode.SCENE) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Style.entries.forEach { style ->
+                    val selected = state.style == style
+                    val thumb = remember(style) {
+                        ctx.assets.open(style.asset("cast")).use(BitmapFactory::decodeStream)
+                    }
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) Color(0xFF284840) else GlassTile)
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) GlassMint else GlassTileBorder,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .spatialClickable {
+                                store.style(style)
+                                if (sceneScript.isBlank() || Style.entries.any { it.example == sceneScript }) {
+                                    sceneScript = style.example
+                                }
                             }
-                            if (isRefine) {
-                                store.replaceModel(editingId, res.model)
-                            } else {
-                                store.add(res.model)
-                                refineMode = true
-                            }
-                            activeCode = res.model.code
-                            activeStats = "${res.model.title} · ${formatStats(res.report)}"
-                            status = "${res.source} · ${res.model.title}"
-                        } catch (e: Exception) {
-                            status = "造物失败: ${e.message ?: "未知错误"}"
-                        } finally {
-                            busy = false
-                        }
+                            .padding(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Image(
+                            thumb.asImageBitmap(),
+                            style.label,
+                            Modifier.size(64.dp, 46.dp).clip(RoundedCornerShape(8.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Text(
+                            style.label,
+                            color = if (selected) GlassMint else GlassPaper,
+                            fontSize = 15.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
 
-            if (activeCode.isNotBlank()) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val card = remember(state.style, refBytes) {
+                    refBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        ?: ctx.assets.open(state.style.asset("cast")).use(BitmapFactory::decodeStream)
+                }
+                Image(
+                    card.asImageBitmap(),
+                    "参考图",
+                    Modifier.size(84.dp, 46.dp).clip(RoundedCornerShape(8.dp)),
+                    contentScale = ContentScale.Crop
+                )
+                Control(if (refBytes == null) "选参考图" else "换参考图", fontSize = 15.sp, horizontalPadding = 12.dp) {
+                    try {
+                        if (picker != null) picker.launch("image/*") else statusMsg = "当前窗口无法打开选图器"
+                    } catch (_: ActivityNotFoundException) {
+                        statusMsg = "系统未安装选图器"
+                    }
+                }
                 Control(
-                    if (showCode) "收起源码" else "查看源码",
-                    chosen = showCode,
-                    fontSize = 18.sp,
+                    text = if (refBytes == null) "用定妆卡" else "清除参考图",
+                    chosen = refBytes != null,
+                    fontSize = 15.sp,
                     horizontalPadding = 12.dp
                 ) {
-                    showCode = !showCode
+                    refBytes = if (refBytes != null) null else ctx.assets.open(state.style.asset("cast")).use { it.readBytes() }
                 }
             }
-        }
+        } else {
+            // 4 real-compiled Code-to-Mesh showcase presets
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                CodeCadClient.PRESETS.forEach { preset ->
+                    Box(Modifier.weight(1f)) {
+                        Control(
+                            text = preset.shortLabel,
+                            chosen = selectedCodeMesh?.title == preset.title,
+                            fontSize = 15.sp,
+                            horizontalPadding = 8.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (!busy) {
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        val (model, report) = withContext(Dispatchers.Default) {
+                                            CodeCadEngine.compileToModel(preset.title, preset.code)
+                                        }
+                                        store.add(model)
+                                        cadPrompt = preset.prompt
+                                        activeCode = model.code
+                                        activeStats = "${model.title} · ${formatStats(report)}"
+                                        statusMsg = "已代码编译空投「${model.title}」"
+                                        refineMode = true
+                                    } catch (e: Exception) {
+                                        statusMsg = "编译失败: ${e.message ?: "未知错误"}"
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
-        if (activeStats.isNotBlank()) {
-            Text(activeStats, color = GlassMint, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        }
-        if (status.isNotBlank()) {
-            Text(status, color = Color.White, fontSize = 16.sp)
-        }
-
-        if (showCode && activeCode.isNotBlank()) {
-            Box(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = 120.dp, max = 210.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xD80A1114))
-                    .border(1.dp, GlassSectionBorder, RoundedCornerShape(10.dp))
-                    .verticalScroll(rememberScrollState())
-                    .horizontalScroll(rememberScrollState())
-                    .padding(10.dp)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    activeCode.trim(),
-                    color = Color(0xFFD5F6E8),
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace
+                    activeStats.ifBlank { "选上方示范一键编译，或说出想造的 3D 物件" },
+                    color = GlassMint,
+                    fontSize = 14.sp,
+                    style = MonoNumStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                if (activeCode.isNotBlank()) {
+                    Control(
+                        text = if (showCode) "收起源码 ▴" else "查看源码 ▾",
+                        chosen = showCode,
+                        fontSize = 14.sp,
+                        horizontalPadding = 11.dp
+                    ) { showCode = !showCode }
+                }
+            }
+
+            AnimatedVisibility(visible = showCode && activeCode.isNotBlank()) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp, max = 145.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xD80A1114))
+                        .border(1.dp, GlassSectionBorder, RoundedCornerShape(10.dp))
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState())
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        activeCode.trim(),
+                        color = Color(0xFFD5F6E8),
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
             }
         }
     }

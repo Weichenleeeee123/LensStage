@@ -1,5 +1,8 @@
 package com.lensstage.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -19,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.onClick
@@ -30,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.lensstage.app.STUDIO_ID
 import com.lensstage.app.ai.loadSteps
 import com.lensstage.app.ai.presetBooth
@@ -38,6 +42,12 @@ import com.lensstage.app.ai.presetRailing
 import com.lensstage.app.domain.*
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.haptic.controllerHapticFeedback
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.graphics.SpatialHoverStyle
+import com.pico.spatial.ui.platform.HandController
+import com.pico.spatial.ui.platform.HandControllerHapticType
+import com.pico.spatial.ui.platform.LocalHandControllerHaptic
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.OpenStageResult
 import com.pico.spatial.ui.platform.containers.StageStyle
@@ -54,22 +64,51 @@ internal fun Control(
     text: String,
     chosen: Boolean = false,
     enabled: Boolean = true,
-    fontSize: TextUnit = 20.sp,
-    horizontalPadding: Dp = 14.dp,
+    fontSize: TextUnit = 17.sp,
+    horizontalPadding: Dp = 13.dp,
+    minHeight: Dp = 44.dp,
+    hapticType: HandControllerHapticType = HapticPress,
+    accentFill: Color? = null,
+    accentText: Color? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(12.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val fillColor = accentFill ?: if (chosen) Mint else Tile
+    val textColor = accentText ?: if (chosen) Ink else Paper
+    val borderColor = when {
+        accentFill != null -> accentFill.copy(alpha = 0.8f)
+        chosen -> Mint
+        else -> GlassTileBorder
+    }
     Box(
-        Modifier.clip(shape)
+        modifier
+            .clip(shape)
             .alpha(if (enabled) 1f else 0.42f)
-            .background(if (chosen) Mint else Tile)
-            .border(1.dp, if (chosen) Mint else GlassTileBorder, shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .heightIn(min = 44.dp)
+            .background(fillColor)
+            .border(1.dp, borderColor, shape)
+            .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = enabled)
+            .controllerHapticFeedback(type = hapticType, interactionSource = interactionSource)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            )
+            .heightIn(min = minHeight)
             .padding(horizontal = horizontalPadding, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, fontSize = fontSize, color = if (chosen) Ink else Paper, maxLines = 1)
+        Text(
+            text = text,
+            fontSize = fontSize,
+            color = textColor,
+            fontWeight = if (chosen || accentFill != null) FontWeight.SemiBold else FontWeight.Normal,
+            style = MonoNumStyle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -79,22 +118,35 @@ internal fun DropIn() {
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
-    Control(if (error) "重试进入" else "Drop In  →", true) {
+    Control(
+        text = if (error) "重试进入" else "步入片场 →",
+        chosen = true,
+        fontSize = 17.sp,
+        horizontalPadding = 16.dp,
+        minHeight = 46.dp,
+        hapticType = HapticStrong
+    ) {
         if (!opening) scope.launch {
             opening = true
-            try { error = nav.openStage(STUDIO_ID, style = StageStyle.Full) != OpenStageResult.Allowed }
-            finally { opening = false }
+            try {
+                error = nav.openStage(STUDIO_ID, style = StageStyle.Full) != OpenStageResult.Allowed
+            } finally {
+                opening = false
+            }
         }
     }
 }
 
 @Composable
 private fun Line(content: @Composable RowScope.() -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-        content = content)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
 }
 
-private enum class DeskTab { ASSETS, BLUEPRINT, CODECAD }
+private enum class DeskTab(val label: String) { STAGE("搭景"), AI("AI 导演") }
 
 @Composable
 fun DirectorPanel() {
@@ -102,104 +154,262 @@ fun DirectorPanel() {
     val state by store.state.collectAsState()
     val prop = state.subject
     val assets = LocalContext.current.assets
-    val nav = LocalSpatialNavigator.current
     var family by rememberSaveable { mutableStateOf(Family.ACTOR) }
-    var tab by rememberSaveable { mutableStateOf(DeskTab.ASSETS) }
-    Column(Modifier.fillMaxSize().glassPanel(22.dp).verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Text("造景台", color = Paper, fontWeight = FontWeight.Bold, fontSize = 30.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Control("资产台", tab == DeskTab.ASSETS, fontSize = 17.sp, horizontalPadding = 10.dp) { tab = DeskTab.ASSETS }
-                Control("AI 布景", tab == DeskTab.BLUEPRINT, fontSize = 17.sp, horizontalPadding = 10.dp) { tab = DeskTab.BLUEPRINT }
-                Control("AI 造物", tab == DeskTab.CODECAD, fontSize = 17.sp, horizontalPadding = 10.dp) { tab = DeskTab.CODECAD }
-                if (state.board.isNotEmpty()) Control("分镜墙", fontSize = 17.sp, horizontalPadding = 10.dp) {
-                    state.board.map { (it.number-1)%3 }.distinct().forEach {
-                        nav.openWindowContainer(com.lensstage.app.boardId(it),tag="wall")
-                    }
+    var tab by rememberSaveable { mutableStateOf(DeskTab.STAGE) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .glassPanel(22.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Minimal 3-item top bar: [Left: Title + Count] ... [Right: Settings Gear + Primary DropIn]
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("造景台", color = Paper, fontWeight = FontWeight.Bold, fontSize = 26.sp)
+                val lampCount = state.props.count { it.lamp != null }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x661D2B30))
+                        .border(1.dp, GlassSectionBorder, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        "${state.props.size} 件 · $lampCount 灯",
+                        color = Mint,
+                        fontSize = 14.sp,
+                        style = MonoNumStyle
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val shape = RoundedCornerShape(12.dp)
+                val gearInteraction = remember { MutableInteractionSource() }
+                Row(
+                    Modifier
+                        .heightIn(min = 46.dp)
+                        .clip(shape)
+                        .background(if (settingsOpen) Mint else Tile)
+                        .border(1.dp, if (settingsOpen) Mint else GlassTileBorder, shape)
+                        .spatialHoverEffect(SpatialHoverStyle.Highlight)
+                        .controllerHapticFeedback(type = HapticPress, interactionSource = gearInteraction)
+                        .clickable(interactionSource = gearInteraction, indication = null) {
+                            settingsOpen = !settingsOpen
+                        }
+                        .padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .background(if (state.onlineReady) GlassOnline else GlassMuted, CircleShape)
+                    )
+                    Text(
+                        "⚙ 设置",
+                        color = if (settingsOpen) Ink else Paper,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
                 DropIn()
             }
         }
-        when (tab) {
-            DeskTab.BLUEPRINT -> {
-                Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BlueprintPanel()
-                }
-                return@Column
-            }
-            DeskTab.CODECAD -> {
-                CodeCadPanel()
-                return@Column
-            }
-            DeskTab.ASSETS -> Unit
+
+        if (settingsOpen) {
+            SettingsPanel { settingsOpen = false }
+            return@Column
         }
-        Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Line {
-                Family.entries.forEach { Control(it.label, it == family) { family = it } }
-                Control("重置片场") { store.resetSet() }
+
+        // 2 Large XR-ergonomic navigation tabs (>= 48dp touch height)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DeskTab.entries.forEach { item ->
+                Control(
+                    text = item.label,
+                    chosen = tab == item,
+                    fontSize = 19.sp,
+                    minHeight = 48.dp,
+                    modifier = Modifier.weight(1f)
+                ) { tab = item }
             }
-            Asset.entries.filter { it.family == family }.chunked(4).forEach { row ->
-                Line { row.forEach { Control("＋ " + it.label) { store.add(it) } } }
+        }
+
+        if (tab == DeskTab.AI) {
+            AiDirectorPanel()
+            return@Column
+        }
+
+        // STAGE Tab — Card 1: Minimal category + quick add
+        Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Line {
+                    Family.entries.forEach {
+                        Control(it.label, it == family, fontSize = 16.sp, horizontalPadding = 12.dp) { family = it }
+                    }
+                }
+                Control("重置", fontSize = 15.sp, horizontalPadding = 11.dp) { store.resetSet() }
+            }
+            Asset.entries.filter { it.family == family }.chunked(5).forEach { row ->
+                Line {
+                    row.forEach { asset ->
+                        Control("＋ ${asset.label}", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(asset) }
+                    }
+                }
             }
             if (family == Family.SET) {
                 Line {
-                    Control("＋ 阶梯台") { store.add(loadSteps(assets)) }
-                    Control("＋ 霓虹牌") { store.add(presetNeonSign()) }
-                    Control("＋ 护栏") { store.add(presetRailing()) }
-                    Control("＋ 卡座") { store.add(presetBooth()) }
+                    Control("＋ 阶梯台", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(loadSteps(assets)) }
+                    Control("＋ 霓虹牌", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(presetNeonSign()) }
+                    Control("＋ 护栏", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(presetRailing()) }
+                    Control("＋ 卡座", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(presetBooth()) }
                 }
             }
         }
+
+        // STAGE Tab — Card 2: Selected entity continuous SpatialSliders (no cluttered discrete step buttons)
         Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Line {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 fun selectRelative(step: Int) {
                     val index = state.props.indexOfFirst { it.id == prop.id }
                     store.select(state.props[Math.floorMod(index + step, state.props.size)].id)
                 }
-                Control("‹") { selectRelative(-1) }
-                Text("已选  " + prop.label, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = Mint)
-                Control("›") { selectRelative(1) }
-                val p = prop.position
-                Text(String.format(Locale.ROOT, "X %.2f   Y %.2f   Z %.2f m", p.x, p.y, p.z),
-                    color = GlassMuted, fontSize = 17.sp)
-            }
-            Line {
-                Box(Modifier.width(210.dp).height(50.dp).clip(RoundedCornerShape(10.dp))
-                    .background(Tile).border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp))
-                    .pointerInput(prop.id) { detectDragGestures { change, d ->
-                        change.consume()
-                        store.offset(prop.id, V3(d.x * .004f,0f,d.y * .004f))
-                    } }, contentAlignment = Alignment.Center) { Text("拖动平移  ↔ ↕", color = Paper, fontSize = 20.sp) }
-                Control("降") { store.offset(prop.id,V3(0f,-.12f,0f)) }
-                Control("升") { store.offset(prop.id,V3(0f,.12f,0f)) }
-                Control("转 −") { store.edit(prop.id) { it.copy(rotation = it.rotation + V3(0f,-15f,0f)) } }
-                Control("转 ＋") { store.edit(prop.id) { it.copy(rotation = it.rotation + V3(0f,15f,0f)) } }
-            }
-            if (prop.lamp != null) {
-                Line {
-                    Gel.entries.forEach { gel -> Control(gel.label, gel == prop.lamp.gel) {
-                        store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(gel = gel)) }
-                    } }
-                    Text("${prop.lamp.intensity.toInt()} lm", color = Mint, fontSize = 18.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Control("‹", fontSize = 18.sp, horizontalPadding = 12.dp) { selectRelative(-1) }
+                    Text(
+                        prop.label,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        color = Mint,
+                        maxLines = 1
+                    )
+                    Control("›", fontSize = 18.sp, horizontalPadding = 12.dp) { selectRelative(1) }
+                    val p = prop.position
+                    Text(
+                        String.format(Locale.ROOT, "%.2f, %.2f, %.2f m", p.x, p.y, p.z),
+                        color = GlassMuted,
+                        fontSize = 14.sp,
+                        style = MonoNumStyle
+                    )
                 }
-                Line {
-                    for (direction in listOf(-1, 1)) {
-                        Control(if (direction < 0) "压低" else "抬高") {
-                            store.edit(prop.id) { it.copy(rotation = it.rotation + V3(direction*10f,0f,0f)) }
-                        }
-                        Control(if (direction < 0) "调暗" else "调亮") {
-                            store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(intensity =
-                                (it.lamp.intensity + direction*1500f).coerceIn(0f,30000f))) }
+                Control(
+                    text = "删除",
+                    enabled = state.props.size > 1,
+                    fontSize = 15.sp,
+                    horizontalPadding = 12.dp,
+                    accentFill = Color(0x706B2228),
+                    accentText = Paper
+                ) { store.deleteSelected() }
+            }
+
+            if (prop.lamp != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Gel.entries.forEach { gel ->
+                        Control(
+                            text = gel.label,
+                            chosen = gel == prop.lamp.gel,
+                            fontSize = 15.sp,
+                            horizontalPadding = 12.dp,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(gel = gel)) }
                         }
                     }
-                    Control("删除选中", enabled = state.props.size > 1) { store.deleteSelected() }
                 }
-            } else Line {
-                Control("缩小") { store.edit(prop.id) { it.copy(scale = (it.scale / 1.15f).coerceAtLeast(.2f)) } }
-                Control("放大") { store.edit(prop.id) { it.copy(scale = (it.scale * 1.15f).coerceAtMost(4f)) } }
-                Control("删除选中", enabled = state.props.size > 1) { store.deleteSelected() }
+                SpatialSlider(
+                    label = "亮度",
+                    valueText = "${prop.lamp.intensity.toInt()} lm",
+                    value = prop.lamp.intensity,
+                    min = 0f,
+                    max = 25000f,
+                    step = 250f
+                ) { next ->
+                    val lm = SliderMath.clampIntensity(next)
+                    store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(intensity = lm)) }
+                }
+                SpatialSlider(
+                    label = "俯仰",
+                    valueText = "${prop.rotation.x.toInt()}°",
+                    value = prop.rotation.x,
+                    min = -80f,
+                    max = 0f,
+                    step = 1f
+                ) { next ->
+                    val pitch = SliderMath.clampPitch(next)
+                    store.edit(prop.id) { it.copy(rotation = it.rotation.copy(x = pitch)) }
+                }
+            } else {
+                val yaw = SliderMath.normalizeYaw(prop.rotation.y)
+                SpatialSlider(
+                    label = "旋转",
+                    valueText = "${yaw.toInt()}°",
+                    value = yaw,
+                    min = -180f,
+                    max = 180f,
+                    step = 2f
+                ) { next ->
+                    store.edit(prop.id) { it.copy(rotation = it.rotation.copy(y = next)) }
+                }
+                SpatialSlider(
+                    label = "缩放",
+                    valueText = String.format(Locale.ROOT, "%.2fx", prop.scale),
+                    value = prop.scale,
+                    min = 0.3f,
+                    max = 2.5f,
+                    step = 0.05f
+                ) { next ->
+                    store.edit(prop.id) { it.copy(scale = SliderMath.clampScale(next)) }
+                }
+                SpatialSlider(
+                    label = "高度",
+                    valueText = String.format(Locale.ROOT, "%.2f m", prop.position.y),
+                    value = prop.position.y,
+                    min = 0f,
+                    max = 2.2f,
+                    step = 0.05f
+                ) { next ->
+                    store.edit(prop.id) { it.copy(position = it.position.copy(y = SliderMath.clampHeight(next, isLamp = false))) }
+                }
+            }
+
+            // Slim XZ planar micro-drag pad alongside direct 3D tabletop tap & drag
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Tile)
+                    .border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp))
+                    .spatialHoverEffect(SpatialHoverStyle.Highlight)
+                    .pointerInput(prop.id) {
+                        detectDragGestures { change, d ->
+                            change.consume()
+                            store.offset(prop.id, V3(d.x * .004f, 0f, d.y * .004f))
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("直接轻点/拖拽 3D 沙盘道具 · 或在此平面微调 XZ", color = GlassMuted, fontSize = 14.sp)
             }
         }
     }
@@ -208,44 +418,34 @@ fun DirectorPanel() {
 @Composable
 internal fun ViewfinderOsd() {
     val state by LensStageStore.state.collectAsState()
-    var pulse by remember { mutableStateOf(true) }
-    LaunchedEffect(state.recording) {
-        if (!state.recording) {
-            pulse = true
-            return@LaunchedEffect
-        }
-        while (true) {
-            pulse = !pulse
-            kotlinx.coroutines.delay(400)
-        }
-    }
     Row(
-        Modifier.width(620.dp).height(42.dp).glassPanel(12.dp).padding(horizontal = 14.dp),
+        Modifier
+            .width(620.dp)
+            .height(42.dp)
+            .glassPanel(12.dp)
+            .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${state.focal}mm", color = Mint, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(if (state.aspectScope) "2.39:1 SCOPE" else "16:9", color = Paper, fontSize = 16.sp)
-            Text("24fps", color = GlassMuted, fontSize = 16.sp)
+            Text("${state.focal}mm", color = Mint, fontWeight = FontWeight.Bold, fontSize = 18.sp, style = MonoNumStyle)
+            Text(if (state.aspectScope) "2.39:1 SCOPE" else "16:9", color = Paper, fontSize = 16.sp, style = MonoNumStyle)
+            Text("24fps", color = GlassMuted, fontSize = 16.sp, style = MonoNumStyle)
             Text(state.style.label, color = Paper, fontSize = 16.sp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (state.recording) {
-                Box(
-                    Modifier.size(10.dp)
-                        .alpha(if (pulse) 1f else 0.28f)
-                        .background(Color(0xFFE94E58), CircleShape)
-                )
+                PulsingDot(Color(0xFFE94E58), active = true, size = 10.dp)
                 Text(
                     String.format(Locale.ROOT, "REC 00:%04.1f", state.recordingElapsedMs / 1000f),
                     color = Color(0xFFFF8890),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    fontSize = 16.sp,
+                    style = MonoNumStyle
                 )
             } else {
                 Box(Modifier.size(8.dp).background(Mint, CircleShape))
-                Text("STBY", color = Mint, fontSize = 16.sp)
+                Text("STBY", color = Mint, fontSize = 16.sp, style = MonoNumStyle)
             }
         }
     }
@@ -256,10 +456,13 @@ internal fun StudioBar(onReturn: () -> Unit) {
     val store = LensStageStore
     val state by store.state.collectAsState()
     val ctx = LocalContext.current.applicationContext
+    val haptic = LocalHandControllerHaptic.current
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var flashRim by remember { mutableStateOf(false) }
+    var moreExpanded by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("准备快门") }
+
     LaunchedEffect(state.flashSeq) {
         if (state.flashSeq == 0L) return@LaunchedEffect
         flashRim = true
@@ -269,60 +472,114 @@ internal fun StudioBar(onReturn: () -> Unit) {
     LaunchedEffect(state.props) {
         ready = false
         try {
-            com.lensstage.app.render.Shutter.prepare(ctx,state)
+            com.lensstage.app.render.Shutter.prepare(ctx, state)
             ready = true
             status = "就绪"
         } catch (e: Exception) {
-            android.util.Log.e("LensStageGuide","Prepare failed",e)
+            android.util.Log.e("LensStageGuide", "Prepare failed", e)
             status = "快门初始化失败"
         }
     }
-    Column(Modifier.width(780.dp)
-        .glassPanel(20.dp, borderColor = if (flashRim) Color.White else GlassBorder)
-        .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf(24,50,85).forEach { mm ->
-                Control("${mm}mm", state.focal == mm, fontSize = 18.sp, horizontalPadding = 11.dp) { store.lens(mm) }
-            }
-            Control(
-                if (state.aspectScope) "2.39:1" else "16:9",
-                chosen = state.aspectScope,
-                fontSize = 18.sp,
-                horizontalPadding = 11.dp
-            ) { store.toggleAspectScope() }
-            Control(
-                if (state.viewfinderVisible) "收起取景" else "举起取景",
-                chosen = !state.viewfinderVisible,
-                fontSize = 18.sp,
-                horizontalPadding = 11.dp
-            ) { store.toggleViewfinder() }
-            Box(Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0xffcd343d))
-                .heightIn(min = 44.dp)
-                .clickable(enabled = ready && !busy && !state.recording && state.progress == 1f) {
-                    val pressed = android.os.SystemClock.elapsedRealtimeNanos()
-                    val snap = store.state.value
-                    busy = true
-                    com.lensstage.app.state.FilmProduction.expose(ctx,snap,pressed) { result ->
-                        status = result
-                        busy = false
+
+    Column(
+        Modifier
+            .width(760.dp)
+            .glassPanel(20.dp, borderColor = if (flashRim) Color.White else GlassBorder)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Primary single-row 6-control cinema dock
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 1. Compact [ 24 | 50 | 85 ] focal segmented bar
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x90182327))
+                    .border(1.dp, GlassTileBorder, RoundedCornerShape(12.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(24, 50, 85).forEach { mm ->
+                    val chosen = state.focal == mm
+                    val focalShape = RoundedCornerShape(9.dp)
+                    val focalInteraction = remember(mm) { MutableInteractionSource() }
+                    Box(
+                        Modifier
+                            .clip(focalShape)
+                            .background(if (chosen) Mint else Color.Transparent)
+                            .spatialHoverEffect(SpatialHoverStyle.Highlight)
+                            .controllerHapticFeedback(type = HapticPress, interactionSource = focalInteraction)
+                            .clickable(interactionSource = focalInteraction, indication = null) { store.lens(mm) }
+                            .heightIn(min = 38.dp)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "${mm}",
+                            color = if (chosen) Ink else Paper,
+                            fontSize = 17.sp,
+                            fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
+                            style = MonoNumStyle
+                        )
                     }
-                }.padding(horizontal=14.dp,vertical=7.dp),
-                contentAlignment = Alignment.Center) {
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            // 2. Hero Red Shutter button
+            val shutterEnabled = ready && !busy && !state.recording && state.progress == 1f
+            val shutterInteraction = remember { MutableInteractionSource() }
+            Box(
+                Modifier
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .alpha(if (shutterEnabled) 1f else 0.5f)
+                    .background(GlassCrimson)
+                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(24.dp))
+                    .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = shutterEnabled)
+                    .controllerHapticFeedback(type = HapticStrong, interactionSource = shutterInteraction)
+                    .clickable(
+                        interactionSource = shutterInteraction,
+                        indication = null,
+                        enabled = shutterEnabled
+                    ) {
+                        val pressed = android.os.SystemClock.elapsedRealtimeNanos()
+                        val snap = store.state.value
+                        busy = true
+                        com.lensstage.app.state.FilmProduction.expose(ctx, snap, pressed) { result ->
+                            status = result
+                            busy = false
+                        }
+                    }
+                    .padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).background(Paper, CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Text("快门", color = Paper, fontSize = 20.sp)
+                    Text(if (busy) "显影中" else "快门", color = Paper, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 }
             }
+
+            // 3. Hero Motion Record button (click for 3s or hold to record + haptic feedback)
             val recReady by rememberUpdatedState(ready && !busy && state.progress == 1f)
             val recActive by rememberUpdatedState(state.recording)
             Box(
-                Modifier.clip(RoundedCornerShape(22.dp))
+                Modifier
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
                     .background(if (state.recording) Color(0xFFD97724) else Tile)
-                    .heightIn(min = 44.dp)
+                    .border(1.dp, if (state.recording) Color(0x88FFFFFF) else GlassTileBorder, RoundedCornerShape(24.dp))
+                    .spatialHoverEffect(SpatialHoverStyle.Highlight)
                     .semantics {
-                        onClick(label = "录制运镜") {
+                        onClick(label = "录运镜") {
+                            runCatching { haptic.feedback(HapticStrong, HandController.Right) }
                             if (recActive) {
                                 com.lensstage.app.state.MotionRecorder.stop()
                                 true
@@ -338,6 +595,7 @@ internal fun StudioBar(onReturn: () -> Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
+                            runCatching { haptic.feedback(HapticStrong, HandController.Right) }
                             val downAt = android.os.SystemClock.uptimeMillis()
                             val wasRecording = recActive
                             if (wasRecording) {
@@ -356,43 +614,95 @@ internal fun StudioBar(onReturn: () -> Unit) {
                             }
                         }
                     }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 15.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(10.dp)
-                            .background(if (state.recording) Paper else Color(0xFFE9565C), CircleShape)
+                    PulsingDot(
+                        color = if (state.recording) Paper else Color(0xFFE9565C),
+                        active = state.recording,
+                        size = 10.dp
                     )
                     Spacer(Modifier.width(7.dp))
                     Text(
                         if (state.recording) "结束 ${String.format(Locale.ROOT, "%.1fs", state.recordingElapsedMs / 1000f)}"
-                        else "录制运镜",
+                        else "录运镜",
                         color = Paper,
-                        fontSize = 18.sp
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MonoNumStyle
                     )
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Shot.entries.forEach { shot ->
-                Control(shot.label, state.shot == shot, fontSize = 18.sp, horizontalPadding = 11.dp) { store.startShot(shot) }
-            }
-            Control("复位", fontSize = 18.sp, horizontalPadding = 11.dp) { store.resetCamera() }
-            Control("${state.style.label} ↻", fontSize = 18.sp, horizontalPadding = 11.dp) {
-                val all = Style.entries
-                store.style(all[(state.style.ordinal + 1) % all.size])
-            }
-            Control("← 沙盘", fontSize = 18.sp, horizontalPadding = 11.dp, onClick = onReturn)
-            Text(
-                status,
-                color = Mint,
-                fontSize = 15.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+
+            Spacer(Modifier.weight(1f))
+
+            // 4. Viewfinder toggle
+            Control(
+                text = "取景框",
+                chosen = state.viewfinderVisible,
+                fontSize = 16.sp,
+                horizontalPadding = 11.dp
+            ) { store.toggleViewfinder() }
+
+            // 5. Expandable secondary drawer toggle
+            Control(
+                text = if (moreExpanded) "收起 ⌄" else "更多 ⌃",
+                chosen = moreExpanded,
+                fontSize = 16.sp,
+                horizontalPadding = 11.dp
+            ) { moreExpanded = !moreExpanded }
+
+            // 6. Return to MR table
+            Control(
+                text = "← 沙盘",
+                fontSize = 16.sp,
+                horizontalPadding = 11.dp,
+                hapticType = HapticStrong,
+                onClick = onReturn
             )
         }
-        AndroidView(factory = { CameraPad(it) }, modifier = Modifier.fillMaxWidth().height(42.dp))
+
+        // Expandable 2nd row: Aspect ratio + 4 orbit presets + Sky style + Reset + status pill
+        AnimatedVisibility(
+            visible = moreExpanded,
+            enter = expandVertically(),
+            exit = shrinkVertically()
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Control(
+                    text = if (state.aspectScope) "2.39:1" else "16:9",
+                    chosen = state.aspectScope,
+                    fontSize = 16.sp,
+                    horizontalPadding = 10.dp
+                ) { store.toggleAspectScope() }
+                Shot.entries.forEach { shot ->
+                    Control(
+                        text = shot.label,
+                        chosen = state.shot == shot,
+                        fontSize = 16.sp,
+                        horizontalPadding = 10.dp
+                    ) { store.startShot(shot) }
+                }
+                Control(
+                    text = "${state.style.label} ↻",
+                    fontSize = 16.sp,
+                    horizontalPadding = 10.dp
+                ) {
+                    val all = Style.entries
+                    store.style(all[(state.style.ordinal + 1) % all.size])
+                }
+                Control("复位", fontSize = 16.sp, horizontalPadding = 10.dp) { store.resetCamera() }
+                Spacer(Modifier.weight(1f))
+                StatusPill(status, pulsing = busy || state.recording)
+            }
+        }
+
+        // Ultra-slim 32dp deep-space glass CameraPad
+        AndroidView(factory = { CameraPad(it) }, modifier = Modifier.fillMaxWidth().height(32.dp))
     }
 }
