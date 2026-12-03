@@ -188,6 +188,14 @@ object StoryboardExporter {
             }
         }
 
+        frame.videoPath?.let { vp ->
+            val vf = File(vp)
+            if (vf.isFile) {
+                vf.copyTo(File(dir, "cinema_clip.mp4"), overwrite = true)
+                files.add("cinema_clip.mp4")
+            }
+        }
+
         val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }

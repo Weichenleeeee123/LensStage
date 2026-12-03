@@ -20,6 +20,7 @@ class M2ClientsTest {
     private val settings=AiSettings(key="test-transport-only")
     private fun bytes(name: String)=ctx.assets.open(name).use { it.readBytes() }
     private abstract class Stub : AiTransport {
+        override suspend fun get(settings: AiSettings,route: String): JSONObject = error("Unexpected get")
         override suspend fun edit(settings: AiSettings,prompt: String,guide: ByteArray,cast: ByteArray): JSONObject =
             error("Unexpected edit")
         override suspend fun download(url: String): ByteArray = error("Unexpected download")

@@ -127,12 +127,32 @@ internal object FilmProduction {
         }
     }
 
+    fun generateVideo(
+        ctx: Context,
+        frame: Still,
+        props: List<Prop>,
+        onProgress: (String) -> Unit,
+        onDone: (com.lensstage.app.ai.VideoResult) -> Unit
+    ) {
+        val settings = LensStageStore.config
+        scope.launch {
+            val result = com.lensstage.app.ai.VideoGeneratorClient().generate(ctx, settings, frame, props, onProgress)
+            if (result.videoPath != null) {
+                val updated = frame.copy(videoPath = result.videoPath, videoSource = result.source)
+                withContext(Dispatchers.IO) { save(updated) }
+                LensStageStore.publish(updated)
+            }
+            onDone(result)
+        }
+    }
+
     private fun save(f: Still) {
         val p=f.camera.position
         val doc=JSONObject().put("number",f.number).put("id",f.id).put("mm",f.focal).put("style",f.style.name)
             .put("script",f.script).put("prompt",f.prompt).put("guide",f.guide.name).put("millis",f.millis)
             .put("image",f.image).put("source",f.source).put("x",p.x).put("y",p.y).put("z",p.z)
             .put("yaw",f.camera.yaw).put("pitch",f.camera.pitch).put("aspectScope",f.aspectScope)
+            .put("videoPath", f.videoPath).put("videoSource", f.videoSource)
         f.motion?.let { m ->
             val a = m.analysis
             val ep = m.endCamera.position
@@ -225,10 +245,12 @@ internal object FilmProduction {
                     MotionClip(samples, analysis, endCam, endGuide, endImg, m.optString("endSource", "离线示例"))
                 }
                 if(guide.isFile && (still.startsWith("asset:") || File(still).isFile)) {
+                    val vp = d.optString("videoPath").takeIf { it.isNotBlank() && File(it).isFile }
+                    val vs = if (vp != null) d.optString("videoSource").takeIf { it.isNotBlank() } else null
                     val restored = Still(d.getString("id"),d.getInt("number"),d.getInt("mm"),
                         Style.valueOf(d.getString("style")),d.getString("script"),c,d.getString("prompt"),
                         guide,d.getDouble("millis"),still,d.getString("source"),motion,
-                        d.optBoolean("aspectScope", false))
+                        d.optBoolean("aspectScope", false), vp, vs)
                     shotSeq.accumulateAndGet(restored.number, ::maxOf)
                     LensStageStore.publish(restored)
                 }

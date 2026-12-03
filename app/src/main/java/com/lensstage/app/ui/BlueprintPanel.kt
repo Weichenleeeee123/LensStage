@@ -140,19 +140,21 @@ private fun SettingsPanel(done: ()->Unit) {
     var key by remember { mutableStateOf(store.config.key) }
     var vision by remember { mutableStateOf(store.config.vision) }
     var image by remember { mutableStateOf(store.config.image) }
+    var video by remember { mutableStateOf(store.config.video) }
     var edits by remember { mutableStateOf(store.config.edits) }
     var error by remember { mutableStateOf(false) }
     Field("HTTPS API 基址",base) { if(base!=it) key=""; base=it }
     Field("API Key · 仅本次运行",key,true) { key=it }
     Field("多模态布景模型",vision) { vision=it }
     Field("多图生成模型",image) { image=it }
+    Field("视频生成模型",video) { video=it }
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Control("方舟多图",!edits) { edits=false }
         Control("兼容 images/edits",edits) { edits=true }
     }
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Control("保存",true) {
-            try { store.configure(AiSettings(base.trim(),key.trim(),vision.trim(),image.trim(),edits)); done() }
+            try { store.configure(AiSettings(base.trim(),key.trim(),vision.trim(),image.trim(),edits,video.trim())); done() }
             catch(e: Exception) { error=true }
         }
         Control("返回",onClick=done)
