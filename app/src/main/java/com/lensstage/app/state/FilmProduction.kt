@@ -15,6 +15,7 @@ internal object FilmProduction {
     fun expose(ctx: Context,snap: SetState,pressed: Long,onGuide: (String)->Unit) {
         val settings=LensStageStore.config
         scope.launch {
+            var pending: Still? = null
             try {
                 val guide=Shutter.shoot(ctx,snap,pressed)
                 val id=guide.file.nameWithoutExtension.removePrefix("guide-")
@@ -22,6 +23,7 @@ internal object FilmProduction {
                 val frame=Still(id,(board.maxOfOrNull { it.number } ?: 0)+1,snap.focal,snap.style,snap.script,
                     snap.camera,filmPrompt(snap.props,snap.camera,snap.focal,snap.style,snap.script),guide.file,guide.millis)
                 LensStageStore.publish(frame)
+                pending = frame
                 onGuide("${guide.millis.toInt()} ms")
                 val completed=ImageGeneratorClient().generate(ctx,settings,frame,board.count { it.style==frame.style })
                 withContext(Dispatchers.IO) { save(completed) }
@@ -30,7 +32,9 @@ internal object FilmProduction {
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 Log.e("LensStageBoard","Capture could not be completed",e)
-                onGuide("镜头保存失败")
+                val frame = pending
+                if (frame == null) onGuide("快门失败")
+                else LensStageStore.publish(frame.copy(source="保存失败 · 白模可查看"))
             }
         }
     }

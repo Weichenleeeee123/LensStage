@@ -56,7 +56,7 @@ internal class GuideRenderer(assets: AssetManager) {
         draws = geometry.compile(props)
         lights = props.filter { it.lamp != null && it.lamp.intensity>0f }.map {
             val m = transform(it.position,it.rotation)
-            Light(it,times(projection(82f,1f,.04f,9f),inverse(m)),V3(-m[8],-m[9],-m[10]))
+            Light(it,times(projection(41f,1f,.04f,9f),inverse(m)),V3(-m[8],-m[9],-m[10]))
         }
         if (shadowTexture != 0) glDeleteTextures(1,intArrayOf(shadowTexture),0)
         val id = IntArray(1)
@@ -116,12 +116,13 @@ internal class GuideRenderer(assets: AssetManager) {
                 color.mat("lightVP[$j]",light.projection)
                 glUniform3f(color.loc("lightPos[$j]"),p.position.x,p.position.y,p.position.z)
                 glUniform3f(color.loc("axis[$j]"),light.forward.x,light.forward.y,light.forward.z)
-                glUniform4f(color.loc("gel[$j]"),lamp.gel.rgb.x,lamp.gel.rgb.y,lamp.gel.rgb.z,lamp.intensity / 3000f)
+                glUniform4f(color.loc("gel[$j]"),lamp.gel.rgb.x,lamp.gel.rgb.y,lamp.gel.rgb.z,lamp.intensity / 1000f)
             }
             if (start>0) { glEnable(GL_BLEND); glBlendFunc(GL_ONE,GL_ONE) }
             draws.forEach {
                 color.mat("model",it.model)
                 glUniform1f(color.loc("shade"),it.shade)
+                glUniform1i(color.loc("studioSurface"),if(it.casts) 0 else 1)
                 it.mesh.draw()
             }
         }
@@ -184,7 +185,7 @@ precision highp float;
 precision highp sampler2DArrayShadow;
 in vec3 point,norm;
 uniform float shade;
-uniform int count,first;
+uniform int count,first,studioSurface;
 uniform vec3 lightPos[4],axis[4];
 uniform vec4 gel[4];
 uniform mat4 lightVP[4];
@@ -192,19 +193,24 @@ uniform sampler2DArrayShadow shadowMap;
 out vec4 result;
 void main(){
     vec3 n = normalize(norm);
-    vec3 value = first==0 ? vec3(.055+.33*max(dot(n,normalize(vec3(-.31,.74,.60))),0.)) : vec3(0.);
+    float fill=max(dot(n,normalize(vec3(-.31,.74,.60))),0.);
+    vec3 base=studioSurface==1 ? vec3(shade*shade*(.14+.22*fill)) :
+        shade*(.014+sqrt(fill)*vec3(.52,.54,.57));
+    vec3 direct=vec3(0.);
     for(int i=0;i<count;i++){
         vec3 delta=lightPos[i]-point;
         float dist=length(delta);
         vec3 dir=delta/max(dist,.0001);
-        float cone=smoothstep(.75471,.94552,dot(-dir,axis[i]));
+        // The SDK exposes full cone angles (19 and 41 degrees).
+        float cone=clamp((dot(-dir,axis[i])-cos(radians(20.5)))/
+                         (cos(radians(9.5))-cos(radians(20.5))),0.,1.);
         vec4 h=lightVP[i]*vec4(point,1.);
         vec3 uvz=h.xyz/h.w*.5+.5;
         if(h.w<=0. || any(lessThan(uvz,vec3(0.))) || any(greaterThan(uvz,vec3(1.)))) continue;
         float visibility=texture(shadowMap,vec4(uvz.xy,float(first+i),uvz.z-.00055));
-        value += gel[i].rgb*gel[i].a*cone*visibility*max(dot(n,dir),0.)/max(1.,dist*dist);
+        direct += pow(gel[i].rgb,vec3(2.2))*gel[i].a*pow(cone,4.)*visibility*max(dot(n,dir),0.)/max(.1,dist*dist);
     }
-    result=vec4(shade*sqrt(max(value,vec3(0.))),1.);
+    result=vec4((first==0 ? base : vec3(0.)) + shade*.92*sqrt(direct),1.);
 }"""
     }
 }

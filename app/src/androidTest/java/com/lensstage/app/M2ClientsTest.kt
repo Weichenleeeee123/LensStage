@@ -88,4 +88,31 @@ class M2ClientsTest {
         assertEquals("在线生成",result.source)
         assertArrayEquals(expected,File(result.image!!).readBytes())
     }
+
+    @Test fun compatibleEditUsesCastAndGuideAndAcceptsBase64() = runBlocking {
+        val shot=frame(Style.NEON)
+        val expected=bytes(Style.NEON.asset("close"))
+        val client=ImageGeneratorClient(object: Stub() {
+            override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject = error("Unexpected JSON route")
+            override suspend fun edit(settings: AiSettings,prompt: String,guide: ByteArray,cast: ByteArray): JSONObject {
+                assertArrayEquals(shot.guide.readBytes(),guide)
+                assertArrayEquals(bytes(shot.style.asset("cast")),cast)
+                return JSONObject().put("data",JSONArray().put(JSONObject().put("b64_json",Base64.encodeToString(expected,Base64.NO_WRAP))))
+            }
+        })
+        val complete=client.generate(ctx,AiSettings(key="test-transport-only",edits=true),shot,1)
+        assertArrayEquals(expected,File(complete.image!!).readBytes())
+    }
+
+    @Test fun imageDeadlineProducesAnOfflineFrame() = runBlocking {
+        val client=ImageGeneratorClient(object: Stub() {
+            override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
+                delay(30_000)
+                error("Deadline missed")
+            }
+        })
+        val result=client.generate(ctx,settings,frame(Style.RAIN),0)
+        assertEquals("离线示例 · 12 秒超时",result.source)
+        assertEquals("asset:"+Style.RAIN.asset("wide"),result.image)
+    }
 }

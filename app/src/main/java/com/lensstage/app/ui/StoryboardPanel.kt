@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -24,6 +25,12 @@ fun StoryboardPanel(slot: Int) {
     val state by LensStageStore.state.collectAsState()
     val frames=state.board.filter { (it.number-1)%3==slot }
     val ctx=LocalContext.current
+    val nav=LocalSpatialNavigator.current
+    // On a fresh app launch, restore successive neighbours after their placement anchor exists.
+    LaunchedEffect(Unit) {
+        if (slot<2 && state.board.any { (it.number-1)%3==slot+1 })
+            nav.openWindowContainer(com.lensstage.app.boardId(slot+1),tag="wall")
+    }
     var index by remember(frames.lastOrNull()?.id) { mutableIntStateOf(frames.lastIndex.coerceAtLeast(0)) }
     val frame=frames.getOrNull(index)
     var guide by remember(frame?.id) { mutableStateOf(false) }

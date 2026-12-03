@@ -27,7 +27,12 @@ fun filmPrompt(props: List<Prop>,camera: Camera,mm: Int,style: Style,script: Str
         val side = if ((p.x-camera.position.x)*cos(yaw)-(p.z-camera.position.z)*sin(yaw)<0) "left" else "right"
         "Key light camera-$side, ${it.lamp!!.gel.label}, ${it.lamp.intensity.toInt()} lm, height ${p.y}m."
     } ?: "Soft ambient light."
+    val angle = when {
+        camera.pitch > 8f -> "Low-angle framing, looking up."
+        camera.pitch < -8f -> "High-angle framing, looking down."
+        else -> "Level framing."
+    }
     return String.format(Locale.ROOT,
         "16:9 movie still. Follow image 1 precisely for framing, blocking, occlusion and cast shadows. Image 2 fixes cast identity and wardrobe. %s %s Lens %d mm, camera (%.2f, %.2f, %.2f) m, yaw %.1f°, pitch %.1f°. %s No lettering or overlays.",
-        style.direction,script,mm,camera.position.x,camera.position.y,camera.position.z,camera.yaw,camera.pitch,lighting)
+        style.direction,script,mm,camera.position.x,camera.position.y,camera.position.z,camera.yaw,camera.pitch,"$angle $lighting")
 }
