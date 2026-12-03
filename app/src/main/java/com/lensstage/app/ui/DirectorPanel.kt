@@ -28,6 +28,7 @@ import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.OpenStageResult
 import com.pico.spatial.ui.platform.containers.StageStyle
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 private val Ink = Color(0xF51B2526)
 private val Tile = Color(0xFF344345)
@@ -94,6 +95,9 @@ fun DirectorPanel() {
             Control("‹") { selectRelative(-1) }
             Text("已选  " + prop.label, fontWeight = FontWeight.Bold, fontSize = 26.sp, color = Mint)
             Control("›") { selectRelative(1) }
+            val p = prop.position
+            Text(String.format(Locale.ROOT, "X %.2f   Y %.2f   Z %.2f m", p.x, p.y, p.z),
+                color = Paper, fontSize = 17.sp)
         }
         Line {
             Box(Modifier.width(220.dp).height(55.dp).clip(RoundedCornerShape(10.dp)).background(Tile)
@@ -111,6 +115,7 @@ fun DirectorPanel() {
                 Gel.entries.forEach { gel -> Control(gel.label, gel == prop.lamp.gel) {
                     store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(gel = gel)) }
                 } }
+                Text("${prop.lamp.intensity.toInt()} lm", color = Mint, fontSize = 19.sp)
             }
             Line {
                 for (direction in listOf(-1, 1)) {

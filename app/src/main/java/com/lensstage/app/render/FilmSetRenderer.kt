@@ -35,6 +35,12 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     private var lastScale = -1f
     private var animating = false
 
+    fun tableDelta(delta: Vector3): V3 {
+        // Subtraction removes the window origin; inverse scale and tabletop tilt both apply.
+        val local = world.convertPositionFrom(delta, root) - world.convertPositionFrom(Vector3(0f), root)
+        return V3(local.x, local.y, local.z)
+    }
+
     suspend fun transition(returning: Boolean) {
         val camera = LensStageStore.state.value.camera
         val table = Transform(Vector3(0f,-.38f,-1.35f), EulerAngles(15f,-9f,0f), Vector3(TABLE_SCALE))
@@ -60,7 +66,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             animating = false
         }
         LensStageStore.transition(if (returning) 0f else 1f)
-        // Commit final pose before the native playback controller releases its binding.
+        // Keep the endpoint after native playback releases its binding.
         lastScale = -1f
         sync(LensStageStore.state.value)
     }

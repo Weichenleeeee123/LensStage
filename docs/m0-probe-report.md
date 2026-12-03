@@ -22,6 +22,8 @@
 
 ## 2. 实测关键坑点与编码规范（Milestone 1–3 必读）
 
+2026-12-03 已确认采用 Plan B。Milestone 2 须在同一布景、灯光和相机位姿下对照原生预览验证构图、遮挡和投影阴影，并实测从快门触发到取得完整 1024×576 PNG 字节的耗时小于 100 ms。计时包含离屏绘制、像素回读与 PNG 编码。
+
 1. **绑定 `RenderTexture` 顺序铁律**
    - **必须**先调用 `content.addEntity(captureEntity)` 把相机实体加入容器，**之后**再调用 `captureComponent.setColorRenderTarget(colorTarget)` 和 `setDepthRenderTarget(depthTarget)`，否则绑定返回 `false`。
 2. **全局资源生命周期**

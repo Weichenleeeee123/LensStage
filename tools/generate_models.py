@@ -12,6 +12,7 @@ CLAY = tm.visual.material.PBRMaterial(name="Porcelain", baseColorFactor=[221, 21
 
 def box(center, size):
     mesh = tm.creation.box(extents=size)
+    mesh.unmerge_vertices()
     mesh.apply_translation(center)
     return mesh
 
@@ -81,7 +82,9 @@ def architecture():
     for i in range(15):
         a, b = [math.pi * j / 15 for j in (i,i+1)]
         points = [[r*math.cos(t),1.64+r*math.sin(t),z] for r in [.80,1.05] for t in [a,b] for z in [-.19,.19]]
-        arch.append(tm.convex.convex_hull(points))
+        block = tm.convex.convex_hull(points)
+        block.unmerge_vertices()
+        arch.append(block)
     blinds = [box((x,1.13,0),(.1,2.26,.17)) for x in [-1.12,1.12]]
     for i in range(10):
         slat = box((0,0,0),(2.20,.09,.18))

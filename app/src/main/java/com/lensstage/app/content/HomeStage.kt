@@ -10,9 +10,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lensstage.app.DESK_ID
 import com.lensstage.app.TABLE_ID
-import com.lensstage.app.domain.V3
 import com.lensstage.app.render.FilmSetRenderer
-import com.lensstage.app.render.TABLE_SCALE
 import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.ui.Control
@@ -38,6 +36,7 @@ fun HomeStage(studio: Boolean) {
     val lengths = LocalPhysicalLengthConverter.current
     var renderer by remember { mutableStateOf<FilmSetRenderer?>(null) }
     var returning by remember { mutableStateOf(false) }
+    var studioReady by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         onDispose {
             renderer?.close()
@@ -61,6 +60,7 @@ fun HomeStage(studio: Boolean) {
             navigator.restoreWindowContainer(DESK_ID)
             navigator.closeStage()
         } else {
+            studioReady = true
             var frame = withFrameNanos { it }
             while (isActive) {
                 val now = withFrameNanos { it }
@@ -75,22 +75,26 @@ fun HomeStage(studio: Boolean) {
         }
     }
     val drag = if (studio) Modifier else Modifier.pointerInput(context) {
-        fun meters(pixel: Float) = with(density) { lengths.dpToLength(pixel.toDp(), LengthUnit.Meters) } / TABLE_SCALE
+        fun meters(pixel: Float) = with(density) { lengths.dpToLength(pixel.toDp(), LengthUnit.Meters) }
         detectSpatialDragGesture(context = context, targetedToEntity = TargetEntity.any {
             it.getName().startsWith("prop-")
+        }, onDragEnd = {
+            Log.i("LensStage", "Table drag ended at ${store.state.value.subject.position}")
         }, onDrag = { drag ->
             val id = drag.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
             if (id != null) {
                 val d = drag.dragAmount
-                store.offset(id,V3(meters(d.x),meters(-d.y),meters(d.z)))
+                renderer?.tableDelta(Vector3(meters(d.x),meters(-d.y),meters(d.z)))?.let { store.offset(id,it) }
             }
         })
     }
     SpatialView(modifier = Modifier.fillMaxSize().then(drag), attachments = {
         AttachmentPanel("director") {
             if (studio) StudioBar {
-                Log.d("LensStage", "Return to miniature requested")
-                returning = true
+                if (studioReady) {
+                    studioReady = false
+                    returning = true
+                }
             } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Control("布景控制") { navigator.openWindowContainer(DESK_ID, tag = "controls") }
                 DropIn()
@@ -102,7 +106,7 @@ fun HomeStage(studio: Boolean) {
         scene.initialize(store.state.value)
         val bar = checkNotNull(attachments.entity("director"))
         bar.components.get<TransformComponent>()?.apply {
-            setPosition(if (studio) Vector3(0f,1.16f,-1.48f) else Vector3(0f,-.205f,.22f))
+            setPosition(if (studio) Vector3(0f,1.16f,-1.48f) else Vector3(0f,-.257f,.268f))
         }
         content.addEntity(bar)
         renderer = scene

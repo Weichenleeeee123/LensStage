@@ -20,7 +20,7 @@ internal object StudioKeys {
         if (key in axes) {
             if (event.action == KeyEvent.ACTION_UP) {
                 held.remove(key)
-                Log.d("LensStage", "Key ${KeyEvent.keyCodeToString(key)} camera=${LensStageStore.state.value.camera}")
+                Log.i("LensStage", "Key ${KeyEvent.keyCodeToString(key)} camera=${LensStageStore.state.value.camera}")
             } else if (event.action == KeyEvent.ACTION_DOWN && held.add(key)) {
                 val axis = axes.getValue(key)
                 LensStageStore.move(axis[0]*.055f,axis[1]*.055f,axis[2]*.055f)
