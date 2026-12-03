@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -224,6 +226,19 @@ internal fun StudioBar(onReturn: () -> Unit) {
                 Modifier.clip(RoundedCornerShape(24.dp))
                     .background(if (state.recording) Color(0xFFD97724) else Tile)
                     .heightIn(min = 48.dp)
+                    .semantics {
+                        onClick(label = "录制运镜") {
+                            if (recActive) {
+                                com.lensstage.app.state.MotionRecorder.stop()
+                                true
+                            } else if (recReady) {
+                                com.lensstage.app.state.MotionRecorder.start(ctx) { result ->
+                                    status = result
+                                }
+                                true
+                            } else false
+                        }
+                    }
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
