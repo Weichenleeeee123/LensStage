@@ -4,10 +4,16 @@ import android.util.Log
 import com.lensstage.app.domain.*
 import com.lensstage.app.state.SetState
 import com.pico.spatial.core.ecs.*
+import com.pico.spatial.core.ecs.animation.AnimationBindTarget
+import com.pico.spatial.core.ecs.animation.EaseType
+import com.pico.spatial.core.ecs.animation.TweenAnimation
 import com.pico.spatial.core.ecs.resource.*
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.core.math.Transform
+import com.lensstage.app.state.LensStageStore
+import kotlinx.coroutines.delay
 
 const val TABLE_SCALE = .135f
 
@@ -27,6 +33,37 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     private val lights = mutableMapOf<Int, SpotLightComponent>()
     private var previous: SetState? = null
     private var lastScale = -1f
+    private var animating = false
+
+    suspend fun transition(returning: Boolean) {
+        val camera = LensStageStore.state.value.camera
+        val table = Transform(Vector3(0f,-.38f,-1.35f), EulerAngles(15f,-9f,0f), Vector3(TABLE_SCALE))
+        val stage = Transform((camera.position * -1f).vector(), EulerAngles(0f,0f,0f), Vector3(1f))
+        val tween = TweenAnimation.createTweenAnimation(bindTarget = AnimationBindTarget.bindTransform(),
+            from = if (returning) stage else table, to = if (returning) table else stage,
+            duration = .8f, easeType = EaseType.EASE_INOUT)
+        animating = true
+        try {
+            AnimationResource.generateWithTweenAnimation(tween).use { animation ->
+                animation.toGlobal()
+                world.playAnimation(animation).use { playback ->
+                    val duration = playback.getDuration()
+                    while (playback.valid && !playback.isComplete()) {
+                        val t = (playback.getTime() / duration).coerceIn(0f,1f)
+                        LensStageStore.transition(if (returning) 1f-t else t)
+                        delay(24)
+                    }
+                    Log.i("LensStage", "Completed native transform duration=$duration returning=$returning")
+                }
+            }
+        } finally {
+            animating = false
+        }
+        LensStageStore.transition(if (returning) 0f else 1f)
+        // Commit final pose before the native playback controller releases its binding.
+        lastScale = -1f
+        sync(LensStageStore.state.value)
+    }
 
     fun initialize(state: SetState) {
         root.setName(if (studio) "LensStage studio" else "LensStage miniature")
@@ -47,7 +84,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
         val t = if (studio) state.progress else 0f
         val scale = TABLE_SCALE + (1f - TABLE_SCALE) * t
         val camera = state.camera
-        if (lastScale != scale || (studio && previous?.camera != camera)) {
+        if (!animating && (lastScale != scale || (studio && previous?.camera != camera))) {
             if (studio) {
                 // Inverse view transform around eye level; headset tracking stays additive.
                 root.pose.setPosition(Vector3(0f,1.43f,0f))
@@ -55,12 +92,14 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
                 viewYaw.pose.setEulerAngles(EulerAngles(0f,-camera.yaw*t,0f))
                 world.pose.setPosition(Vector3(-camera.position.x*t,
                     -.38f*(1f-t) - camera.position.y*t, -1.35f*(1f-t) - camera.position.z*t))
+                world.pose.setEulerAngles(EulerAngles(15f*(1f-t),-9f*(1f-t),0f))
             } else {
                 world.pose.setPosition(Vector3(0f,-.14f,0f))
+                world.pose.setEulerAngles(EulerAngles(15f,-9f,0f))
             }
             world.pose.setScaleVector(Vector3(scale))
         }
-        if (previous?.props !== state.props || lastScale != scale) {
+        if (previous?.props !== state.props) {
             for (prop in state.props) {
                 val node = objects.getOrPut(prop.id) { instantiate(prop) }
                 if (previous?.props?.find { it.id == prop.id } != prop) {
@@ -75,6 +114,13 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
                     light.intensity = settings.intensity * scale * scale
                     light.attenuationRadius = 9f * scale
                 }
+            }
+        }
+        if (studio && lastScale != scale && previous?.props === state.props) {
+            for ((id, light) in lights) {
+                val lamp = state.props.first { it.id == id }.lamp ?: continue
+                light.intensity = lamp.intensity * scale * scale
+                light.attenuationRadius = 9f * scale
             }
         }
         previous = state

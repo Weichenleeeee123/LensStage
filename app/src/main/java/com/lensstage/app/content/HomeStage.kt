@@ -1,22 +1,110 @@
 package com.lensstage.app.content
 
+import android.util.Log
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import com.lensstage.app.DESK_ID
+import com.lensstage.app.TABLE_ID
+import com.lensstage.app.domain.V3
 import com.lensstage.app.render.FilmSetRenderer
+import com.lensstage.app.render.TABLE_SCALE
+import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.state.LensStageStore
+import com.lensstage.app.ui.Control
+import com.lensstage.app.ui.DropIn
+import com.lensstage.app.ui.StudioBar
+import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
+import com.pico.spatial.ui.platform.LengthUnit
+import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
+import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
+import kotlinx.coroutines.isActive
 
 @Composable
-fun HomeStage() {
+fun HomeStage(studio: Boolean) {
     val store = LensStageStore
     val state by store.state.collectAsState()
+    val navigator = LocalSpatialNavigator.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val lengths = LocalPhysicalLengthConverter.current
     var renderer by remember { mutableStateOf<FilmSetRenderer?>(null) }
-    DisposableEffect(Unit) { onDispose { renderer?.close() } }
-    SpatialView(initial = { content, _ ->
-        val scene = FilmSetRenderer(true)
-        renderer = scene
+    var returning by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose {
+            renderer?.close()
+            if (studio) store.stage(false)
+        }
+    }
+    LaunchedEffect(renderer, returning) {
+        if (renderer == null) return@LaunchedEffect
+        if (!studio) {
+            navigator.openWindowContainer(DESK_ID, tag = "controls")
+            return@LaunchedEffect
+        }
+        if (!returning) {
+            store.stage(true)
+            navigator.minimizeWindowContainer(TABLE_ID)
+            navigator.minimizeWindowContainer(DESK_ID)
+        }
+        renderer?.transition(returning)
+        if (returning) {
+            navigator.restoreWindowContainer(TABLE_ID)
+            navigator.restoreWindowContainer(DESK_ID)
+            navigator.closeStage()
+        } else {
+            var frame = withFrameNanos { it }
+            while (isActive) {
+                val now = withFrameNanos { it }
+                val dt = (now-frame)*1e-9f
+                StudioKeys.advance(dt)
+                val shot = store.state.value.shot
+                store.advanceShot(dt)
+                if (shot != null && store.state.value.shot == null)
+                    Log.i("LensStage", "Completed $shot camera=${store.state.value.camera}")
+                frame = now
+            }
+        }
+    }
+    val drag = if (studio) Modifier else Modifier.pointerInput(context) {
+        fun meters(pixel: Float) = with(density) { lengths.dpToLength(pixel.toDp(), LengthUnit.Meters) } / TABLE_SCALE
+        detectSpatialDragGesture(context = context, targetedToEntity = TargetEntity.any {
+            it.getName().startsWith("prop-")
+        }, onDrag = { drag ->
+            val id = drag.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
+            if (id != null) {
+                val d = drag.dragAmount
+                store.offset(id,V3(meters(d.x),meters(-d.y),meters(d.z)))
+            }
+        })
+    }
+    SpatialView(modifier = Modifier.fillMaxSize().then(drag), attachments = {
+        AttachmentPanel("director") {
+            if (studio) StudioBar {
+                Log.d("LensStage", "Return to miniature requested")
+                returning = true
+            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Control("布景控制") { navigator.openWindowContainer(DESK_ID, tag = "controls") }
+                DropIn()
+            }
+        }
+    }, initial = { content, attachments ->
+        val scene = FilmSetRenderer(studio)
         content.addEntity(scene.root)
-        store.stage(true)
-        store.transition(1f)
         scene.initialize(store.state.value)
+        val bar = checkNotNull(attachments.entity("director"))
+        bar.components.get<TransformComponent>()?.apply {
+            setPosition(if (studio) Vector3(0f,1.16f,-1.48f) else Vector3(0f,-.205f,.22f))
+        }
+        content.addEntity(bar)
+        renderer = scene
     }, update = { _, _ -> renderer?.sync(state) })
 }

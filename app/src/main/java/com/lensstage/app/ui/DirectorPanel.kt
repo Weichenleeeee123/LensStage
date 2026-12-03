@@ -1,0 +1,147 @@
+package com.lensstage.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lensstage.app.STUDIO_ID
+import com.lensstage.app.ai.loadSteps
+import com.lensstage.app.domain.*
+import com.lensstage.app.state.LensStageStore
+import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
+import com.pico.spatial.ui.platform.containers.OpenStageResult
+import com.pico.spatial.ui.platform.containers.StageStyle
+import kotlinx.coroutines.launch
+
+private val Ink = Color(0xF51B2526)
+private val Tile = Color(0xFF344345)
+private val Mint = Color(0xFFB8EAD4)
+private val Paper = Color(0xFFF1F1E9)
+
+@Composable
+internal fun Control(text: String, chosen: Boolean = false, onClick: () -> Unit) {
+    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (chosen) Mint else Tile)
+        .clickable(onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center) {
+        Text(text, fontSize = 22.sp, color = if (chosen) Ink else Paper)
+    }
+}
+
+@Composable
+internal fun DropIn() {
+    val nav = LocalSpatialNavigator.current
+    val scope = rememberCoroutineScope()
+    var opening by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    Control(if (error) "重试进入" else "Drop In  →", true) {
+        if (!opening) scope.launch {
+            opening = true
+            try { error = nav.openStage(STUDIO_ID, style = StageStyle.Full) != OpenStageResult.Allowed }
+            finally { opening = false }
+        }
+    }
+}
+
+@Composable
+private fun Line(content: @Composable RowScope.() -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        content = content)
+}
+
+@Composable
+fun DirectorPanel() {
+    val store = LensStageStore
+    val state by store.state.collectAsState()
+    val prop = state.subject
+    val assets = LocalContext.current.assets
+    var family by rememberSaveable { mutableStateOf(Family.ACTOR) }
+    Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("造景台  /  布景", color = Paper, fontWeight = FontWeight.Bold, fontSize = 36.sp)
+            DropIn()
+        }
+        Line {
+            Family.entries.forEach { Control(it.label, it == family) { family = it } }
+            Control("＋ 阶梯台") { store.add(loadSteps(assets)) }
+        }
+        Asset.entries.filter { it.family == family }.chunked(4).forEach { row ->
+            Line { row.forEach { Control("＋ " + it.label) { store.add(it) } } }
+        }
+        Spacer(Modifier.height(1.dp).fillMaxWidth().background(Tile))
+        Line {
+            fun selectRelative(step: Int) {
+                val index = state.props.indexOfFirst { it.id == prop.id }
+                store.select(state.props[Math.floorMod(index + step, state.props.size)].id)
+            }
+            Control("‹") { selectRelative(-1) }
+            Text("已选  " + prop.label, fontWeight = FontWeight.Bold, fontSize = 26.sp, color = Mint)
+            Control("›") { selectRelative(1) }
+        }
+        Line {
+            Box(Modifier.width(220.dp).height(55.dp).clip(RoundedCornerShape(10.dp)).background(Tile)
+                .pointerInput(prop.id) { detectDragGestures { change, d ->
+                    change.consume()
+                    store.offset(prop.id, V3(d.x * .004f,0f,d.y * .004f))
+                } }, contentAlignment = Alignment.Center) { Text("拖动平移  ↔ ↕", color = Paper, fontSize = 21.sp) }
+            Control("降") { store.offset(prop.id,V3(0f,-.12f,0f)) }
+            Control("升") { store.offset(prop.id,V3(0f,.12f,0f)) }
+            Control("转 −") { store.edit(prop.id) { it.copy(rotation = it.rotation + V3(0f,-15f,0f)) } }
+            Control("转 ＋") { store.edit(prop.id) { it.copy(rotation = it.rotation + V3(0f,15f,0f)) } }
+        }
+        if (prop.lamp != null) {
+            Line {
+                Gel.entries.forEach { gel -> Control(gel.label, gel == prop.lamp.gel) {
+                    store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(gel = gel)) }
+                } }
+            }
+            Line {
+                for (direction in listOf(-1, 1)) {
+                    Control(if (direction < 0) "压低" else "抬高") {
+                        store.edit(prop.id) { it.copy(rotation = it.rotation + V3(direction*10f,0f,0f)) }
+                    }
+                    Control(if (direction < 0) "调暗" else "调亮") {
+                        store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(intensity =
+                            (it.lamp.intensity + direction*1500f).coerceIn(0f,30000f))) }
+                    }
+                }
+            }
+        } else Line {
+            Control("缩小") { store.edit(prop.id) { it.copy(scale = (it.scale / 1.15f).coerceAtLeast(.2f)) } }
+            Control("放大") { store.edit(prop.id) { it.copy(scale = (it.scale * 1.15f).coerceAtMost(4f)) } }
+        }
+    }
+}
+
+@Composable
+internal fun StudioBar(onReturn: () -> Unit) {
+    val store = LensStageStore
+    val state by store.state.collectAsState()
+    Column(Modifier.width(666.dp)
+        .background(Ink, RoundedCornerShape(18.dp)).padding(13.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Line {
+            Shot.entries.forEach { shot -> Control(shot.label, state.shot == shot) { store.startShot(shot) } }
+            Control("复位") { store.resetCamera() }
+            Control("← 沙盘", onClick = onReturn)
+        }
+        AndroidView(factory = { CameraPad(it) }, modifier = Modifier.fillMaxWidth().height(44.dp))
+    }
+}
