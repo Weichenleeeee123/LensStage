@@ -3,6 +3,8 @@ package com.lensstage.app.state
 import android.content.Context
 import android.util.Log
 import com.lensstage.app.ai.ImageGeneratorClient
+import com.lensstage.app.audio.SoundCue
+import com.lensstage.app.audio.StudioAudio
 import com.lensstage.app.domain.*
 import com.lensstage.app.render.Guide
 import com.lensstage.app.render.Shutter
@@ -30,6 +32,7 @@ internal object FilmProduction {
         val settings=LensStageStore.config
         val number = allocateShotNumber(LensStageStore.state.value.board)
         LensStageStore.triggerFlash()
+        StudioAudio.play(ctx, SoundCue.SHUTTER)
         scope.launch {
             var pending: Still? = null
             try {

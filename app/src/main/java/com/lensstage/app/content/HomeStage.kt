@@ -10,12 +10,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lensstage.app.DESK_ID
 import com.lensstage.app.TABLE_ID
+import com.lensstage.app.audio.SoundCue
+import com.lensstage.app.audio.StudioAudio
 import com.lensstage.app.render.FilmSetRenderer
 import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.ui.Control
 import com.lensstage.app.ui.DropIn
 import com.lensstage.app.ui.StudioBar
+import com.lensstage.app.ui.glassPanel
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.content.SpatialView
@@ -60,6 +63,16 @@ fun HomeStage(studio: Boolean) {
             }
         }
     }
+    LaunchedEffect(studio, state.flashSeq) {
+        if (!studio || state.flashSeq == 0L) return@LaunchedEffect
+        val steps = 7
+        for (i in 0..steps) {
+            val alpha = 0.85f * (1f - i.toFloat() / steps)
+            renderer?.setFlash(alpha)
+            kotlinx.coroutines.delay(20)
+        }
+        renderer?.setFlash(0f)
+    }
     LaunchedEffect(renderer, returning) {
         if (renderer == null) return@LaunchedEffect
         if (!studio) {
@@ -68,11 +81,13 @@ fun HomeStage(studio: Boolean) {
             return@LaunchedEffect
         }
         if (!returning) {
+            StudioAudio.warmup(context)
             store.stage(true)
             navigator.minimizeWindowContainer(TABLE_ID)
             navigator.minimizeWindowContainer(DESK_ID)
             // Keep the first wall panel anchored beside the table while moving into Full Space.
         }
+        StudioAudio.play(context, SoundCue.DROP_IN, renderer?.root)
         renderer?.transition(returning)
         if (returning) {
             navigator.restoreWindowContainer(TABLE_ID)
@@ -115,13 +130,16 @@ fun HomeStage(studio: Boolean) {
                     studioReady = false
                     returning = true
                 }
-            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            } else Row(
+                Modifier.glassPanel(18.dp).padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Control("布景控制") { navigator.openWindowContainer(DESK_ID, tag = "controls") }
                 DropIn()
             }
         }
     }, initial = { content, attachments ->
-        val scene = FilmSetRenderer(studio)
+        val scene = FilmSetRenderer(studio, context.assets)
         content.addEntity(scene.root)
         scene.initialize(store.state.value)
         if (studio) {
@@ -131,7 +149,7 @@ fun HomeStage(studio: Boolean) {
         }
         val bar = checkNotNull(attachments.entity("director"))
         bar.components.get<TransformComponent>()?.apply {
-            setPosition(if (studio) Vector3(0f,1.16f,-1.48f) else Vector3(0f,-.257f,.268f))
+            setPosition(if (studio) Vector3(0f,1.12f,-1.48f) else Vector3(0f,-.257f,.268f))
         }
         content.addEntity(bar)
         renderer = scene

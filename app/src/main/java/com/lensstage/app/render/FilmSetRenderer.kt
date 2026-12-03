@@ -1,5 +1,7 @@
 package com.lensstage.app.render
 
+import android.content.res.AssetManager
+import android.graphics.BitmapFactory
 import android.util.Log
 import com.lensstage.app.domain.*
 import com.lensstage.app.state.SetState
@@ -22,7 +24,7 @@ private fun V3.vector() = Vector3(x,y,z)
 private fun V3.angles() = EulerAngles(x,y,z)
 
 /** Each container owns its ECS resources; both project the same metre-space film set. */
-internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
+internal class FilmSetRenderer(private val studio: Boolean, private val assets: AssetManager) : AutoCloseable {
     val root = Entity()
     private val viewYaw = Entity().also { root.addChild(it) }
     private val world = Entity().also { viewYaw.addChild(it) }
@@ -31,12 +33,19 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     private val materials = mutableMapOf<Float, PhysicallyBasedMaterial>()
     private val objects = mutableMapOf<Int, Entity>()
     private val lights = mutableMapOf<Int, SpotLightComponent>()
+    private val skyTextures = mutableMapOf<Style, TextureResource>()
+    private var skyMaterial: UnlitMaterial? = null
+    private var appliedSkyStyle: Style? = null
+    private var appliedSkyFade: Float = -1f
     private var previous: SetState? = null
     private var lastScale = -1f
     private var animating = false
     private var finder: Viewfinder? = null
     fun attachMonitor(entity: Entity) {
         finder = Viewfinder(entity, world).also { it.initialize() }
+    }
+    fun setFlash(alpha: Float) {
+        finder?.setFlash(alpha)
     }
 
     fun tableDelta(delta: Vector3): V3 {
@@ -77,18 +86,56 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
 
     fun initialize(state: SetState) {
         root.setName(if (studio) "LensStage studio" else "LensStage miniature")
-        studioSurfaces.take(if (studio) 3 else 1).forEach { box(world,it.center,it.size,it.shade) }
+        studioSurfaces.take(if (studio) 2 else 1).forEach { box(world,it.center,it.size,it.shade) }
         val fill = Entity()
         world.addChild(fill)
         fill.pose.setEulerAngles(EulerAngles(-48f,-28f,0f))
         fill.components.set(DirectionalLightComponent(Color4(.93f,.95f,1f,1f), 550f, false))
+        if (studio) {
+            val skyDome = Entity()
+            skyDome.setName("LensStage skydome")
+            viewYaw.addChild(skyDome)
+            val skyMesh = own(MeshResource.createSphere(38f))
+            val skyMat = own(UnlitMaterial.create()).apply {
+                setCullingMode(MaterialCullingMode.NONE)
+                setApplyToneMapping(false)
+                setBaseColor(Color4(0f, 0f, 0f, 1f))
+            }
+            skyDome.components.set(ModelComponent(skyMesh, skyMat))
+            skyMaterial = skyMat
+            applySky(state.style, state.progress)
+        }
         sync(state)
         Log.i("LensStage", "Ready ${if (studio) "studio" else "table"} with ${objects.size} props")
+    }
+
+    private fun applySky(style: Style, fade: Float) {
+        val mat = skyMaterial ?: return
+        val clamped = fade.coerceIn(0f, 1f)
+        if (appliedSkyStyle != style) {
+            val tex = skyTextures.getOrPut(style) {
+                val bmp = assets.open("sky/${style.folder}.jpg").use(BitmapFactory::decodeStream)
+                checkNotNull(bmp) { "Missing skydome asset for ${style.folder}" }
+                try {
+                    own(TextureResource.create(bmp))
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            mat.setBaseColorTextureParameter(MaterialTextureParameter(tex))
+            appliedSkyStyle = style
+            appliedSkyFade = -1f
+        }
+        if (kotlin.math.abs(appliedSkyFade - clamped) > 0.01f) {
+            mat.setBaseColor(Color4(clamped, clamped, clamped, 1f))
+            appliedSkyFade = clamped
+        }
     }
 
     fun sync(state: SetState) {
         finder?.lens(state.focal)
         val t = if (studio) state.progress else 0f
+        if (studio) applySky(state.style, t)
         val scale = TABLE_SCALE + (1f - TABLE_SCALE) * t
         val camera = state.camera
         if (!animating && (lastScale != scale || (studio && previous?.camera != camera))) {

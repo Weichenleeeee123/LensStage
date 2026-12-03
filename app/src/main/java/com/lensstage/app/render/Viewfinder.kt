@@ -11,6 +11,9 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
     private val resources = mutableListOf<Resource>()
     private val camera = SceneCaptureComponent()
     private var focal = 0
+    private var flashPlane: Entity? = null
+    private var flashMat: UnlitMaterial? = null
+
     fun initialize() {
         val target = own(TextureResource.createRenderTexture(
             RenderTextureDescriptor(1024,576,TexturePixelFormat.RGBA8_UNORM),"LensStage optical frame"))
@@ -30,7 +33,18 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
             setBaseColor(Color4.WHITE)
             setBaseColorTextureParameter(MaterialTextureParameter(target))
         }
-        screen.components.set(ModelComponent(own(MeshResource.createPlane(.96f,.54f)),film))
+        val screenMesh = own(MeshResource.createPlane(.96f,.54f))
+        screen.components.set(ModelComponent(screenMesh,film))
+        val flash = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setBaseColor(Color4(1f, 1f, 1f, 0f))
+        }
+        val fPlane = child(screen, "Shutter flash", Vector3(0f, 0f, .003f)).apply {
+            components.get<TransformComponent>()!!.setScaleVector(Vector3(0f))
+            components.set(ModelComponent(screenMesh, flash))
+        }
+        flashMat = flash
+        flashPlane = fPlane
         val ink = own(UnlitMaterial.create()).apply { setBaseColor(Color4(.60f,.64f,.62f,1f)) }
         val unit = own(MeshResource.createBox(Vector3(1f)))
         fun rule(x: Float,y: Float,w: Float,h: Float) {
@@ -45,6 +59,18 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
             rule(0f,side*.243f,.864f,.001f)
         }
         lens(24)
+    }
+
+    fun setFlash(alpha: Float) {
+        val a = alpha.coerceIn(0f, 1f)
+        val plane = flashPlane ?: return
+        val mat = flashMat ?: return
+        if (a <= 0.01f) {
+            plane.components.get<TransformComponent>()?.setScaleVector(Vector3(0f))
+        } else {
+            plane.components.get<TransformComponent>()?.setScaleVector(Vector3(1f))
+            mat.setBaseColor(Color4(1f, 1f, 1f, a))
+        }
     }
     fun lens(mm: Int) {
         if (mm == focal) return

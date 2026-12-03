@@ -55,7 +55,7 @@ fun StoryboardPanel(slot: Int) {
     var notice by remember(frame?.id) { mutableStateOf("") }
 
     Column(
-        Modifier.fillMaxSize().background(Color(0xff172322)).padding(16.dp),
+        Modifier.fillMaxSize().glassPanel(22.dp).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (frame == null) {
@@ -92,7 +92,7 @@ fun StoryboardPanel(slot: Int) {
                 if (motion != null) {
                     Box(
                         Modifier.clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF284643))
+                            .background(Color(0xA0284643))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
@@ -114,8 +114,7 @@ fun StoryboardPanel(slot: Int) {
             }
             Column(
                 Modifier.fillMaxWidth().weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xCC0E1618))
+                    .glassCard(12.dp)
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

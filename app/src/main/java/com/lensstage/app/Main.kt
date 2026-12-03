@@ -15,13 +15,13 @@ fun mainApp(scope: SpatialAppScope) = with(scope) {
     DefaultWindowContainer { PicoTheme { HomeStage(studio = false) } }
     WindowContainer(id = DESK_ID, form = Form.Planar,
         defaultSize = WindowContainerSize(width = 740.dp, height = 560.dp),
-        enableMaterialBackground = false,
+        enableMaterialBackground = true,
         placement = { containers.firstOrNull { it.id == TABLE_ID }?.let { Placement.left(it, 12.dp) } ?: Placement.none() }
     ) { PicoTheme { DirectorPanel() } }
     Stage(id = STUDIO_ID) { PicoTheme { HomeStage(studio = true) } }
     repeat(3) { slot ->
         WindowContainer(id=boardId(slot),form=Form.Planar,
-            defaultSize=WindowContainerSize(width=720.dp,height=510.dp),enableMaterialBackground=false,
+            defaultSize=WindowContainerSize(width=720.dp,height=540.dp),enableMaterialBackground=true,
             placement={
                 val anchor=if(slot==0) TABLE_ID else boardId(slot-1)
                 containers.firstOrNull { it.id==anchor }?.let { Placement.right(it,if(slot==0) 155.dp else 12.dp) } ?: Placement.none()

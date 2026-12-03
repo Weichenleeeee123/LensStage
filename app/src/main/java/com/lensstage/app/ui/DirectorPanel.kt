@@ -1,6 +1,7 @@
 package com.lensstage.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -34,17 +35,24 @@ import com.pico.spatial.ui.platform.containers.StageStyle
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private val Ink = Color(0xF51B2526)
-private val Tile = Color(0xFF344345)
-private val Mint = Color(0xFFB8EAD4)
-private val Paper = Color(0xFFF1F1E9)
+private val Ink = GlassInk
+private val Tile = GlassTile
+private val Mint = GlassMint
+private val Paper = GlassPaper
 
 @Composable
 internal fun Control(text: String, chosen: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (chosen) Mint else Tile)
-        .clickable(onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 22.sp, color = if (chosen) Ink else Paper)
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier.clip(shape)
+            .background(if (chosen) Mint else Tile)
+            .border(1.dp, if (chosen) Mint else GlassTileBorder, shape)
+            .clickable(onClick = onClick)
+            .heightIn(min = 46.dp)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, fontSize = 20.sp, color = if (chosen) Ink else Paper, maxLines = 1)
     }
 }
 
@@ -78,75 +86,83 @@ fun DirectorPanel() {
     val nav = LocalSpatialNavigator.current
     var family by rememberSaveable { mutableStateOf(Family.ACTOR) }
     var blueprint by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp)) {
+    Column(Modifier.fillMaxSize().glassPanel(22.dp).verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Text("造景台  /  布景", color = Paper, fontWeight = FontWeight.Bold, fontSize = 36.sp)
-            Control(if (blueprint) "资产台" else "AI 布景",blueprint) { blueprint = !blueprint }
-            if (state.board.isNotEmpty()) Control("分镜墙") {
-                state.board.map { (it.number-1)%3 }.distinct().forEach {
-                    nav.openWindowContainer(com.lensstage.app.boardId(it),tag="wall")
+            Text("造景台  /  布景", color = Paper, fontWeight = FontWeight.Bold, fontSize = 32.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Control(if (blueprint) "资产台" else "AI 布景",blueprint) { blueprint = !blueprint }
+                if (state.board.isNotEmpty()) Control("分镜墙") {
+                    state.board.map { (it.number-1)%3 }.distinct().forEach {
+                        nav.openWindowContainer(com.lensstage.app.boardId(it),tag="wall")
+                    }
                 }
+                DropIn()
             }
-            DropIn()
         }
         if (blueprint) {
-            BlueprintPanel()
+            Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                BlueprintPanel()
+            }
             return@Column
         }
-        Line {
-            Family.entries.forEach { Control(it.label, it == family) { family = it } }
-            Control("＋ 阶梯台") { store.add(loadSteps(assets)) }
-        }
-        Asset.entries.filter { it.family == family }.chunked(4).forEach { row ->
-            Line { row.forEach { Control("＋ " + it.label) { store.add(it) } } }
-        }
-        Spacer(Modifier.height(1.dp).fillMaxWidth().background(Tile))
-        Line {
-            fun selectRelative(step: Int) {
-                val index = state.props.indexOfFirst { it.id == prop.id }
-                store.select(state.props[Math.floorMod(index + step, state.props.size)].id)
-            }
-            Control("‹") { selectRelative(-1) }
-            Text("已选  " + prop.label, fontWeight = FontWeight.Bold, fontSize = 26.sp, color = Mint)
-            Control("›") { selectRelative(1) }
-            val p = prop.position
-            Text(String.format(Locale.ROOT, "X %.2f   Y %.2f   Z %.2f m", p.x, p.y, p.z),
-                color = Paper, fontSize = 17.sp)
-        }
-        Line {
-            Box(Modifier.width(220.dp).height(55.dp).clip(RoundedCornerShape(10.dp)).background(Tile)
-                .pointerInput(prop.id) { detectDragGestures { change, d ->
-                    change.consume()
-                    store.offset(prop.id, V3(d.x * .004f,0f,d.y * .004f))
-                } }, contentAlignment = Alignment.Center) { Text("拖动平移  ↔ ↕", color = Paper, fontSize = 21.sp) }
-            Control("降") { store.offset(prop.id,V3(0f,-.12f,0f)) }
-            Control("升") { store.offset(prop.id,V3(0f,.12f,0f)) }
-            Control("转 −") { store.edit(prop.id) { it.copy(rotation = it.rotation + V3(0f,-15f,0f)) } }
-            Control("转 ＋") { store.edit(prop.id) { it.copy(rotation = it.rotation + V3(0f,15f,0f)) } }
-        }
-        if (prop.lamp != null) {
+        Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Line {
-                Gel.entries.forEach { gel -> Control(gel.label, gel == prop.lamp.gel) {
-                    store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(gel = gel)) }
-                } }
-                Text("${prop.lamp.intensity.toInt()} lm", color = Mint, fontSize = 19.sp)
+                Family.entries.forEach { Control(it.label, it == family) { family = it } }
+                Control("＋ 阶梯台") { store.add(loadSteps(assets)) }
+            }
+            Asset.entries.filter { it.family == family }.chunked(4).forEach { row ->
+                Line { row.forEach { Control("＋ " + it.label) { store.add(it) } } }
+            }
+        }
+        Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Line {
+                fun selectRelative(step: Int) {
+                    val index = state.props.indexOfFirst { it.id == prop.id }
+                    store.select(state.props[Math.floorMod(index + step, state.props.size)].id)
+                }
+                Control("‹") { selectRelative(-1) }
+                Text("已选  " + prop.label, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = Mint)
+                Control("›") { selectRelative(1) }
+                val p = prop.position
+                Text(String.format(Locale.ROOT, "X %.2f   Y %.2f   Z %.2f m", p.x, p.y, p.z),
+                    color = GlassMuted, fontSize = 17.sp)
             }
             Line {
-                for (direction in listOf(-1, 1)) {
-                    Control(if (direction < 0) "压低" else "抬高") {
-                        store.edit(prop.id) { it.copy(rotation = it.rotation + V3(direction*10f,0f,0f)) }
-                    }
-                    Control(if (direction < 0) "调暗" else "调亮") {
-                        store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(intensity =
-                            (it.lamp.intensity + direction*1500f).coerceIn(0f,30000f))) }
+                Box(Modifier.width(210.dp).height(50.dp).clip(RoundedCornerShape(10.dp))
+                    .background(Tile).border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp))
+                    .pointerInput(prop.id) { detectDragGestures { change, d ->
+                        change.consume()
+                        store.offset(prop.id, V3(d.x * .004f,0f,d.y * .004f))
+                    } }, contentAlignment = Alignment.Center) { Text("拖动平移  ↔ ↕", color = Paper, fontSize = 20.sp) }
+                Control("降") { store.offset(prop.id,V3(0f,-.12f,0f)) }
+                Control("升") { store.offset(prop.id,V3(0f,.12f,0f)) }
+                Control("转 −") { store.edit(prop.id) { it.copy(rotation = it.rotation + V3(0f,-15f,0f)) } }
+                Control("转 ＋") { store.edit(prop.id) { it.copy(rotation = it.rotation + V3(0f,15f,0f)) } }
+            }
+            if (prop.lamp != null) {
+                Line {
+                    Gel.entries.forEach { gel -> Control(gel.label, gel == prop.lamp.gel) {
+                        store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(gel = gel)) }
+                    } }
+                    Text("${prop.lamp.intensity.toInt()} lm", color = Mint, fontSize = 18.sp)
+                }
+                Line {
+                    for (direction in listOf(-1, 1)) {
+                        Control(if (direction < 0) "压低" else "抬高") {
+                            store.edit(prop.id) { it.copy(rotation = it.rotation + V3(direction*10f,0f,0f)) }
+                        }
+                        Control(if (direction < 0) "调暗" else "调亮") {
+                            store.edit(prop.id) { it.copy(lamp = it.lamp!!.copy(intensity =
+                                (it.lamp.intensity + direction*1500f).coerceIn(0f,30000f))) }
+                        }
                     }
                 }
+            } else Line {
+                Control("缩小") { store.edit(prop.id) { it.copy(scale = (it.scale / 1.15f).coerceAtLeast(.2f)) } }
+                Control("放大") { store.edit(prop.id) { it.copy(scale = (it.scale * 1.15f).coerceAtMost(4f)) } }
             }
-        } else Line {
-            Control("缩小") { store.edit(prop.id) { it.copy(scale = (it.scale / 1.15f).coerceAtLeast(.2f)) } }
-            Control("放大") { store.edit(prop.id) { it.copy(scale = (it.scale * 1.15f).coerceAtMost(4f)) } }
         }
     }
 }
@@ -159,7 +175,14 @@ internal fun StudioBar(onReturn: () -> Unit) {
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var flashRim by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("准备快门") }
+    LaunchedEffect(state.flashSeq) {
+        if (state.flashSeq == 0L) return@LaunchedEffect
+        flashRim = true
+        kotlinx.coroutines.delay(140)
+        flashRim = false
+    }
     LaunchedEffect(state.props) {
         ready = false
         try {
@@ -171,9 +194,10 @@ internal fun StudioBar(onReturn: () -> Unit) {
             status = "快门初始化失败"
         }
     }
-    Column(Modifier.width(720.dp)
-        .background(Ink, RoundedCornerShape(18.dp)).padding(13.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.width(740.dp)
+        .glassPanel(20.dp, borderColor = if (flashRim) Color.White else GlassBorder)
+        .padding(13.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Line {
             listOf(24,50,85).forEach { mm -> Control("$mm mm", state.focal == mm) { store.lens(mm) } }
             Box(Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xffcd343d))
@@ -244,6 +268,10 @@ internal fun StudioBar(onReturn: () -> Unit) {
         Line {
             Shot.entries.forEach { shot -> Control(shot.label, state.shot == shot) { store.startShot(shot) } }
             Control("复位") { store.resetCamera() }
+            Control("${state.style.label} ↻") {
+                val all = Style.entries
+                store.style(all[(state.style.ordinal + 1) % all.size])
+            }
             Control("← 沙盘", onClick = onReturn)
         }
         AndroidView(factory = { CameraPad(it) }, modifier = Modifier.fillMaxWidth().height(44.dp))

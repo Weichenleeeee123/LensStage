@@ -3,6 +3,8 @@ package com.lensstage.app.state
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.lensstage.app.audio.SoundCue
+import com.lensstage.app.audio.StudioAudio
 import com.lensstage.app.domain.MotionSample
 import com.lensstage.app.domain.MotionTranslator
 import com.lensstage.app.render.Shutter
@@ -24,6 +26,7 @@ internal object MotionRecorder {
             val startSnap = LensStageStore.state.value
             val startNanos = SystemClock.elapsedRealtimeNanos()
             LensStageStore.triggerFlash()
+            StudioAudio.play(ctx, SoundCue.REC_START)
             val startGuideDeferred = async { Shutter.shoot(ctx, startSnap, startNanos) }
             val samples = mutableListOf(MotionSample(0L, startSnap.camera))
             LensStageStore.setRecording(true, 0L, 1)
@@ -48,6 +51,7 @@ internal object MotionRecorder {
                 }
                 val endNanos = SystemClock.elapsedRealtimeNanos()
                 LensStageStore.triggerFlash()
+                StudioAudio.play(ctx, SoundCue.REC_STOP)
                 val startGuide = startGuideDeferred.await()
                 val endGuide = Shutter.shoot(ctx, endSnap, endNanos)
                 val analysis = MotionTranslator.analyze(
