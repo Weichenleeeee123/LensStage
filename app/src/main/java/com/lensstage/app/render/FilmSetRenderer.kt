@@ -1,9 +1,15 @@
 package com.lensstage.app.render
 
 import android.content.res.AssetManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.util.Log
 import com.lensstage.app.domain.*
+import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.SetState
 import com.pico.spatial.core.ecs.*
 import com.pico.spatial.core.ecs.animation.AnimationBindTarget
@@ -12,38 +18,65 @@ import com.pico.spatial.core.ecs.animation.TweenAnimation
 import com.pico.spatial.core.ecs.resource.*
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
-import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.core.math.Transform
-import com.lensstage.app.state.LensStageStore
+import com.pico.spatial.core.math.Vector3
 import kotlinx.coroutines.delay
 
 const val TABLE_SCALE = .135f
 
 private val Entity.pose get() = checkNotNull(components.get<TransformComponent>())
-private fun V3.vector() = Vector3(x,y,z)
-private fun V3.angles() = EulerAngles(x,y,z)
+private fun V3.vector() = Vector3(x, y, z)
+private fun V3.angles() = EulerAngles(x, y, z)
 
-/** Each container owns its ECS resources; both project the same metre-space film set. */
+/** Each container owns its ECS resources; stageSet is isolated from stageGuides for Viewfinder capture. */
 internal class FilmSetRenderer(private val studio: Boolean, private val assets: AssetManager) : AutoCloseable {
     val root = Entity()
     private val viewYaw = Entity().also { root.addChild(it) }
     private val world = Entity().also { viewYaw.addChild(it) }
+
+    // Strict separation: stageSet goes into Viewfinder INCLUDE_RENDER_LIST_ONLY; stageGuides is director-only.
+    private val stageSet = Entity().also { it.setName("LensStage stageSet"); world.addChild(it) }
+    private val stageGuides = Entity().also { it.setName("LensStage stageGuides"); world.addChild(it) }
+
     private val resources = mutableListOf<Resource>()
     private val meshes = mutableMapOf<Solid, MeshResource>()
     private val materials = mutableMapOf<Float, PhysicallyBasedMaterial>()
     private val objects = mutableMapOf<Int, Entity>()
     private val lights = mutableMapOf<Int, SpotLightComponent>()
+    private val lampGuides = mutableMapOf<Int, LampGuide>()
+
     private val skyTextures = mutableMapOf<Style, TextureResource>()
     private var skyMaterial: UnlitMaterial? = null
     private var appliedSkyStyle: Style? = null
     private var appliedSkyFade: Float = -1f
+
+    private var selectionRoot: Entity? = null
+    private var selectionRing: Entity? = null
+    private var selectionDropLine: Entity? = null
+    private var selectionCenterDot: Entity? = null
+
+    private var miniCamRoot: Entity? = null
+    private var miniCamStem: Entity? = null
+    private var frustumRays: List<Pair<Pair<Float, Float>, Entity>> = emptyList()
+    private var frustumEdges: List<Pair<Int, Entity>> = emptyList()
+    private var appliedFrustumFocal = -1
+
     private var previous: SetState? = null
     private var lastScale = -1f
     private var animating = false
     private var finder: Viewfinder? = null
+
+    private data class LampGuide(
+        val root: Entity,
+        val discMat: UnlitMaterial,
+        val beamEntity: Entity,
+        val beamMat: UnlitMaterial
+    )
+
     fun attachMonitor(entity: Entity) {
-        finder = Viewfinder(entity, world).also { it.initialize() }
+        finder = Viewfinder(entity, stageSet).also { it.initialize() }
     }
+
     fun setFlash(alpha: Float) {
         finder?.setFlash(alpha)
     }
@@ -56,11 +89,13 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
 
     suspend fun transition(returning: Boolean) {
         val camera = LensStageStore.state.value.camera
-        val table = Transform(Vector3(0f,-.38f,-1.35f), EulerAngles(15f,-9f,0f), Vector3(TABLE_SCALE))
-        val stage = Transform((camera.position * -1f).vector(), EulerAngles(0f,0f,0f), Vector3(1f))
-        val tween = TweenAnimation.createTweenAnimation(bindTarget = AnimationBindTarget.bindTransform(),
+        val table = Transform(Vector3(0f, -.38f, -1.35f), EulerAngles(15f, -9f, 0f), Vector3(TABLE_SCALE))
+        val stage = Transform((camera.position * -1f).vector(), EulerAngles(0f, 0f, 0f), Vector3(1f))
+        val tween = TweenAnimation.createTweenAnimation(
+            bindTarget = AnimationBindTarget.bindTransform(),
             from = if (returning) stage else table, to = if (returning) table else stage,
-            duration = .8f, easeType = EaseType.EASE_INOUT)
+            duration = .8f, easeType = EaseType.EASE_INOUT
+        )
         animating = true
         try {
             AnimationResource.generateWithTweenAnimation(tween).use { animation ->
@@ -68,8 +103,8 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
                 world.playAnimation(animation).use { playback ->
                     val duration = playback.getDuration()
                     while (playback.valid && !playback.isComplete()) {
-                        val t = (playback.getTime() / duration).coerceIn(0f,1f)
-                        LensStageStore.transition(if (returning) 1f-t else t)
+                        val t = (playback.getTime() / duration).coerceIn(0f, 1f)
+                        LensStageStore.transition(if (returning) 1f - t else t)
                         delay(24)
                     }
                     Log.i("LensStage", "Completed native transform duration=$duration returning=$returning")
@@ -79,18 +114,18 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
             animating = false
         }
         LensStageStore.transition(if (returning) 0f else 1f)
-        // Keep the endpoint after native playback releases its binding.
         lastScale = -1f
         sync(LensStageStore.state.value)
     }
 
     fun initialize(state: SetState) {
         root.setName(if (studio) "LensStage studio" else "LensStage miniature")
-        studioSurfaces.take(if (studio) 2 else 1).forEach { box(world,it.center,it.size,it.shade) }
+        studioSurfaces.take(if (studio) 2 else 1).forEach { box(stageSet, it.center, it.size, it.shade) }
         val fill = Entity()
-        world.addChild(fill)
-        fill.pose.setEulerAngles(EulerAngles(-48f,-28f,0f))
-        fill.components.set(DirectionalLightComponent(Color4(.93f,.95f,1f,1f), 550f, false))
+        stageSet.addChild(fill)
+        fill.pose.setEulerAngles(EulerAngles(-48f, -28f, 0f))
+        fill.components.set(DirectionalLightComponent(Color4(.93f, .95f, 1f, 1f), 550f, false))
+
         if (studio) {
             val skyDome = Entity()
             skyDome.setName("LensStage skydome")
@@ -104,9 +139,293 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
             skyDome.components.set(ModelComponent(skyMesh, skyMat))
             skyMaterial = skyMat
             applySky(state.style, state.progress)
+        } else {
+            buildMiniCamera(state)
         }
+
+        buildFloorGuides()
+        buildSelectionGuide()
         sync(state)
         Log.i("LensStage", "Ready ${if (studio) "studio" else "table"} with ${objects.size} props")
+    }
+
+    private fun buildFloorGuides() {
+        val unitBox = mesh(Solid.BOX)
+        val gridMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.42f, 0.56f, 0.54f, 0.34f))
+        }
+        val axisMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.58f, 0.84f, 0.76f, 0.52f))
+        }
+        val borderMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.50f, 0.84f, 0.74f, 0.72f))
+        }
+
+        fun strip(pos: Vector3, scale: Vector3, mat: UnlitMaterial, yaw: Float = 0f, parent: Entity = stageGuides) {
+            val e = Entity()
+            parent.addChild(e)
+            e.pose.setPosition(pos)
+            e.pose.setScaleVector(scale)
+            if (yaw != 0f) e.pose.setEulerAngles(EulerAngles(0f, yaw, 0f))
+            e.components.set(ModelComponent(unitBox, mat))
+        }
+
+        // Metric stage deck grid (deck spans 5.15m x 3.55m, top at y = 0)
+        for (xi in -2..2) {
+            strip(Vector3(xi.toFloat(), 0.003f, 0f), Vector3(0.012f, 0.001f, 3.52f), if (xi == 0) axisMat else gridMat)
+        }
+        for (zi in -1..1) {
+            strip(Vector3(0f, 0.003f, zi.toFloat()), Vector3(5.12f, 0.001f, 0.012f), if (zi == 0) axisMat else gridMat)
+        }
+
+        // Glowing deck perimeter border
+        strip(Vector3(0f, 0.004f, -1.765f), Vector3(5.15f, 0.0014f, 0.018f), borderMat)
+        strip(Vector3(0f, 0.004f, 1.765f), Vector3(5.15f, 0.0014f, 0.018f), borderMat)
+        strip(Vector3(-2.565f, 0.004f, 0f), Vector3(0.018f, 0.0014f, 3.55f), borderMat)
+        strip(Vector3(2.565f, 0.004f, 0f), Vector3(0.018f, 0.0014f, 3.55f), borderMat)
+
+        // Classic cinema T-marks (crimson for key actor, amber for secondary blocking)
+        val crimsonTape = own(UnlitMaterial.create()).apply {
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.82f, 0.24f, 0.22f, 1f))
+        }
+        val amberTape = own(UnlitMaterial.create()).apply {
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.90f, 0.64f, 0.20f, 1f))
+        }
+        fun tMark(x: Float, z: Float, yaw: Float, mat: UnlitMaterial) {
+            val anchor = Entity()
+            stageGuides.addChild(anchor)
+            anchor.pose.setPosition(Vector3(x, 0.0045f, z))
+            anchor.pose.setEulerAngles(EulerAngles(0f, yaw, 0f))
+            strip(Vector3(0f, 0f, 0f), Vector3(0.28f, 0.0016f, 0.030f), mat, parent = anchor)
+            strip(Vector3(0f, 0f, 0.095f), Vector3(0.030f, 0.0016f, 0.19f), mat, parent = anchor)
+        }
+        tMark(-0.60f, 0.02f, 34f, crimsonTape)
+        tMark(0.66f, 0.38f, -44f, amberTape)
+        tMark(0.00f, 1.15f, 0f, amberTape)
+    }
+
+    private fun buildSelectionGuide() {
+        val rootEntity = Entity()
+        stageGuides.addChild(rootEntity)
+
+        val size = 256
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val tex = try {
+            val canvas = Canvas(bmp)
+            val c = size / 2f
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    c, c, c * 0.96f,
+                    intArrayOf(0x00B8EAD4, 0x26B8EAD4, 0x6EB8EAD4, 0x00B8EAD4),
+                    floatArrayOf(0.55f, 0.72f, 0.86f, 1.0f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(c, c, c * 0.96f, glowPaint)
+
+            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 18f
+                color = 0xFF98F5D4.toInt()
+            }
+            canvas.drawCircle(c, c, c * 0.78f, ringPaint)
+
+            val innerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 6f
+                color = 0xFFFFFFFF.toInt()
+            }
+            canvas.drawCircle(c, c, c * 0.78f, innerRingPaint)
+
+            val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 12f
+                color = 0xFFFFFFFF.toInt()
+            }
+            canvas.drawLine(c, c * 0.06f, c, c * 0.24f, tickPaint)
+            canvas.drawLine(c, size - c * 0.06f, c, size - c * 0.24f, tickPaint)
+            canvas.drawLine(c * 0.06f, c, c * 0.24f, c, tickPaint)
+            canvas.drawLine(size - c * 0.06f, c, size - c * 0.24f, c, tickPaint)
+
+            own(TextureResource.create(bmp))
+        } finally {
+            bmp.recycle()
+        }
+
+        val ringMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setCullingMode(MaterialCullingMode.NONE)
+            setApplyToneMapping(false)
+            setBaseColor(Color4(1f, 1f, 1f, 1f))
+            setBaseColorTextureParameter(MaterialTextureParameter(tex))
+        }
+        val ringMesh = own(MeshResource.createPlane(1f, 1f))
+        val ring = Entity()
+        rootEntity.addChild(ring)
+        ring.pose.setPosition(Vector3(0f, 0.012f, 0f))
+        ring.pose.setEulerAngles(EulerAngles(-90f, 0f, 0f))
+        ring.components.set(ModelComponent(ringMesh, ringMat))
+
+        val lineMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.72f, 0.92f, 0.83f, 0.72f))
+        }
+        val dropLine = Entity()
+        rootEntity.addChild(dropLine)
+        dropLine.components.set(ModelComponent(mesh(Solid.BOX), lineMat))
+
+        val dot = Entity()
+        rootEntity.addChild(dot)
+        dot.pose.setPosition(Vector3(0f, 0.009f, 0f))
+        dot.pose.setScaleVector(Vector3(0.09f, 0.003f, 0.09f))
+        dot.components.set(ModelComponent(mesh(Solid.CYLINDER), lineMat))
+
+        selectionRoot = rootEntity
+        selectionRing = ring
+        selectionDropLine = dropLine
+        selectionCenterDot = dot
+    }
+
+    private fun buildMiniCamera(state: SetState) {
+        val camRoot = Entity()
+        stageGuides.addChild(camRoot)
+
+        val unitBox = mesh(Solid.BOX)
+        val unitCyl = mesh(Solid.CYLINDER)
+        val bodyMat = material(0.92f)
+        val lensMat = material(0.18f)
+        val tallyMat = own(UnlitMaterial.create()).apply {
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.92f, 0.22f, 0.24f, 1f))
+        }
+        val frustumMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.68f, 0.94f, 0.84f, 0.82f))
+        }
+
+        fun part(meshRes: MeshResource, mat: Material, pos: Vector3, scale: Vector3, rot: EulerAngles = EulerAngles(0f, 0f, 0f)): Entity {
+            val e = Entity()
+            camRoot.addChild(e)
+            e.pose.setPosition(pos)
+            e.pose.setScaleVector(scale)
+            e.pose.setEulerAngles(rot)
+            e.components.set(ModelComponent(meshRes, mat))
+            return e
+        }
+
+        // Porcelain cinema camera silhouette aiming along -Z
+        part(unitBox, bodyMat, Vector3(0f, 0f, 0.16f), Vector3(0.30f, 0.26f, 0.40f))
+        part(unitCyl, lensMat, Vector3(0f, 0f, -0.09f), Vector3(0.16f, 0.18f, 0.16f), EulerAngles(90f, 0f, 0f))
+        part(unitBox, lensMat, Vector3(0f, 0f, -0.19f), Vector3(0.26f, 0.18f, 0.08f))
+        part(unitCyl, bodyMat, Vector3(0f, 0.22f, 0.08f), Vector3(0.20f, 0.08f, 0.20f), EulerAngles(0f, 0f, 90f))
+        part(unitCyl, bodyMat, Vector3(0f, 0.22f, 0.26f), Vector3(0.20f, 0.08f, 0.20f), EulerAngles(0f, 0f, 90f))
+        part(unitBox, tallyMat, Vector3(0f, 0.15f, -0.02f), Vector3(0.055f, 0.055f, 0.055f))
+
+        val rays = listOf(-1f to 1f, 1f to 1f, -1f to -1f, 1f to -1f).map { sign ->
+            sign to Entity().also {
+                camRoot.addChild(it)
+                it.components.set(ModelComponent(unitBox, frustumMat))
+            }
+        }
+        val edges = (0..3).map { idx ->
+            idx to Entity().also {
+                camRoot.addChild(it)
+                it.components.set(ModelComponent(unitBox, frustumMat))
+            }
+        }
+        val stem = Entity()
+        stageGuides.addChild(stem)
+        stem.components.set(ModelComponent(unitBox, frustumMat))
+
+        miniCamRoot = camRoot
+        miniCamStem = stem
+        frustumRays = rays
+        frustumEdges = edges
+        appliedFrustumFocal = -1
+        syncMiniCamera(state)
+    }
+
+    private fun syncMiniCamera(state: SetState) {
+        val camRoot = miniCamRoot ?: return
+        val cam = state.camera
+        val pos = mrTableCameraPosition(cam.position)
+        camRoot.pose.setPosition(pos.vector())
+        camRoot.pose.setEulerAngles(EulerAngles(cam.pitch, cam.yaw, 0f))
+
+        miniCamStem?.let { stem ->
+            val h = pos.y.coerceAtLeast(0.01f)
+            stem.pose.setPosition(Vector3(pos.x, h * 0.5f, pos.z))
+            stem.pose.setScaleVector(Vector3(0.020f, h, 0.020f))
+        }
+
+        if (appliedFrustumFocal != state.focal) {
+            val f = cameraFrustum(state.focal, depth = 1.25f)
+            for ((sign, entity) in frustumRays) {
+                val dx = sign.first * f.halfWidth
+                val dy = sign.second * f.halfHeight
+                val dz = -f.depth
+                val orient = frustumRayOrientation(dx, dy, dz)
+                entity.pose.setPosition(Vector3(dx * 0.5f, dy * 0.5f, dz * 0.5f))
+                entity.pose.setEulerAngles(EulerAngles(orient.pitchDeg, orient.yawDeg, 0f))
+                entity.pose.setScaleVector(Vector3(0.020f, 0.020f, orient.length))
+            }
+            for ((idx, entity) in frustumEdges) {
+                when (idx) {
+                    0 -> {
+                        entity.pose.setPosition(Vector3(0f, f.halfHeight, -f.depth))
+                        entity.pose.setScaleVector(Vector3(f.halfWidth * 2f, 0.020f, 0.020f))
+                    }
+                    1 -> {
+                        entity.pose.setPosition(Vector3(0f, -f.halfHeight, -f.depth))
+                        entity.pose.setScaleVector(Vector3(f.halfWidth * 2f, 0.020f, 0.020f))
+                    }
+                    2 -> {
+                        entity.pose.setPosition(Vector3(-f.halfWidth, 0f, -f.depth))
+                        entity.pose.setScaleVector(Vector3(0.020f, f.halfHeight * 2f, 0.020f))
+                    }
+                    else -> {
+                        entity.pose.setPosition(Vector3(f.halfWidth, 0f, -f.depth))
+                        entity.pose.setScaleVector(Vector3(0.020f, f.halfHeight * 2f, 0.020f))
+                    }
+                }
+            }
+            appliedFrustumFocal = state.focal
+        }
+    }
+
+    private fun syncSelectionGuide(state: SetState) {
+        val rootEntity = selectionRoot ?: return
+        val prop = state.props.firstOrNull { it.id == state.selected } ?: return
+        rootEntity.pose.setPosition(Vector3(prop.position.x, 0f, prop.position.z))
+        val ringDiameter = when (val model = prop.model) {
+            is Model.Stock -> when (model.asset.family) {
+                Family.SET -> (1.55f * prop.scale).coerceIn(0.65f, 2.6f)
+                Family.ACTOR -> (0.88f * prop.scale).coerceIn(0.45f, 1.8f)
+                Family.LIGHT -> 0.78f
+            }
+            is Model.Blueprint -> (1.45f * prop.scale).coerceIn(0.65f, 2.6f)
+        }
+        selectionRing?.pose?.setScaleVector(Vector3(ringDiameter, ringDiameter, 1f))
+        val elevated = prop.position.y > 0.15f
+        selectionDropLine?.let { line ->
+            line.enabled = elevated
+            if (elevated) {
+                val h = prop.position.y
+                line.pose.setPosition(Vector3(0f, h * 0.5f, 0f))
+                line.pose.setScaleVector(Vector3(0.016f, h, 0.016f))
+            }
+        }
+        selectionCenterDot?.enabled = elevated
     }
 
     private fun applySky(style: Style, fade: Float) {
@@ -134,6 +453,9 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
 
     fun sync(state: SetState) {
         finder?.lens(state.focal)
+        finder?.setVisible(state.viewfinderVisible)
+        finder?.setAspectScope(state.aspectScope)
+
         val t = if (studio) state.progress else 0f
         if (studio) applySky(state.style, t)
         val scale = TABLE_SCALE + (1f - TABLE_SCALE) * t
@@ -141,23 +463,31 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         if (!animating && (lastScale != scale || (studio && previous?.camera != camera))) {
             if (studio) {
                 // Inverse view transform around eye level; headset tracking stays additive.
-                root.pose.setPosition(Vector3(0f,1.43f,0f))
-                root.pose.setEulerAngles(EulerAngles(-camera.pitch*t,0f,0f))
-                viewYaw.pose.setEulerAngles(EulerAngles(0f,-camera.yaw*t,0f))
-                world.pose.setPosition(Vector3(-camera.position.x*t,
-                    -.38f*(1f-t) - camera.position.y*t, -1.35f*(1f-t) - camera.position.z*t))
-                world.pose.setEulerAngles(EulerAngles(15f*(1f-t),-9f*(1f-t),0f))
+                root.pose.setPosition(Vector3(0f, 1.43f, 0f))
+                root.pose.setEulerAngles(EulerAngles(-camera.pitch * t, 0f, 0f))
+                viewYaw.pose.setEulerAngles(EulerAngles(0f, -camera.yaw * t, 0f))
+                world.pose.setPosition(
+                    Vector3(
+                        -camera.position.x * t,
+                        -.38f * (1f - t) - camera.position.y * t,
+                        -1.35f * (1f - t) - camera.position.z * t
+                    )
+                )
+                world.pose.setEulerAngles(EulerAngles(15f * (1f - t), -9f * (1f - t), 0f))
             } else {
-                world.pose.setPosition(Vector3(0f,-.14f,0f))
-                world.pose.setEulerAngles(EulerAngles(15f,-9f,0f))
+                world.pose.setPosition(Vector3(0f, -.14f, 0f))
+                world.pose.setEulerAngles(EulerAngles(15f, -9f, 0f))
             }
             world.pose.setScaleVector(Vector3(scale))
         }
+        if (!studio) syncMiniCamera(state)
+
         if (previous?.props !== state.props) {
             val live = state.props.mapTo(mutableSetOf()) { it.id }
             for (id in objects.keys - live) {
                 lights.remove(id)
                 objects.remove(id)?.destroy()
+                lampGuides.remove(id)?.let { destroyLampGuide(it) }
             }
             for (prop in state.props) {
                 val node = objects.getOrPut(prop.id) { instantiate(prop) }
@@ -165,11 +495,12 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
                     node.pose.setPosition(prop.position.vector())
                     node.pose.setEulerAngles(prop.rotation.angles())
                     node.pose.setScaleVector(Vector3(prop.scale))
+                    syncLampGuide(prop)
                 }
                 prop.lamp?.let { settings ->
                     val light = lights.getValue(prop.id)
                     val rgb = settings.gel.rgb
-                    light.color = Color4(rgb.x,rgb.y,rgb.z,1f)
+                    light.color = Color4(rgb.x, rgb.y, rgb.z, 1f)
                     light.intensity = settings.intensity * scale * scale
                     light.attenuationRadius = 9f * scale
                 }
@@ -182,13 +513,80 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
                 light.attenuationRadius = 9f * scale
             }
         }
+        if (previous?.selected != state.selected || previous?.props !== state.props) {
+            syncSelectionGuide(state)
+        }
         previous = state
         lastScale = scale
     }
 
+    private fun createLampGuide(prop: Prop): LampGuide {
+        val diameter = when ((prop.model as? Model.Stock)?.asset) {
+            Asset.AMBER -> 0.25f
+            Asset.CYAN -> 0.31f
+            Asset.SOFT -> 0.37f
+            else -> 0.29f
+        }
+        val guideRoot = Entity()
+        stageGuides.addChild(guideRoot)
+
+        val discMat = UnlitMaterial.create().apply { setApplyToneMapping(false) }.also { it.toGlobal() }
+        val disc = Entity()
+        guideRoot.addChild(disc)
+        disc.pose.setPosition(Vector3(0f, 0f, -0.008f))
+        disc.pose.setEulerAngles(EulerAngles(90f, 0f, 0f))
+        disc.pose.setScaleVector(Vector3(diameter, 0.012f, diameter))
+        disc.components.set(ModelComponent(mesh(Solid.CYLINDER), discMat))
+
+        val beamLength = 2.95f
+        val beamRadius = 0.96f
+        val beamMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
+            setDepthWrite(false)
+            setCullingMode(MaterialCullingMode.NONE)
+            setApplyToneMapping(false)
+        }.also { it.toGlobal() }
+        val beam = Entity()
+        guideRoot.addChild(beam)
+        beam.pose.setPosition(Vector3(0f, 0f, -beamLength * 0.5f - 0.012f))
+        beam.pose.setEulerAngles(EulerAngles(90f, 0f, 0f))
+        beam.pose.setScaleVector(Vector3(beamRadius * 2f, beamLength, beamRadius * 2f))
+        beam.components.set(ModelComponent(mesh(Solid.CONE), beamMat))
+
+        return LampGuide(guideRoot, discMat, beam, beamMat)
+    }
+
+    private fun syncLampGuide(prop: Prop) {
+        val settings = prop.lamp ?: return
+        val guide = lampGuides.getOrPut(prop.id) { createLampGuide(prop) }
+        guide.root.pose.setPosition(prop.position.vector())
+        guide.root.pose.setEulerAngles(prop.rotation.angles())
+        guide.root.pose.setScaleVector(Vector3(prop.scale))
+
+        val rgb = settings.gel.rgb
+        val power = (settings.intensity / 15000f).coerceIn(0f, 1f)
+        val discGain = if (settings.intensity <= 10f) 0.22f else 0.62f + 0.38f * power
+        val dr = (rgb.x + (1f - rgb.x) * 0.35f) * discGain
+        val dg = (rgb.y + (1f - rgb.y) * 0.35f) * discGain
+        val db = (rgb.z + (1f - rgb.z) * 0.35f) * discGain
+        guide.discMat.setBaseColor(Color4(dr, dg, db, 1f))
+
+        val lit = settings.intensity > 10f
+        guide.beamEntity.enabled = lit
+        if (lit) {
+            val alpha = 0.08f + 0.06f * power
+            guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, alpha))
+        }
+    }
+
+    private fun destroyLampGuide(guide: LampGuide) {
+        if (guide.root.valid) guide.root.destroy()
+        if (guide.discMat.valid) guide.discMat.close()
+        if (guide.beamMat.valid) guide.beamMat.close()
+    }
+
     private fun instantiate(prop: Prop): Entity {
         val node = Entity()
-        world.addChild(node)
+        stageSet.addChild(node)
         val name = "prop-${prop.id}"
         node.setName(name)
         val model = when (val spec = prop.model) {
@@ -198,7 +596,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         node.addChild(model)
         fun prepare(entity: Entity) {
             if (entity.components.get<ModelComponent>() != null) {
-                entity.components.set(DynamicShadowComponent(true,true))
+                entity.components.set(DynamicShadowComponent(true, true))
                 if (!studio) {
                     entity.setName(name)
                     entity.createCollisionShapes(false)
@@ -209,8 +607,10 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         }
         prepare(model)
         if (prop.lamp != null) {
-            val lamp = SpotLightComponent(color = Color4.WHITE, intensity = 1f, attenuationRadius = 9f,
-                innerAngle = 19f, outerAngle = 41f, castsShadowEnabled = true)
+            val lamp = SpotLightComponent(
+                color = Color4.WHITE, intensity = 1f, attenuationRadius = 9f,
+                innerAngle = 19f, outerAngle = 41f, castsShadowEnabled = true
+            )
             node.components.set(lamp)
             lights[prop.id] = lamp
         }
@@ -231,30 +631,38 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         entity.pose.setPosition(center.vector())
         entity.pose.setScaleVector(size.vector())
         entity.components.set(ModelComponent(mesh(Solid.BOX), material(shade)))
-        entity.components.set(DynamicShadowComponent(false,true))
+        entity.components.set(DynamicShadowComponent(false, true))
     }
 
     private fun mesh(shape: Solid) = meshes.getOrPut(shape) {
-        own(when (shape) {
-            Solid.BOX -> MeshResource.createBox(Vector3(1f))
-            Solid.SPHERE -> MeshResource.createSphere(.5f)
-            Solid.CONE -> MeshResource.createCone(1f,.5f)
-            Solid.CYLINDER -> MeshResource.createCylinder(1f,.5f)
-            Solid.GROUP -> error("Group has no mesh")
-        })
+        own(
+            when (shape) {
+                Solid.BOX -> MeshResource.createBox(Vector3(1f))
+                Solid.SPHERE -> MeshResource.createSphere(.5f)
+                Solid.CONE -> MeshResource.createCone(1f, .5f)
+                Solid.CYLINDER -> MeshResource.createCylinder(1f, .5f)
+                Solid.GROUP -> error("Group has no mesh")
+            }
+        )
     }
 
     private fun material(shade: Float) = materials.getOrPut(shade) {
         own(PhysicallyBasedMaterial.create()).apply {
-            setBaseColor(Color4(shade,shade,shade,1f))
+            setBaseColor(Color4(shade, shade, shade, 1f))
             setRoughness(.84f)
         }
     }
 
-    private fun <T: Resource> own(value: T): T = value.also { resources.add(it); it.toGlobal() }
+    private fun <T : Resource> own(value: T): T = value.also { resources.add(it); it.toGlobal() }
+
     override fun close() {
         finder?.close()
         if (root.valid) root.destroy()
+        lampGuides.values.forEach { guide ->
+            if (guide.discMat.valid) guide.discMat.close()
+            if (guide.beamMat.valid) guide.beamMat.close()
+        }
+        lampGuides.clear()
         resources.asReversed().forEach { if (it.valid) it.close() }
         resources.clear()
     }

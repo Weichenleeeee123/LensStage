@@ -73,7 +73,7 @@ internal class GuideGeometry(private val assets: AssetManager) {
     private fun get(path: String) = meshes.getOrPut(path) { GuideMesh.read(assets,path) }
     fun compile(props: List<Prop>) = buildList {
         val cube = get("geometry/box.glb")
-        studioSurfaces.forEach { add(Draw(cube,transform(it.center,s=it.size),it.shade,false)) }
+        studioSurfaces.take(2).forEach { add(Draw(cube,transform(it.center,s=it.size),it.shade,false)) }
         fun primitive(spec: Primitive,parent: FloatArray) {
             val m = times(parent,transform(spec.position,spec.rotation,spec.size))
             if (spec.shape != Solid.GROUP) add(Draw(get("geometry/${spec.shape.name.lowercase()}.glb"),m,spec.shade,true))
