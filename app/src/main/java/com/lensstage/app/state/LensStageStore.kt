@@ -24,6 +24,9 @@ object LensStageStore {
         private set
     fun configure(value: com.lensstage.app.ai.AiSettings) { config=value }
     fun style(value: Style) = mutable.update { it.copy(style=value) }
+    fun publish(frame: Still) = mutable.update { s ->
+        s.copy(board=(s.board.filterNot { it.id==frame.id }+frame).sortedBy { it.number })
+    }
     fun applyBlueprint(props: List<Prop>,script: String) = mutable.update { s ->
         val start = s.props.maxOf { it.id }+1
         val next = props.mapIndexed { i,p -> p.copy(id=start+i) }

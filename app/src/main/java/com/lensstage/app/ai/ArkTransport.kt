@@ -12,7 +12,7 @@ import kotlin.coroutines.resumeWithException
 
 class AiSettings(val base: String = "https://ark.cn-beijing.volces.com/api/v3",
                  val key: String = "", val vision: String = "doubao-seed-2-0-lite-260215",
-                 val image: String = "doubao-seedream-5-0-flash-260915") {
+                 val image: String = "doubao-seedream-5-0-flash-260915", val edits: Boolean = false) {
     init {
         val url = URL(base)
         require(url.protocol == "https" && !url.host.isNullOrBlank() && url.userInfo == null &&
@@ -22,15 +22,32 @@ class AiSettings(val base: String = "https://ark.cn-beijing.volces.com/api/v3",
 internal interface AiTransport {
     suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject
     suspend fun download(url: String): ByteArray
+    suspend fun edit(settings: AiSettings,prompt: String,guide: ByteArray,cast: ByteArray): JSONObject
 }
 internal object ArkTransport : AiTransport {
     private val workers = Executors.newCachedThreadPool()
     override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
-        val bytes = request(URL(settings.base.trimEnd('/')+"/"+route),settings.key,body.toString())
+        val bytes = request(URL(settings.base.trimEnd('/')+"/"+route),settings.key,body.toString().toByteArray(),"application/json")
         return JSONObject(bytes.toString(Charsets.UTF_8))
     }
-    override suspend fun download(url: String) = request(URL(url),null,null)
-    private suspend fun request(url: URL, token: String?, json: String?): ByteArray =
+    override suspend fun edit(settings: AiSettings,prompt: String,guide: ByteArray,cast: ByteArray): JSONObject {
+        val boundary = "LensStage-"+java.util.UUID.randomUUID()
+        val body = ByteArrayOutputStream()
+        fun line(s: String) { body.write((s+"\r\n").toByteArray()) }
+        for ((key,value) in mapOf("model" to settings.image,"prompt" to prompt,"size" to "auto","n" to "1")) {
+            line("--"+boundary); line("Content-Disposition: form-data; name=\""+key+"\""); line(""); line(value)
+        }
+        for ((name,bytes) in listOf("guide.png" to guide,"cast.jpg" to cast)) {
+            line("--"+boundary); line("Content-Disposition: form-data; name=\"image[]\"; filename=\""+name+"\"")
+            line("Content-Type: "+if(name.endsWith(".png")) "image/png" else "image/jpeg")
+            line(""); body.write(bytes); line("")
+        }
+        line("--"+boundary+"--")
+        return JSONObject(request(URL(settings.base.trimEnd('/')+"/images/edits"),settings.key,body.toByteArray(),
+            "multipart/form-data; boundary="+boundary).toString(Charsets.UTF_8))
+    }
+    override suspend fun download(url: String) = request(URL(url),null,null,null)
+    private suspend fun request(url: URL, token: String?, data: ByteArray?, contentType: String?): ByteArray =
         suspendCancellableCoroutine { continuation ->
             require(url.protocol=="https")
             val conn = url.openConnection() as HttpsURLConnection
@@ -41,12 +58,11 @@ internal object ArkTransport : AiTransport {
             workers.execute {
                 try {
                     if (!continuation.isActive) return@execute
-                    if (json != null) {
+                    if (data != null) {
                         conn.requestMethod = "POST"
                         conn.doOutput = true
                         conn.setRequestProperty("Authorization","Bearer "+token)
-                        conn.setRequestProperty("Content-Type","application/json; charset=utf-8")
-                        val data = json.toByteArray()
+                        conn.setRequestProperty("Content-Type",contentType)
                         conn.setFixedLengthStreamingMode(data.size)
                         conn.outputStream.use { it.write(data) }
                     }

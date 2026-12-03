@@ -71,6 +71,7 @@ fun DirectorPanel() {
     val state by store.state.collectAsState()
     val prop = state.subject
     val assets = LocalContext.current.assets
+    val nav = LocalSpatialNavigator.current
     var family by rememberSaveable { mutableStateOf(Family.ACTOR) }
     var blueprint by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(24.dp),
@@ -79,6 +80,11 @@ fun DirectorPanel() {
             verticalAlignment = Alignment.CenterVertically) {
             Text("造景台  /  布景", color = Paper, fontWeight = FontWeight.Bold, fontSize = 36.sp)
             Control(if (blueprint) "资产台" else "AI 布景",blueprint) { blueprint = !blueprint }
+            if (state.board.isNotEmpty()) Control("分镜墙") {
+                state.board.map { (it.number-1)%3 }.distinct().forEach {
+                    nav.openWindowContainer(com.lensstage.app.boardId(it),tag="wall")
+                }
+            }
             DropIn()
         }
         if (blueprint) {
@@ -171,14 +177,9 @@ internal fun StudioBar(onReturn: () -> Unit) {
                     val pressed = android.os.SystemClock.elapsedRealtimeNanos()
                     val snap = store.state.value
                     busy = true
-                    scope.launch {
-                        try {
-                            val guide = com.lensstage.app.render.Shutter.shoot(ctx,snap,pressed)
-                            status = "${guide.millis.toInt()} ms"
-                        } catch (e: Exception) {
-                            android.util.Log.e("LensStageGuide","Shutter failed",e)
-                            status = "拍摄失败"
-                        } finally { busy = false }
+                    com.lensstage.app.state.FilmProduction.expose(ctx,snap,pressed) { result ->
+                        status = result
+                        busy = false
                     }
                 }.padding(horizontal=16.dp,vertical=8.dp)) { Text("● 快门",color=Paper,fontSize=22.sp) }
             Text(status,color=Mint,fontSize=16.sp)

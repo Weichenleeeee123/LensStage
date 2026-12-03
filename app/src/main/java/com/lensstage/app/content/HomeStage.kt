@@ -25,6 +25,8 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun HomeStage(studio: Boolean) {
@@ -37,6 +39,18 @@ fun HomeStage(studio: Boolean) {
     var renderer by remember { mutableStateOf<FilmSetRenderer?>(null) }
     var returning by remember { mutableStateOf(false) }
     var studioReady by remember { mutableStateOf(false) }
+    LaunchedEffect(studio) {
+        if (!studio) return@LaunchedEffect
+        val displayed=store.state.value.board.filter { it.image!=null }.mapTo(mutableSetOf()) { it.id }
+        store.state.map { it.board }.distinctUntilChanged().collect { frames ->
+            for (frame in frames) if (frame.image!=null && displayed.add(frame.id)) {
+                val slot=(frame.number-1)%3
+                val id=com.lensstage.app.boardId(slot)
+                if (!navigator.restoreWindowContainer(id,tag="wall"))
+                    navigator.openWindowContainer(id,tag="wall")
+            }
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             renderer?.close()
@@ -46,6 +60,7 @@ fun HomeStage(studio: Boolean) {
     LaunchedEffect(renderer, returning) {
         if (renderer == null) return@LaunchedEffect
         if (!studio) {
+            navigator.openWindowContainer(com.lensstage.app.boardId(0),tag="wall")
             navigator.openWindowContainer(DESK_ID, tag = "controls")
             return@LaunchedEffect
         }
@@ -53,6 +68,7 @@ fun HomeStage(studio: Boolean) {
             store.stage(true)
             navigator.minimizeWindowContainer(TABLE_ID)
             navigator.minimizeWindowContainer(DESK_ID)
+            // Keep the first wall panel anchored beside the table while moving into Full Space.
         }
         renderer?.transition(returning)
         if (returning) {
