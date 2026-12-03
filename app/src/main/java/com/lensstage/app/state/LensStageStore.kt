@@ -10,7 +10,9 @@ data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
                     val space: Space = Space.TABLE, val camera: Camera = Camera(),
                     val progress: Float = 0f, val shot: Shot? = null, val focal: Int = 24,
                     val style: Style = Style.RAIN, val script: String = Style.RAIN.example,
-                    val board: List<Still> = emptyList()) {
+                    val board: List<Still> = emptyList(),
+                    val recording: Boolean = false, val recordingElapsedMs: Long = 0L,
+                    val recordingCount: Int = 0, val flashSeq: Long = 0L) {
     val subject get() = props.first { it.id == selected }
 }
 
@@ -70,4 +72,8 @@ object LensStageStore {
         mutable.update { it.copy(camera = shotPose(shot, shotStart, shotTime), shot = shot.takeIf { shotTime < 1f }) }
     }
     fun resetCamera() = mutable.update { it.copy(camera = Camera(), shot = null) }
+    fun triggerFlash() = mutable.update { it.copy(flashSeq = it.flashSeq + 1L) }
+    fun setRecording(active: Boolean, elapsedMs: Long = 0L, count: Int = 0) = mutable.update {
+        it.copy(recording = active, recordingElapsedMs = elapsedMs, recordingCount = count)
+    }
 }

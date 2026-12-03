@@ -2,7 +2,10 @@ package com.lensstage.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -168,14 +171,14 @@ internal fun StudioBar(onReturn: () -> Unit) {
             status = "快门初始化失败"
         }
     }
-    Column(Modifier.width(666.dp)
+    Column(Modifier.width(720.dp)
         .background(Ink, RoundedCornerShape(18.dp)).padding(13.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Line {
             listOf(24,50,85).forEach { mm -> Control("$mm mm", state.focal == mm) { store.lens(mm) } }
             Box(Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xffcd343d))
                 .heightIn(min = 48.dp)
-                .clickable(enabled = ready && !busy && state.progress == 1f) {
+                .clickable(enabled = ready && !busy && !state.recording && state.progress == 1f) {
                     val pressed = android.os.SystemClock.elapsedRealtimeNanos()
                     val snap = store.state.value
                     busy = true
@@ -191,7 +194,52 @@ internal fun StudioBar(onReturn: () -> Unit) {
                     Text("快门", color = Paper, fontSize = 22.sp)
                 }
             }
-            Text(status,color=Mint,fontSize=16.sp)
+            val recReady by rememberUpdatedState(ready && !busy && state.progress == 1f)
+            val recActive by rememberUpdatedState(state.recording)
+            Box(
+                Modifier.clip(RoundedCornerShape(24.dp))
+                    .background(if (state.recording) Color(0xFFD97724) else Tile)
+                    .heightIn(min = 48.dp)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val downAt = android.os.SystemClock.uptimeMillis()
+                            val wasRecording = recActive
+                            if (wasRecording) {
+                                waitForUpOrCancellation()?.consume()
+                                com.lensstage.app.state.MotionRecorder.stop()
+                            } else if (recReady) {
+                                com.lensstage.app.state.MotionRecorder.start(ctx) { result ->
+                                    status = result
+                                }
+                                val up = waitForUpOrCancellation()
+                                up?.consume()
+                                val heldMs = android.os.SystemClock.uptimeMillis() - downAt
+                                if (heldMs >= 450L) {
+                                    com.lensstage.app.state.MotionRecorder.stop()
+                                }
+                            }
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(10.dp)
+                            .background(if (state.recording) Paper else Color(0xFFE9565C), CircleShape)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        if (state.recording) "结束 ${String.format(Locale.ROOT, "%.1fs", state.recordingElapsedMs / 1000f)}"
+                        else "录制运镜",
+                        color = Paper,
+                        fontSize = 20.sp
+                    )
+                }
+            }
+            Text(status,color=Mint,fontSize=16.sp,maxLines=1)
         }
         Line {
             Shot.entries.forEach { shot -> Control(shot.label, state.shot == shot) { store.startShot(shot) } }

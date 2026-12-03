@@ -54,7 +54,10 @@ fun HomeStage(studio: Boolean) {
     DisposableEffect(Unit) {
         onDispose {
             renderer?.close()
-            if (studio) store.stage(false)
+            if (studio) {
+                com.lensstage.app.state.MotionRecorder.cancel()
+                store.stage(false)
+            }
         }
     }
     LaunchedEffect(renderer, returning) {
@@ -108,6 +111,7 @@ fun HomeStage(studio: Boolean) {
         AttachmentPanel("director") {
             if (studio) StudioBar {
                 if (studioReady) {
+                    com.lensstage.app.state.MotionRecorder.cancel()
                     studioReady = false
                     returning = true
                 }
