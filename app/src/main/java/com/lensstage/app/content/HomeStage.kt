@@ -1,29 +1,39 @@
 package com.lensstage.app.content
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.pico.spatial.core.ecs.Entity
-import com.pico.spatial.core.ecs.TransformComponent
-import com.pico.spatial.core.math.EulerAngles
-import com.pico.spatial.core.math.Vector3
-import com.lensstage.app.R
-import com.pico.spatial.ui.design.PicoTheme
-import com.pico.spatial.ui.design.Text
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.lensstage.app.render.CaptureProbe
 import com.pico.spatial.ui.foundation.content.SpatialView
-import com.pico.spatial.ui.foundation.material.backgroundMaterial
-import com.pico.spatial.ui.platform.Material
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 @Composable
 fun HomeStage() {
-    // Add your own Spatial content here
-
+    var probe by remember { mutableStateOf<CaptureProbe?>(null) }
+    DisposableEffect(Unit) { onDispose { probe?.close() } }
+    LaunchedEffect(probe) {
+        val scene = probe ?: return@LaunchedEffect
+        var right = false
+        while (isActive) {
+            scene.positionMarker(right)
+            delay(2000)
+            right = !right
+        }
+    }
+    SpatialView { content, _ ->
+        val scene = CaptureProbe()
+        try {
+            content.addEntity(scene.root)
+            scene.initialize()
+            probe = scene
+        } catch (error: Exception) {
+            scene.close()
+            throw error
+        }
+    }
 }
