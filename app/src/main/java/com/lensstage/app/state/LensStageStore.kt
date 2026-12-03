@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.update
 enum class Space { TABLE, STUDIO }
 data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
                     val space: Space = Space.TABLE, val camera: Camera = Camera(),
-                    val progress: Float = 0f, val shot: Shot? = null) {
+                    val progress: Float = 0f, val shot: Shot? = null, val focal: Int = 24) {
     val subject get() = props.first { it.id == selected }
 }
 
@@ -18,6 +18,10 @@ object LensStageStore {
     val state = mutable.asStateFlow()
     private var shotStart = Camera()
     private var shotTime = 0f
+    fun lens(mm: Int) {
+        require(mm in listOf(24,50,85))
+        mutable.update { it.copy(focal = mm) }
+    }
 
     fun select(id: Int) = mutable.update { s -> if (s.props.any { it.id == id }) s.copy(selected = id) else s }
     fun edit(id: Int, change: (Prop) -> Prop) = mutable.update { s ->

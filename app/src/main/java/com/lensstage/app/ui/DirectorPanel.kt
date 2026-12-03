@@ -143,6 +143,9 @@ internal fun StudioBar(onReturn: () -> Unit) {
         .background(Ink, RoundedCornerShape(18.dp)).padding(13.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Line {
+            listOf(24,50,85).forEach { mm -> Control("$mm mm", state.focal == mm) { store.lens(mm) } }
+        }
+        Line {
             Shot.entries.forEach { shot -> Control(shot.label, state.shot == shot) { store.startShot(shot) } }
             Control("复位") { store.resetCamera() }
             Control("← 沙盘", onClick = onReturn)

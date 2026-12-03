@@ -104,6 +104,11 @@ fun HomeStage(studio: Boolean) {
         val scene = FilmSetRenderer(studio)
         content.addEntity(scene.root)
         scene.initialize(store.state.value)
+        if (studio) {
+            val monitor = com.pico.spatial.core.ecs.Entity()
+            content.addEntity(monitor)
+            scene.attachMonitor(monitor)
+        }
         val bar = checkNotNull(attachments.entity("director"))
         bar.components.get<TransformComponent>()?.apply {
             setPosition(if (studio) Vector3(0f,1.16f,-1.48f) else Vector3(0f,-.257f,.268f))

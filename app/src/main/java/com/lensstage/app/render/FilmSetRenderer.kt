@@ -34,6 +34,10 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     private var previous: SetState? = null
     private var lastScale = -1f
     private var animating = false
+    private var finder: Viewfinder? = null
+    fun attachMonitor(entity: Entity) {
+        finder = Viewfinder(entity, world).also { it.initialize() }
+    }
 
     fun tableDelta(delta: Vector3): V3 {
         // Subtraction removes the window origin; inverse scale and tabletop tilt both apply.
@@ -73,11 +77,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
 
     fun initialize(state: SetState) {
         root.setName(if (studio) "LensStage studio" else "LensStage miniature")
-        box(world, V3(0f,-.07f,0f), V3(5.15f,.14f,3.55f), .32f)
-        if (studio) {
-            box(world,V3(0f,-.20f,0f),V3(45f,.1f,45f),.20f)
-            box(world,V3(0f,4f,-7f),V3(30f,10f,.12f),.25f)
-        }
+        studioSurfaces.take(if (studio) 3 else 1).forEach { box(world,it.center,it.size,it.shade) }
         val fill = Entity()
         world.addChild(fill)
         fill.pose.setEulerAngles(EulerAngles(-48f,-28f,0f))
@@ -87,6 +87,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     }
 
     fun sync(state: SetState) {
+        finder?.lens(state.focal)
         val t = if (studio) state.progress else 0f
         val scale = TABLE_SCALE + (1f - TABLE_SCALE) * t
         val camera = state.camera
@@ -200,6 +201,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
 
     private fun <T: Resource> own(value: T): T = value.also { resources.add(it); it.toGlobal() }
     override fun close() {
+        finder?.close()
         if (root.valid) root.destroy()
         resources.asReversed().forEach { if (it.valid) it.close() }
         resources.clear()
