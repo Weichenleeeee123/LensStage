@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
@@ -24,6 +25,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.STUDIO_ID
@@ -43,18 +47,26 @@ private val Mint = GlassMint
 private val Paper = GlassPaper
 
 @Composable
-internal fun Control(text: String, chosen: Boolean = false, onClick: () -> Unit) {
+internal fun Control(
+    text: String,
+    chosen: Boolean = false,
+    enabled: Boolean = true,
+    fontSize: TextUnit = 20.sp,
+    horizontalPadding: Dp = 14.dp,
+    onClick: () -> Unit
+) {
     val shape = RoundedCornerShape(12.dp)
     Box(
         Modifier.clip(shape)
+            .alpha(if (enabled) 1f else 0.42f)
             .background(if (chosen) Mint else Tile)
             .border(1.dp, if (chosen) Mint else GlassTileBorder, shape)
-            .clickable(onClick = onClick)
-            .heightIn(min = 46.dp)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 44.dp)
+            .padding(horizontal = horizontalPadding, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, fontSize = 20.sp, color = if (chosen) Ink else Paper, maxLines = 1)
+        Text(text, fontSize = fontSize, color = if (chosen) Ink else Paper, maxLines = 1)
     }
 }
 
@@ -113,6 +125,7 @@ fun DirectorPanel() {
             Line {
                 Family.entries.forEach { Control(it.label, it == family) { family = it } }
                 Control("＋ 阶梯台") { store.add(loadSteps(assets)) }
+                Control("重置片场") { store.resetSet() }
             }
             Asset.entries.filter { it.family == family }.chunked(4).forEach { row ->
                 Line { row.forEach { Control("＋ " + it.label) { store.add(it) } } }
@@ -160,10 +173,58 @@ fun DirectorPanel() {
                                 (it.lamp.intensity + direction*1500f).coerceIn(0f,30000f))) }
                         }
                     }
+                    Control("删除选中", enabled = state.props.size > 1) { store.deleteSelected() }
                 }
             } else Line {
                 Control("缩小") { store.edit(prop.id) { it.copy(scale = (it.scale / 1.15f).coerceAtLeast(.2f)) } }
                 Control("放大") { store.edit(prop.id) { it.copy(scale = (it.scale * 1.15f).coerceAtMost(4f)) } }
+                Control("删除选中", enabled = state.props.size > 1) { store.deleteSelected() }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ViewfinderOsd() {
+    val state by LensStageStore.state.collectAsState()
+    var pulse by remember { mutableStateOf(true) }
+    LaunchedEffect(state.recording) {
+        if (!state.recording) {
+            pulse = true
+            return@LaunchedEffect
+        }
+        while (true) {
+            pulse = !pulse
+            kotlinx.coroutines.delay(400)
+        }
+    }
+    Row(
+        Modifier.width(620.dp).height(42.dp).glassPanel(12.dp).padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${state.focal}mm", color = Mint, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(if (state.aspectScope) "2.39:1 SCOPE" else "16:9", color = Paper, fontSize = 16.sp)
+            Text("24fps", color = GlassMuted, fontSize = 16.sp)
+            Text(state.style.label, color = Paper, fontSize = 16.sp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (state.recording) {
+                Box(
+                    Modifier.size(10.dp)
+                        .alpha(if (pulse) 1f else 0.28f)
+                        .background(Color(0xFFE94E58), CircleShape)
+                )
+                Text(
+                    String.format(Locale.ROOT, "REC 00:%04.1f", state.recordingElapsedMs / 1000f),
+                    color = Color(0xFFFF8890),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            } else {
+                Box(Modifier.size(8.dp).background(Mint, CircleShape))
+                Text("STBY", color = Mint, fontSize = 16.sp)
             }
         }
     }
@@ -174,7 +235,6 @@ internal fun StudioBar(onReturn: () -> Unit) {
     val store = LensStageStore
     val state by store.state.collectAsState()
     val ctx = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var flashRim by remember { mutableStateOf(false) }
@@ -196,14 +256,28 @@ internal fun StudioBar(onReturn: () -> Unit) {
             status = "快门初始化失败"
         }
     }
-    Column(Modifier.width(740.dp)
+    Column(Modifier.width(780.dp)
         .glassPanel(20.dp, borderColor = if (flashRim) Color.White else GlassBorder)
-        .padding(13.dp),
+        .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Line {
-            listOf(24,50,85).forEach { mm -> Control("$mm mm", state.focal == mm) { store.lens(mm) } }
-            Box(Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xffcd343d))
-                .heightIn(min = 48.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf(24,50,85).forEach { mm ->
+                Control("${mm}mm", state.focal == mm, fontSize = 18.sp, horizontalPadding = 11.dp) { store.lens(mm) }
+            }
+            Control(
+                if (state.aspectScope) "2.39:1" else "16:9",
+                chosen = state.aspectScope,
+                fontSize = 18.sp,
+                horizontalPadding = 11.dp
+            ) { store.toggleAspectScope() }
+            Control(
+                if (state.viewfinderVisible) "收起取景" else "举起取景",
+                chosen = !state.viewfinderVisible,
+                fontSize = 18.sp,
+                horizontalPadding = 11.dp
+            ) { store.toggleViewfinder() }
+            Box(Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0xffcd343d))
+                .heightIn(min = 44.dp)
                 .clickable(enabled = ready && !busy && !state.recording && state.progress == 1f) {
                     val pressed = android.os.SystemClock.elapsedRealtimeNanos()
                     val snap = store.state.value
@@ -212,20 +286,20 @@ internal fun StudioBar(onReturn: () -> Unit) {
                         status = result
                         busy = false
                     }
-                }.padding(horizontal=16.dp,vertical=8.dp),
+                }.padding(horizontal=14.dp,vertical=7.dp),
                 contentAlignment = Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).background(Paper, CircleShape))
-                    Spacer(Modifier.width(8.dp))
-                    Text("快门", color = Paper, fontSize = 22.sp)
+                    Spacer(Modifier.width(7.dp))
+                    Text("快门", color = Paper, fontSize = 20.sp)
                 }
             }
             val recReady by rememberUpdatedState(ready && !busy && state.progress == 1f)
             val recActive by rememberUpdatedState(state.recording)
             Box(
-                Modifier.clip(RoundedCornerShape(24.dp))
+                Modifier.clip(RoundedCornerShape(22.dp))
                     .background(if (state.recording) Color(0xFFD97724) else Tile)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 44.dp)
                     .semantics {
                         onClick(label = "录制运镜") {
                             if (recActive) {
@@ -261,7 +335,7 @@ internal fun StudioBar(onReturn: () -> Unit) {
                             }
                         }
                     }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -274,21 +348,30 @@ internal fun StudioBar(onReturn: () -> Unit) {
                         if (state.recording) "结束 ${String.format(Locale.ROOT, "%.1fs", state.recordingElapsedMs / 1000f)}"
                         else "录制运镜",
                         color = Paper,
-                        fontSize = 20.sp
+                        fontSize = 18.sp
                     )
                 }
             }
-            Text(status,color=Mint,fontSize=16.sp,maxLines=1)
         }
-        Line {
-            Shot.entries.forEach { shot -> Control(shot.label, state.shot == shot) { store.startShot(shot) } }
-            Control("复位") { store.resetCamera() }
-            Control("${state.style.label} ↻") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Shot.entries.forEach { shot ->
+                Control(shot.label, state.shot == shot, fontSize = 18.sp, horizontalPadding = 11.dp) { store.startShot(shot) }
+            }
+            Control("复位", fontSize = 18.sp, horizontalPadding = 11.dp) { store.resetCamera() }
+            Control("${state.style.label} ↻", fontSize = 18.sp, horizontalPadding = 11.dp) {
                 val all = Style.entries
                 store.style(all[(state.style.ordinal + 1) % all.size])
             }
-            Control("← 沙盘", onClick = onReturn)
+            Control("← 沙盘", fontSize = 18.sp, horizontalPadding = 11.dp, onClick = onReturn)
+            Text(
+                status,
+                color = Mint,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
         }
-        AndroidView(factory = { CameraPad(it) }, modifier = Modifier.fillMaxWidth().height(44.dp))
+        AndroidView(factory = { CameraPad(it) }, modifier = Modifier.fillMaxWidth().height(42.dp))
     }
 }

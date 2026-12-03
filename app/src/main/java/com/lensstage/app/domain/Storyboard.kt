@@ -17,9 +17,17 @@ enum class Style(val folder: String,val label: String,val direction: String,val 
 
 data class Still(val id: String,val number: Int,val focal: Int,val style: Style,val script: String,
                  val camera: Camera,val prompt: String,val guide: File,val millis: Double,
-                 val image: String? = null,val source: String = "生成中",val motion: MotionClip? = null)
+                 val image: String? = null,val source: String = "生成中",val motion: MotionClip? = null,
+                 val aspectScope: Boolean = false)
 
-fun filmPrompt(props: List<Prop>,camera: Camera,mm: Int,style: Style,script: String): String {
+fun filmPrompt(
+    props: List<Prop>,
+    camera: Camera,
+    mm: Int,
+    style: Style,
+    script: String,
+    aspectScope: Boolean = false
+): String {
     val key = props.filter { it.lamp != null }.maxByOrNull { it.lamp!!.intensity }
     val yaw = radians(camera.yaw)
     val lighting = key?.let {
@@ -32,7 +40,12 @@ fun filmPrompt(props: List<Prop>,camera: Camera,mm: Int,style: Style,script: Str
         camera.pitch < -8f -> "High-angle framing, looking down."
         else -> "Level framing."
     }
+    val framingPrefix = if (aspectScope) {
+        "2.39:1 anamorphic widescreen cinemascope movie still (composed within 16:9 guide with letterbox framing)."
+    } else {
+        "16:9 movie still."
+    }
     return String.format(Locale.ROOT,
-        "16:9 movie still. Follow image 1 precisely for framing, blocking, occlusion and cast shadows. Image 2 fixes cast identity and wardrobe. %s %s Lens %d mm, camera (%.2f, %.2f, %.2f) m, yaw %.1f°, pitch %.1f°. %s No lettering or overlays.",
-        style.direction,script,mm,camera.position.x,camera.position.y,camera.position.z,camera.yaw,camera.pitch,"$angle $lighting")
+        "%s Follow image 1 precisely for framing, blocking, occlusion and cast shadows. Image 2 fixes cast identity and wardrobe. %s %s Lens %d mm, camera (%.2f, %.2f, %.2f) m, yaw %.1f°, pitch %.1f°. %s No lettering or overlays.",
+        framingPrefix,style.direction,script,mm,camera.position.x,camera.position.y,camera.position.z,camera.yaw,camera.pitch,"$angle $lighting")
 }

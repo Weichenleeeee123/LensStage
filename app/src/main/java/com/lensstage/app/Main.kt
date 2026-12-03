@@ -21,10 +21,10 @@ fun mainApp(scope: SpatialAppScope) = with(scope) {
     Stage(id = STUDIO_ID) { PicoTheme { HomeStage(studio = true) } }
     repeat(3) { slot ->
         WindowContainer(id=boardId(slot),form=Form.Planar,
-            defaultSize=WindowContainerSize(width=720.dp,height=540.dp),enableMaterialBackground=true,
+            defaultSize=WindowContainerSize(width=760.dp,height=540.dp),enableMaterialBackground=true,
             placement={
                 val anchor=if(slot==0) TABLE_ID else boardId(slot-1)
-                containers.firstOrNull { it.id==anchor }?.let { Placement.right(it,if(slot==0) 155.dp else 12.dp) } ?: Placement.none()
+                containers.firstOrNull { it.id==anchor }?.let { Placement.right(it,if(slot==0) 205.dp else 12.dp) } ?: Placement.none()
             }
         ) { PicoTheme { com.lensstage.app.ui.StoryboardPanel(slot) } }
     }

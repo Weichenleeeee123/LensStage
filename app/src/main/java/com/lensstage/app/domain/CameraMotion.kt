@@ -77,13 +77,14 @@ object MotionTranslator {
         focalMm: Int,
         style: Style,
         script: String,
-        props: List<Prop>
+        props: List<Prop>,
+        aspectScope: Boolean = false
     ): MotionAnalysis {
         if (samples.size < 2) {
             val cam = samples.firstOrNull()?.camera ?: Camera()
             val (promptZh, promptEn) = buildPrompts(
                 MotionType.STATIC, null, MotionIntensity.SUBTLE, 0f,
-                cam, cam, focalMm, style, script, props
+                cam, cam, focalMm, style, script, props, aspectScope
             )
             return MotionAnalysis(
                 primary = MotionType.STATIC,
@@ -220,7 +221,8 @@ object MotionTranslator {
             focalMm = focalMm,
             style = style,
             script = script,
-            props = props
+            props = props,
+            aspectScope = aspectScope
         )
 
         return MotionAnalysis(
@@ -247,10 +249,11 @@ object MotionTranslator {
         focalMm: Int,
         style: Style,
         script: String,
-        props: List<Prop>
+        props: List<Prop>,
+        aspectScope: Boolean = false
     ): Pair<String, String> = buildPrompts(
         MotionType.STATIC, null, MotionIntensity.SUBTLE, 0f,
-        camera, camera, focalMm, style, script, props
+        camera, camera, focalMm, style, script, props, aspectScope
     )
 
     private fun buildPrompts(
@@ -263,7 +266,8 @@ object MotionTranslator {
         focalMm: Int,
         style: Style,
         script: String,
-        props: List<Prop>
+        props: List<Prop>,
+        aspectScope: Boolean = false
     ): Pair<String, String> {
         val keyLight = props.filter { it.lamp != null }.maxByOrNull { it.lamp!!.intensity }
         val yawRad = radians(start.yaw)
@@ -303,15 +307,17 @@ object MotionTranslator {
         val sceneText = script.ifBlank { style.example }
         val lightZh = lightSide?.second ?: "柔和环境光照明"
         val lightEn = lightSide?.let { "Key light on camera-${it.first}." } ?: "Soft ambient lighting."
+        val aspectTagZh = if (aspectScope) " · 2.39:1 宽银幕" else ""
+        val aspectTagEn = if (aspectScope) "2.39:1 anamorphic widescreen cinematic shot" else "16:9 cinematic shot"
 
         val promptZh = String.format(
             Locale.ROOT,
-            "【${style.label} · ${focalMm}mm 电影镜头 · ${pitchZh}】${sceneText} ${motionClauseZh}${lightZh}，电影级质感，无字幕无水印。"
+            "【${style.label} · ${focalMm}mm 电影镜头${aspectTagZh} · ${pitchZh}】${sceneText} ${motionClauseZh}${lightZh}，电影级质感，无字幕无水印。"
         )
         val promptEn = String.format(
             Locale.ROOT,
-            "16:9 cinematic shot, %dmm lens, %s. %s %s %s %s Start camera (%.2f, %.2f, %.2f)m to end (%.2f, %.2f, %.2f)m. Consistent character design and lighting, no text or watermarks.",
-            focalMm, pitchEn, style.direction, motionClauseEn, lightEn, sceneText,
+            "%s, %dmm lens, %s. %s %s %s %s Start camera (%.2f, %.2f, %.2f)m to end (%.2f, %.2f, %.2f)m. Consistent character design and lighting, no text or watermarks.",
+            aspectTagEn, focalMm, pitchEn, style.direction, motionClauseEn, lightEn, sceneText,
             start.position.x, start.position.y, start.position.z,
             end.position.x, end.position.y, end.position.z
         )

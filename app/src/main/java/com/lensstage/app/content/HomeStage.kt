@@ -40,6 +40,7 @@ fun HomeStage(studio: Boolean) {
     val density = LocalDensity.current
     val lengths = LocalPhysicalLengthConverter.current
     var renderer by remember { mutableStateOf<FilmSetRenderer?>(null) }
+    var osdEntity by remember { mutableStateOf<com.pico.spatial.core.ecs.Entity?>(null) }
     var returning by remember { mutableStateOf(false) }
     var studioReady by remember { mutableStateOf(false) }
     LaunchedEffect(studio) {
@@ -138,6 +139,9 @@ fun HomeStage(studio: Boolean) {
                 DropIn()
             }
         }
+        AttachmentPanel("osd") {
+            if (studio && state.viewfinderVisible) com.lensstage.app.ui.ViewfinderOsd()
+        }
     }, initial = { content, attachments ->
         val scene = FilmSetRenderer(studio, context.assets)
         content.addEntity(scene.root)
@@ -146,6 +150,12 @@ fun HomeStage(studio: Boolean) {
             val monitor = com.pico.spatial.core.ecs.Entity()
             content.addEntity(monitor)
             scene.attachMonitor(monitor)
+            attachments.entity("osd")?.let { osd ->
+                osd.components.get<TransformComponent>()?.setPosition(Vector3(0f, 1.965f, -1.545f))
+                osd.enabled = store.state.value.viewfinderVisible
+                content.addEntity(osd)
+                osdEntity = osd
+            }
         }
         val bar = checkNotNull(attachments.entity("director"))
         bar.components.get<TransformComponent>()?.apply {
@@ -153,5 +163,8 @@ fun HomeStage(studio: Boolean) {
         }
         content.addEntity(bar)
         renderer = scene
-    }, update = { _, _ -> renderer?.sync(state) })
+    }, update = { _, _ ->
+        renderer?.sync(state)
+        osdEntity?.enabled = state.viewfinderVisible
+    })
 }

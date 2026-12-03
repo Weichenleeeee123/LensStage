@@ -12,7 +12,8 @@ data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
                     val style: Style = Style.RAIN, val script: String = Style.RAIN.example,
                     val board: List<Still> = emptyList(),
                     val recording: Boolean = false, val recordingElapsedMs: Long = 0L,
-                    val recordingCount: Int = 0, val flashSeq: Long = 0L) {
+                    val recordingCount: Int = 0, val flashSeq: Long = 0L,
+                    val viewfinderVisible: Boolean = true, val aspectScope: Boolean = false) {
     val subject get() = props.first { it.id == selected }
 }
 
@@ -75,5 +76,18 @@ object LensStageStore {
     fun triggerFlash() = mutable.update { it.copy(flashSeq = it.flashSeq + 1L) }
     fun setRecording(active: Boolean, elapsedMs: Long = 0L, count: Int = 0) = mutable.update {
         it.copy(recording = active, recordingElapsedMs = elapsedMs, recordingCount = count)
+    }
+    fun toggleViewfinder() = mutable.update { it.copy(viewfinderVisible = !it.viewfinderVisible) }
+    fun setViewfinderVisible(visible: Boolean) = mutable.update { it.copy(viewfinderVisible = visible) }
+    fun toggleAspectScope() = mutable.update { it.copy(aspectScope = !it.aspectScope) }
+    fun setAspectScope(scope: Boolean) = mutable.update { it.copy(aspectScope = scope) }
+    fun deleteSelected() = mutable.update { s ->
+        if (s.props.size <= 1) return@update s
+        val idx = s.props.indexOfFirst { it.id == s.selected }.coerceAtLeast(0)
+        val next = s.props.filterNot { it.id == s.selected }
+        s.copy(props = next, selected = next[idx.coerceAtMost(next.lastIndex)].id)
+    }
+    fun resetSet() = mutable.update { s ->
+        s.copy(props = openingSet, selected = openingSet.getOrElse(1) { openingSet.first() }.id)
     }
 }

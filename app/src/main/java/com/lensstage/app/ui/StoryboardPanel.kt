@@ -179,20 +179,20 @@ fun StoryboardPanel(slot: Int) {
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Control(if (guide) "看剧照" else "看白模", guide) {
+            Control(if (guide) "看剧照" else "看白模", guide, fontSize = 18.sp, horizontalPadding = 11.dp) {
                 showPrompt = false
                 guide = !guide
             }
             if (motion != null) {
-                Control(if (endFrame) "尾帧" else "首帧", endFrame) {
+                Control(if (endFrame) "尾帧" else "首帧", endFrame, fontSize = 18.sp, horizontalPadding = 11.dp) {
                     showPrompt = false
                     endFrame = !endFrame
                 }
             }
-            Control("提示词", showPrompt) { showPrompt = !showPrompt }
-            Control(if (exporting) "导出中…" else "导出分镜包", exported != null) {
+            Control("提示词", showPrompt, fontSize = 18.sp, horizontalPadding = 11.dp) { showPrompt = !showPrompt }
+            Control(if (exporting) "导出中…" else "导出包", exported != null, fontSize = 18.sp, horizontalPadding = 11.dp) {
                 if (!exporting) {
                     exporting = true
                     val snapProps = state.props
@@ -212,8 +212,8 @@ fun StoryboardPanel(slot: Int) {
                 }
             }
             if (frames.size > 1) {
-                Control("‹") { index = Math.floorMod(index - 1, frames.size) }
-                Control("›") { index = (index + 1) % frames.size }
+                Control("‹", fontSize = 18.sp, horizontalPadding = 11.dp) { index = Math.floorMod(index - 1, frames.size) }
+                Control("›", fontSize = 18.sp, horizontalPadding = 11.dp) { index = (index + 1) % frames.size }
             }
         }
     }

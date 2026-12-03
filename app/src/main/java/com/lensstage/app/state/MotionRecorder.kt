@@ -59,7 +59,8 @@ internal object MotionRecorder {
                     focalMm = startSnap.focal,
                     style = startSnap.style,
                     script = startSnap.script,
-                    props = endSnap.props
+                    props = endSnap.props,
+                    aspectScope = startSnap.aspectScope
                 )
                 LensStageStore.setRecording(false)
                 FilmProduction.exposeMotion(

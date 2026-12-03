@@ -40,7 +40,8 @@ internal object FilmProduction {
                 val id=guide.file.nameWithoutExtension.removePrefix("guide-")
                 val board=LensStageStore.state.value.board
                 val frame=Still(id,number,snap.focal,snap.style,snap.script,
-                    snap.camera,filmPrompt(snap.props,snap.camera,snap.focal,snap.style,snap.script),guide.file,guide.millis)
+                    snap.camera,filmPrompt(snap.props,snap.camera,snap.focal,snap.style,snap.script,snap.aspectScope),
+                    guide.file,guide.millis,aspectScope=snap.aspectScope)
                 LensStageStore.publish(frame)
                 pending = frame
                 onGuide("${guide.millis.toInt()} ms")
@@ -72,8 +73,8 @@ internal object FilmProduction {
         val boardSnapshot = LensStageStore.state.value.board
         val number = allocateShotNumber(boardSnapshot)
         val id = startGuide.file.nameWithoutExtension.removePrefix("guide-")
-        val startPrompt = filmPrompt(startSnap.props, startSnap.camera, startSnap.focal, startSnap.style, startSnap.script)
-        val endPrompt = filmPrompt(endSnap.props, endSnap.camera, endSnap.focal, endSnap.style, endSnap.script)
+        val startPrompt = filmPrompt(startSnap.props, startSnap.camera, startSnap.focal, startSnap.style, startSnap.script, startSnap.aspectScope)
+        val endPrompt = filmPrompt(endSnap.props, endSnap.camera, endSnap.focal, endSnap.style, endSnap.script, startSnap.aspectScope)
         val clip = MotionClip(samples, analysis, endSnap.camera, endGuide.file)
         val pending = Still(
             id = id,
@@ -85,7 +86,8 @@ internal object FilmProduction {
             prompt = startPrompt,
             guide = startGuide.file,
             millis = startGuide.millis,
-            motion = clip
+            motion = clip,
+            aspectScope = startSnap.aspectScope
         )
         LensStageStore.publish(pending)
         onReady("${analysis.summaryZh} (${samples.size}帧)")
@@ -130,7 +132,7 @@ internal object FilmProduction {
         val doc=JSONObject().put("number",f.number).put("id",f.id).put("mm",f.focal).put("style",f.style.name)
             .put("script",f.script).put("prompt",f.prompt).put("guide",f.guide.name).put("millis",f.millis)
             .put("image",f.image).put("source",f.source).put("x",p.x).put("y",p.y).put("z",p.z)
-            .put("yaw",f.camera.yaw).put("pitch",f.camera.pitch)
+            .put("yaw",f.camera.yaw).put("pitch",f.camera.pitch).put("aspectScope",f.aspectScope)
         f.motion?.let { m ->
             val a = m.analysis
             val ep = m.endCamera.position
@@ -225,7 +227,8 @@ internal object FilmProduction {
                 if(guide.isFile && (still.startsWith("asset:") || File(still).isFile)) {
                     val restored = Still(d.getString("id"),d.getInt("number"),d.getInt("mm"),
                         Style.valueOf(d.getString("style")),d.getString("script"),c,d.getString("prompt"),
-                        guide,d.getDouble("millis"),still,d.getString("source"),motion)
+                        guide,d.getDouble("millis"),still,d.getString("source"),motion,
+                        d.optBoolean("aspectScope", false))
                     shotSeq.accumulateAndGet(restored.number, ::maxOf)
                     LensStageStore.publish(restored)
                 }

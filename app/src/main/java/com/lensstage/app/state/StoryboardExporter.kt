@@ -65,6 +65,7 @@ object StoryboardExporter {
             .put("exportedAt", exportedAtIso)
             .put("mode", if (motion != null) "motion" else "still")
             .put("focalMm", frame.focal)
+            .put("aspectRatio", if (frame.aspectScope) "2.39:1" else "16:9")
             .put("verticalFovDeg", round2(verticalFov(frame.focal)))
             .put(
                 "style",
@@ -101,7 +102,7 @@ object StoryboardExporter {
             )
         } else {
             val (zh, en) = MotionTranslator.staticPrompts(
-                frame.camera, frame.focal, frame.style, frame.script, props
+                frame.camera, frame.focal, frame.style, frame.script, props, frame.aspectScope
             )
             root.put(
                 "kinematics",
@@ -128,7 +129,7 @@ object StoryboardExporter {
         val (zhPrompt, enPrompt) = if (motion != null) {
             motion.analysis.promptZh to motion.analysis.promptEn
         } else {
-            MotionTranslator.staticPrompts(frame.camera, frame.focal, frame.style, frame.script, props)
+            MotionTranslator.staticPrompts(frame.camera, frame.focal, frame.style, frame.script, props, frame.aspectScope)
         }
         val summary = motion?.analysis?.let {
             "${it.summaryZh} (${it.summaryEn}) | ${String.format(Locale.ROOT, "%.1fs", it.durationSeconds)} | ${it.sampleCount} samples @ 10Hz"
@@ -139,6 +140,7 @@ object StoryboardExporter {
             appendLine("镜头编号: Shot ${String.format(Locale.ROOT, "%02d", frame.number)}")
             appendLine("风格定妆: ${frame.style.label} (${frame.style.name})")
             appendLine("焦段参数: ${frame.focal} mm (vFOV ${String.format(Locale.ROOT, "%.2f", verticalFov(frame.focal))}°)")
+            appendLine("画幅比例: ${if (frame.aspectScope) "2.39:1 宽银幕" else "16:9"}")
             appendLine("运镜解析: $summary")
             if (files.isNotEmpty()) {
                 appendLine("导出文件: ${files.joinToString(", ")}")

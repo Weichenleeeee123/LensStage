@@ -1,64 +1,160 @@
 package com.lensstage.app.render
 
+import com.lensstage.app.domain.scopeBarHeight
+import com.lensstage.app.domain.verticalFov
 import com.pico.spatial.core.ecs.*
 import com.pico.spatial.core.ecs.resource.*
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Vector3
-import com.lensstage.app.domain.verticalFov
+
+private const val SCREEN_W = 0.88f
+private const val SCREEN_H = 0.495f
 
 /** The studio already applies the inverse rig transform to the set. The camera stays at eye level. */
 internal class Viewfinder(val root: Entity, private val set: Entity) : AutoCloseable {
     private val resources = mutableListOf<Resource>()
     private val camera = SceneCaptureComponent()
     private var focal = 0
+    private var screenGroup: Entity? = null
+    private var scopeGroup: Entity? = null
     private var flashPlane: Entity? = null
     private var flashMat: UnlitMaterial? = null
+    private var visibleState = true
+    private var scopeState = false
 
     fun initialize() {
-        val target = own(TextureResource.createRenderTexture(
-            RenderTextureDescriptor(1024,576,TexturePixelFormat.RGBA8_UNORM),"LensStage optical frame"))
-        val observer = child(root, "Film camera", Vector3(0f,1.43f,0f))
+        val target = own(
+            TextureResource.createRenderTexture(
+                RenderTextureDescriptor(1024, 576, TexturePixelFormat.RGBA8_UNORM),
+                "LensStage optical frame"
+            )
+        )
+        val observer = child(root, "Film camera", Vector3(0f, 1.43f, 0f))
         observer.components.set(camera)
         camera.cameraPoseMode = SceneCaptureCameraPoseMode.ENTITY_TRANSFORM
         camera.filterMode = SceneCaptureFilterMode.INCLUDE_RENDER_LIST_ONLY
-        camera.addEntityToRenderList(set,true)
+        camera.addEntityToRenderList(set, true)
         camera.shadowingEnabled = true
-        camera.backgroundColor = Color4(.025f,.03f,.04f,1f)
+        camera.backgroundColor = Color4(.025f, .03f, .04f, 1f)
         check(camera.setColorRenderTarget(target))
         camera.captureIntervalSeconds = .05f
         camera.captureMode = SceneCaptureMode.LOOP
 
-        val screen = child(root,"Cinema monitor",Vector3(0f,1.63f,-1.55f))
+        val group = child(root, "Cinema monitor group", Vector3(0f, 1.64f, -1.55f))
+        screenGroup = group
+
+        val screen = child(group, "Cinema monitor", Vector3(0f, 0f, 0f))
         val film = own(UnlitMaterial.create()).apply {
             setBaseColor(Color4.WHITE)
             setBaseColorTextureParameter(MaterialTextureParameter(target))
         }
-        val screenMesh = own(MeshResource.createPlane(.96f,.54f))
-        screen.components.set(ModelComponent(screenMesh,film))
+        val screenMesh = own(MeshResource.createPlane(SCREEN_W, SCREEN_H))
+        screen.components.set(ModelComponent(screenMesh, film))
+
+        val unit = own(MeshResource.createBox(Vector3(1f)))
+        val bezelMat = own(UnlitMaterial.create()).apply {
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.075f, 0.095f, 0.11f, 1f))
+        }
+        val chamferMat = own(UnlitMaterial.create()).apply {
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.32f, 0.40f, 0.41f, 1f))
+        }
+        val thirdsMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.55f, 0.62f, 0.60f, 0.30f))
+        }
+        val cornerMat = own(UnlitMaterial.create()).apply {
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.84f, 0.96f, 0.90f, 1f))
+        }
+        val scopeMaskMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.01f, 0.014f, 0.018f, 0.97f))
+        }
+        val scopeLineMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(Color4(0.72f, 0.92f, 0.83f, 0.72f))
+        }
+
+        fun bar(parent: Entity, name: String, x: Float, y: Float, z: Float, w: Float, h: Float, d: Float, mat: UnlitMaterial) {
+            val e = child(parent, name, Vector3(x, y, z))
+            e.components.get<TransformComponent>()!!.setScaleVector(Vector3(w, h, d))
+            e.components.set(ModelComponent(unit, mat))
+        }
+
+        // Matte dark-metal outer cinema monitor housing & bezel
+        val bezelT = 0.022f
+        bar(screen, "Monitor chassis", 0f, 0f, -0.004f, SCREEN_W + bezelT * 2f, SCREEN_H + bezelT * 2f, 0.006f, bezelMat)
+        bar(screen, "Bezel top", 0f, SCREEN_H * 0.5f + bezelT * 0.5f, 0.001f, SCREEN_W + bezelT * 2f, bezelT, 0.004f, bezelMat)
+        bar(screen, "Bezel bottom", 0f, -SCREEN_H * 0.5f - bezelT * 0.5f, 0.001f, SCREEN_W + bezelT * 2f, bezelT, 0.004f, bezelMat)
+        bar(screen, "Bezel left", -SCREEN_W * 0.5f - bezelT * 0.5f, 0f, 0.001f, bezelT, SCREEN_H, 0.004f, bezelMat)
+        bar(screen, "Bezel right", SCREEN_W * 0.5f + bezelT * 0.5f, 0f, 0.001f, bezelT, SCREEN_H, 0.004f, bezelMat)
+
+        // Subtle inner chamfer lines around active image area
+        for (side in listOf(-1f, 1f)) {
+            bar(screen, "Chamfer H", 0f, side * SCREEN_H * 0.5f, 0.0018f, SCREEN_W, 0.002f, 0.0005f, chamferMat)
+            bar(screen, "Chamfer V", side * SCREEN_W * 0.5f, 0f, 0.0018f, 0.002f, SCREEN_H, 0.0005f, chamferMat)
+        }
+
+        // Restrained rule-of-thirds guides
+        for (side in listOf(-1f, 1f)) {
+            bar(screen, "Third V", side * SCREEN_W / 6f, 0f, 0.0016f, 0.0008f, SCREEN_H, 0.0004f, thirdsMat)
+            bar(screen, "Third H", 0f, side * SCREEN_H / 6f, 0.0016f, SCREEN_W, 0.0008f, 0.0004f, thirdsMat)
+        }
+
+        // Four right-angle focus brackets inset from corners + subtle center crosshair
+        val inset = 0.036f
+        val arm = 0.044f
+        val armT = 0.0032f
+        val cx = SCREEN_W * 0.5f - inset
+        val cy = SCREEN_H * 0.5f - inset
+        for (sx in listOf(-1f, 1f)) {
+            for (sy in listOf(-1f, 1f)) {
+                bar(screen, "Focus bracket H", sx * (cx - arm * 0.5f), sy * cy, 0.0022f, arm, armT, 0.0006f, cornerMat)
+                bar(screen, "Focus bracket V", sx * cx, sy * (cy - arm * 0.5f), 0.0022f, armT, arm, 0.0006f, cornerMat)
+            }
+        }
+        bar(screen, "Center cross H", 0f, 0f, 0.0022f, 0.022f, 0.0018f, 0.0005f, cornerMat)
+        bar(screen, "Center cross V", 0f, 0f, 0.0022f, 0.0018f, 0.022f, 0.0005f, cornerMat)
+
+        // Toggleable 2.39:1 anamorphic widescreen matte bars + inner framelines
+        val scope = child(screen, "Scope mask", Vector3(0f, 0f, 0.0025f))
+        val barH = scopeBarHeight(SCREEN_W, SCREEN_H, 2.39f)
+        for (sy in listOf(-1f, 1f)) {
+            bar(scope, "Scope matte", 0f, sy * (SCREEN_H * 0.5f - barH * 0.5f), 0f, SCREEN_W, barH, 0.0005f, scopeMaskMat)
+            bar(scope, "Scope line", 0f, sy * (SCREEN_H * 0.5f - barH), 0.0003f, SCREEN_W, 0.0015f, 0.0005f, scopeLineMat)
+        }
+        scope.enabled = false
+        scopeGroup = scope
+
+        // Shutter flash overlay
         val flash = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
             setDepthWrite(false)
             setBaseColor(Color4(1f, 1f, 1f, 0f))
         }
-        val fPlane = child(screen, "Shutter flash", Vector3(0f, 0f, .003f)).apply {
+        val fPlane = child(screen, "Shutter flash", Vector3(0f, 0f, .0032f)).apply {
             components.get<TransformComponent>()!!.setScaleVector(Vector3(0f))
             components.set(ModelComponent(screenMesh, flash))
         }
         flashMat = flash
         flashPlane = fPlane
-        val ink = own(UnlitMaterial.create()).apply { setBaseColor(Color4(.60f,.64f,.62f,1f)) }
-        val unit = own(MeshResource.createBox(Vector3(1f)))
-        fun rule(x: Float,y: Float,w: Float,h: Float) {
-            val line = child(screen,"Frame guide",Vector3(x,y,.0015f))
-            line.components.get<TransformComponent>()!!.setScaleVector(Vector3(w,h,.0005f))
-            line.components.set(ModelComponent(unit,ink))
-        }
-        for (side in listOf(-1,1)) {
-            rule(side*.16f,0f,.0008f,.54f)
-            rule(0f,side*.09f,.96f,.0008f)
-            rule(side*.432f,0f,.001f,.486f)
-            rule(0f,side*.243f,.864f,.001f)
-        }
         lens(24)
+    }
+
+    fun setVisible(visible: Boolean) {
+        if (visibleState == visible) return
+        visibleState = visible
+        screenGroup?.enabled = visible
+    }
+
+    fun setAspectScope(scope: Boolean) {
+        if (scopeState == scope) return
+        scopeState = scope
+        scopeGroup?.enabled = scope
     }
 
     fun setFlash(alpha: Float) {
@@ -72,17 +168,21 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
             mat.setBaseColor(Color4(1f, 1f, 1f, a))
         }
     }
+
     fun lens(mm: Int) {
         if (mm == focal) return
-        camera.setPerspectiveCameraParameters(verticalFov(mm),16f/9f,.05f,60f)
+        camera.setPerspectiveCameraParameters(verticalFov(mm), 16f / 9f, .05f, 60f)
         focal = mm
     }
-    private fun child(parent: Entity,name: String,position: Vector3) = Entity().also {
+
+    private fun child(parent: Entity, name: String, position: Vector3) = Entity().also {
         parent.addChild(it)
         it.setName(name)
         it.components.get<TransformComponent>()!!.setPosition(position)
     }
-    private fun <T: Resource> own(resource: T) = resource.also { resources.add(it); it.toGlobal() }
+
+    private fun <T : Resource> own(resource: T) = resource.also { resources.add(it); it.toGlobal() }
+
     override fun close() {
         if (root.valid) root.destroy()
         resources.asReversed().forEach { if (it.valid) it.close() }
