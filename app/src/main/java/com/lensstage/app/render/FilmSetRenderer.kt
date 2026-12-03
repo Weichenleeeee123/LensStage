@@ -107,6 +107,11 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             world.pose.setScaleVector(Vector3(scale))
         }
         if (previous?.props !== state.props) {
+            val live = state.props.mapTo(mutableSetOf()) { it.id }
+            for (id in objects.keys - live) {
+                lights.remove(id)
+                objects.remove(id)?.destroy()
+            }
             for (prop in state.props) {
                 val node = objects.getOrPut(prop.id) { instantiate(prop) }
                 if (previous?.props?.find { it.id == prop.id } != prop) {

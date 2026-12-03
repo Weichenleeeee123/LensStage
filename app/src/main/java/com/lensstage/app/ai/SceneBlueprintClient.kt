@@ -1,0 +1,76 @@
+package com.lensstage.app.ai
+
+import android.content.Context
+import com.lensstage.app.domain.*
+import com.lensstage.app.render.ProceduralBlueprint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class BlueprintResult(val props: List<Prop>,val source: String)
+
+internal class SceneBlueprintClient(private val transport: AiTransport = ArkTransport) {
+    suspend fun build(ctx: Context,config: AiSettings,script: String,reference: ByteArray?,style: Style): BlueprintResult =
+        withContext(Dispatchers.Default) {
+            var reason = "无 Key"
+            if (config.key.isNotBlank()) {
+                try {
+                    val online = withTimeoutOrNull(2000) {
+                        val parts = JSONArray().put(JSONObject().put("type","text").put("text",script.ifBlank { "Reconstruct the reference composition." }))
+                        if (reference!=null) parts.put(JSONObject().put("type","image_url").put("image_url",
+                            JSONObject().put("url",dataUri("image/jpeg",reference))))
+                        val instructions = """Return only a JSON object {"props":[...]} in metres, +Y up, camera at (0,1.43,4.2) facing -Z. 2–12 editable props, each {asset,position:[x,y,z],rotation:[pitch,yaw,roll],scale:1}. Use stock IDs ${Asset.entries.joinToString { it.name.lowercase() }}. Include 1–3 lights with optional gel WARM/COOL/WHITE and intensity in lumens. Include a custom prop as {blueprint:{name,root:{type:"group",children:[{type:"box",size:[1,.2,1],position:[0,.1,0]}]}},position:[x,y,z]}. Primitive types group, box, cylinder, sphere, cone. Valid JSON numbers only. Keep all objects within 2.4 m of set centre in X/Z."""
+                        val messages = JSONArray().put(JSONObject().put("role","system").put("content",instructions))
+                            .put(JSONObject().put("role","user").put("content",parts))
+                        val body = JSONObject().put("model",config.vision).put("messages",messages)
+                            .put("response_format",JSONObject().put("type","json_object"))
+                        if (config.base.startsWith("https://ark.cn-beijing.volces.com/"))
+                            body.put("thinking",JSONObject().put("type","disabled"))
+                        val reply = transport.post(config,"chat/completions",body)
+                        val raw = reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+                        BlueprintResult(decode(raw),"在线布景")
+                    }
+                    if (online!=null) return@withContext online
+                    reason = "超时"
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用" }
+            }
+            val chosen = when {
+                listOf("霓虹","餐厅","百叶").any(script::contains) -> Style.NEON
+                listOf("暖阳","信使","山城").any(script::contains) -> Style.SUN
+                listOf("雨夜","侦探","巷口").any(script::contains) -> Style.RAIN
+                else -> style
+            }
+            val json = ctx.assets.open("blueprints/"+chosen.folder+".json").bufferedReader().use { it.readText() }
+            BlueprintResult(decode(json),"离线预设 · "+reason)
+        }
+
+    internal fun decode(raw: String): List<Prop> {
+        val array = JSONObject(raw).getJSONArray("props")
+        require(array.length() in 1..32)
+        return List(array.length()) { i ->
+            val obj = array.getJSONObject(i)
+            fun vector(key: String): V3 {
+                val a = obj.optJSONArray(key) ?: return V3()
+                require(a.length()==3)
+                fun axis(k: Int) = a.getDouble(k).toFloat().also { require(it.isFinite() && kotlin.math.abs(it)<=360f) }
+                return V3(axis(0),axis(1),axis(2))
+            }
+            val pos = vector("position")
+            val custom = obj.optJSONObject("blueprint")
+            val p = if (custom != null) Prop(i,ProceduralBlueprint.decode(custom.toString()),pos)
+                else stock(i,Asset.valueOf(obj.getString("asset").uppercase()),pos)
+            val scale = obj.optDouble("scale",1.0).toFloat()
+            require(scale in .05f..8f)
+            p.copy(rotation = if (obj.has("rotation")) vector("rotation") else p.rotation,scale=scale,
+                lamp = p.lamp?.let { l ->
+                    val power = obj.optDouble("intensity",l.intensity.toDouble()).toFloat()
+                    require(power in 0f..30000f)
+                    Lamp(Gel.valueOf(obj.optString("gel",l.gel.name).uppercase()),power)
+                })
+        }
+    }
+}

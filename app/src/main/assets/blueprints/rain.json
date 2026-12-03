@@ -1,0 +1,163 @@
+{
+ "props": [
+  {
+   "asset": "standoff",
+   "position": [
+    -0.75,
+    0,
+    0.2
+   ],
+   "rotation": [
+    0,
+    42,
+    0
+   ]
+  },
+  {
+   "asset": "kneel",
+   "position": [
+    0.7,
+    0,
+    0.25
+   ],
+   "rotation": [
+    0,
+    -45,
+    0
+   ]
+  },
+  {
+   "asset": "arch",
+   "position": [
+    -0.7,
+    0,
+    -1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "asset": "streetlamp",
+   "position": [
+    1.45,
+    0,
+    -0.45
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "blueprint": {
+    "name": "阶梯台",
+    "root": {
+     "type": "group",
+     "children": [
+      {
+       "type": "box",
+       "size": [
+        1.15,
+        0.14,
+        0.84
+       ],
+       "position": [
+        0,
+        0.07,
+        0
+       ],
+       "shade": 0.65
+      },
+      {
+       "type": "group",
+       "position": [
+        0,
+        0.14,
+        -0.14
+       ],
+       "children": [
+        {
+         "type": "box",
+         "size": [
+          1.15,
+          0.14,
+          0.56
+         ],
+         "position": [
+          0,
+          0.07,
+          0
+         ]
+        },
+        {
+         "type": "box",
+         "size": [
+          1.15,
+          0.14,
+          0.28
+         ],
+         "position": [
+          0,
+          0.21,
+          -0.14
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "position": [
+    -1.45,
+    0,
+    -0.55
+   ]
+  },
+  {
+   "asset": "amber",
+   "position": [
+    -2,
+    2.35,
+    1.48
+   ],
+   "rotation": [
+    -38,
+    -50,
+    0
+   ],
+   "gel": "WARM"
+  },
+  {
+   "asset": "cyan",
+   "position": [
+    2.04,
+    2.18,
+    0.65
+   ],
+   "rotation": [
+    -38,
+    57,
+    0
+   ],
+   "gel": "COOL"
+  },
+  {
+   "asset": "soft",
+   "position": [
+    0.32,
+    2.55,
+    -1.78
+   ],
+   "rotation": [
+    -38,
+    173,
+    0
+   ],
+   "gel": "WHITE"
+  }
+ ]
+}

@@ -1,0 +1,74 @@
+package com.lensstage.app.ai
+
+import android.util.Base64
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.URL
+import java.util.concurrent.Executors
+import javax.net.ssl.HttpsURLConnection
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class AiSettings(val base: String = "https://ark.cn-beijing.volces.com/api/v3",
+                 val key: String = "", val vision: String = "doubao-seed-2-0-lite-260215",
+                 val image: String = "doubao-seedream-5-0-flash-260915") {
+    init {
+        val url = URL(base)
+        require(url.protocol == "https" && !url.host.isNullOrBlank() && url.userInfo == null &&
+            url.query == null && url.ref == null && vision.isNotBlank() && image.isNotBlank())
+    }
+}
+internal interface AiTransport {
+    suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject
+    suspend fun download(url: String): ByteArray
+}
+internal object ArkTransport : AiTransport {
+    private val workers = Executors.newCachedThreadPool()
+    override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
+        val bytes = request(URL(settings.base.trimEnd('/')+"/"+route),settings.key,body.toString())
+        return JSONObject(bytes.toString(Charsets.UTF_8))
+    }
+    override suspend fun download(url: String) = request(URL(url),null,null)
+    private suspend fun request(url: URL, token: String?, json: String?): ByteArray =
+        suspendCancellableCoroutine { continuation ->
+            require(url.protocol=="https")
+            val conn = url.openConnection() as HttpsURLConnection
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 4000
+            conn.readTimeout = 11000
+            continuation.invokeOnCancellation { workers.execute { conn.disconnect() } }
+            workers.execute {
+                try {
+                    if (!continuation.isActive) return@execute
+                    if (json != null) {
+                        conn.requestMethod = "POST"
+                        conn.doOutput = true
+                        conn.setRequestProperty("Authorization","Bearer "+token)
+                        conn.setRequestProperty("Content-Type","application/json; charset=utf-8")
+                        val data = json.toByteArray()
+                        conn.setFixedLengthStreamingMode(data.size)
+                        conn.outputStream.use { it.write(data) }
+                    }
+                    val status = conn.responseCode
+                    check(status in 200..299) { "HTTP "+status }
+                    val bytes = conn.inputStream.use { input ->
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(32768)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            require(output.size()+n <= 24*1024*1024)
+                            output.write(buffer,0,n)
+                        }
+                        output.toByteArray()
+                    }
+                    if (continuation.isActive) continuation.resume(bytes)
+                } catch (e: Exception) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                } finally { conn.disconnect() }
+            }
+        }
+}
+internal fun dataUri(type: String,bytes: ByteArray) =
+    "data:"+type+";base64,"+Base64.encodeToString(bytes,Base64.NO_WRAP)

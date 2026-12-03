@@ -72,12 +72,18 @@ fun DirectorPanel() {
     val prop = state.subject
     val assets = LocalContext.current.assets
     var family by rememberSaveable { mutableStateOf(Family.ACTOR) }
+    var blueprint by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Text("造景台  /  布景", color = Paper, fontWeight = FontWeight.Bold, fontSize = 36.sp)
+            Control(if (blueprint) "资产台" else "AI 布景",blueprint) { blueprint = !blueprint }
             DropIn()
+        }
+        if (blueprint) {
+            BlueprintPanel()
+            return@Column
         }
         Line {
             Family.entries.forEach { Control(it.label, it == family) { family = it } }
