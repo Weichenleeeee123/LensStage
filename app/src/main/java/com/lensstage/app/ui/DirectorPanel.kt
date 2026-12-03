@@ -139,11 +139,43 @@ fun DirectorPanel() {
 internal fun StudioBar(onReturn: () -> Unit) {
     val store = LensStageStore
     val state by store.state.collectAsState()
+    val ctx = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var ready by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("准备快门") }
+    LaunchedEffect(state.props) {
+        ready = false
+        try {
+            com.lensstage.app.render.Shutter.prepare(ctx,state)
+            ready = true
+            status = "就绪"
+        } catch (e: Exception) {
+            android.util.Log.e("LensStageGuide","Prepare failed",e)
+            status = "快门初始化失败"
+        }
+    }
     Column(Modifier.width(666.dp)
         .background(Ink, RoundedCornerShape(18.dp)).padding(13.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Line {
             listOf(24,50,85).forEach { mm -> Control("$mm mm", state.focal == mm) { store.lens(mm) } }
+            Box(Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xffcd343d))
+                .clickable(enabled = ready && !busy && state.progress == 1f) {
+                    val pressed = android.os.SystemClock.elapsedRealtimeNanos()
+                    val snap = store.state.value
+                    busy = true
+                    scope.launch {
+                        try {
+                            val guide = com.lensstage.app.render.Shutter.shoot(ctx,snap,pressed)
+                            status = "${guide.millis.toInt()} ms"
+                        } catch (e: Exception) {
+                            android.util.Log.e("LensStageGuide","Shutter failed",e)
+                            status = "拍摄失败"
+                        } finally { busy = false }
+                    }
+                }.padding(horizontal=16.dp,vertical=8.dp)) { Text("● 快门",color=Paper,fontSize=22.sp) }
+            Text(status,color=Mint,fontSize=16.sp)
         }
         Line {
             Shot.entries.forEach { shot -> Control(shot.label, state.shot == shot) { store.startShot(shot) } }
