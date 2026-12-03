@@ -32,6 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.STUDIO_ID
 import com.lensstage.app.ai.loadSteps
+import com.lensstage.app.ai.presetBooth
+import com.lensstage.app.ai.presetNeonSign
+import com.lensstage.app.ai.presetRailing
 import com.lensstage.app.domain.*
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.ui.design.Text
@@ -124,11 +127,18 @@ fun DirectorPanel() {
         Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Line {
                 Family.entries.forEach { Control(it.label, it == family) { family = it } }
-                Control("＋ 阶梯台") { store.add(loadSteps(assets)) }
                 Control("重置片场") { store.resetSet() }
             }
             Asset.entries.filter { it.family == family }.chunked(4).forEach { row ->
                 Line { row.forEach { Control("＋ " + it.label) { store.add(it) } } }
+            }
+            if (family == Family.SET) {
+                Line {
+                    Control("＋ 阶梯台") { store.add(loadSteps(assets)) }
+                    Control("＋ 霓虹牌") { store.add(presetNeonSign()) }
+                    Control("＋ 护栏") { store.add(presetRailing()) }
+                    Control("＋ 卡座") { store.add(presetBooth()) }
+                }
             }
         }
         Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

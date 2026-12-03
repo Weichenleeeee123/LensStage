@@ -40,7 +40,9 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
 
     private val resources = mutableListOf<Resource>()
     private val meshes = mutableMapOf<Solid, MeshResource>()
-    private val materials = mutableMapOf<Float, PhysicallyBasedMaterial>()
+    private val materials = mutableMapOf<Int, PhysicallyBasedMaterial>()
+    private val unlitMaterials = mutableMapOf<Int, UnlitMaterial>()
+    private var beamTexture: TextureResource? = null
     private val objects = mutableMapOf<Int, Entity>()
     private val lights = mutableMapOf<Int, SpotLightComponent>()
     private val lampGuides = mutableMapOf<Int, LampGuide>()
@@ -520,6 +522,49 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         lastScale = scale
     }
 
+    private fun ensureBeamTexture(): TextureResource {
+        beamTexture?.let { return it }
+        val coneMesh = mesh(Solid.CONE)
+        // Inspect CONE vertex UVs so gradient stays bright near apex (highest Y) and fades to 0 at flared base.
+        val apexAtLowV = runCatching {
+            val pos = coneMesh.getPositions() ?: floatArrayOf()
+            val uv = coneMesh.getUv0() ?: floatArrayOf()
+            var maxY = Float.NEGATIVE_INFINITY
+            var apexV = 0f
+            val n = minOf(pos.size / 3, uv.size / 2)
+            for (i in 0 until n) {
+                val y = pos[i * 3 + 1]
+                if (y > maxY) {
+                    maxY = y
+                    apexV = uv[i * 2 + 1]
+                }
+            }
+            if (n == 0) true else apexV < 0.5f
+        }.getOrDefault(true)
+
+        val w = 32
+        val h = 128
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        return try {
+            val pixels = IntArray(w * h)
+            for (row in 0 until h) {
+                val vNorm = row / (h - 1f)
+                // TextureResource flips Bitmap top-to-bottom relative to cone UV V, so invert gradient row order.
+                val distFromApex = if (apexAtLowV) (1f - vNorm) else vNorm
+                val apexSoft = (distFromApex / 0.04f).coerceIn(0f, 1f)
+                val falloff = Math.pow((1f - distFromApex).coerceIn(0f, 1f).toDouble(), 1.85).toFloat()
+                val edgeFade = ((0.94f - distFromApex) / 0.16f).coerceIn(0f, 1f)
+                val alpha = (apexSoft * falloff * edgeFade * 255f).toInt().coerceIn(0, 255)
+                val argb = (alpha shl 24) or 0x00FFFFFF
+                pixels.fill(argb, row * w, (row + 1) * w)
+            }
+            bmp.setPixels(pixels, 0, w, 0, 0, w, h)
+            own(TextureResource.create(bmp)).also { beamTexture = it }
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     private fun createLampGuide(prop: Prop): LampGuide {
         val diameter = when ((prop.model as? Model.Stock)?.asset) {
             Asset.AMBER -> 0.25f
@@ -540,10 +585,12 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
 
         val beamLength = 2.95f
         val beamRadius = 0.96f
+        val beamTex = ensureBeamTexture()
         val beamMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
             setDepthWrite(false)
             setCullingMode(MaterialCullingMode.NONE)
             setApplyToneMapping(false)
+            setBaseColorTextureParameter(MaterialTextureParameter(beamTex))
         }.also { it.toGlobal() }
         val beam = Entity()
         guideRoot.addChild(beam)
@@ -573,7 +620,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         val lit = settings.intensity > 10f
         guide.beamEntity.enabled = lit
         if (lit) {
-            val alpha = 0.08f + 0.06f * power
+            val alpha = 0.20f + 0.12f * power
             guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, alpha))
         }
     }
@@ -621,8 +668,27 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         pose.setPosition(spec.position.vector())
         pose.setEulerAngles(spec.rotation.angles())
         pose.setScaleVector(spec.size.vector())
-        if (spec.shape != Solid.GROUP) components.set(ModelComponent(mesh(spec.shape), material(spec.shade)))
+        if (spec.shape != Solid.GROUP) components.set(ModelComponent(mesh(spec.shape), primitiveMaterial(spec)))
         spec.children.forEach { addChild(primitive(it)) }
+    }
+
+    private fun primitiveMaterial(spec: Primitive): Material {
+        if (spec.emissive > 0.05f) {
+            val base = spec.color ?: V3(1f, 0.94f, 0.82f)
+            val lift = 0.15f + 0.30f * spec.emissive.coerceIn(0f, 1f)
+            val r = (base.x + (1f - base.x) * lift).coerceIn(0f, 1f)
+            val g = (base.y + (1f - base.y) * lift).coerceIn(0f, 1f)
+            val b = (base.z + (1f - base.z) * lift).coerceIn(0f, 1f)
+            val key = ((r * 255f).toInt() shl 16) or ((g * 255f).toInt() shl 8) or (b * 255f).toInt()
+            return unlitMaterials.getOrPut(key) {
+                own(UnlitMaterial.create()).apply {
+                    setApplyToneMapping(false)
+                    setBaseColor(Color4(r, g, b, 1f))
+                }
+            }
+        }
+        val base = spec.color ?: V3(spec.shade, spec.shade, spec.shade)
+        return pbrColorMaterial(base.x.coerceIn(0f, 1f), base.y.coerceIn(0f, 1f), base.z.coerceIn(0f, 1f))
     }
 
     private fun box(parent: Entity, center: V3, size: V3, shade: Float) {
@@ -646,10 +712,15 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         )
     }
 
-    private fun material(shade: Float) = materials.getOrPut(shade) {
-        own(PhysicallyBasedMaterial.create()).apply {
-            setBaseColor(Color4(shade, shade, shade, 1f))
-            setRoughness(.84f)
+    private fun material(shade: Float) = pbrColorMaterial(shade, shade, shade)
+
+    private fun pbrColorMaterial(r: Float, g: Float, b: Float): PhysicallyBasedMaterial {
+        val key = ((r * 255f).toInt() shl 16) or ((g * 255f).toInt() shl 8) or (b * 255f).toInt()
+        return materials.getOrPut(key) {
+            own(PhysicallyBasedMaterial.create()).apply {
+                setBaseColor(Color4(r, g, b, 1f))
+                setRoughness(.84f)
+            }
         }
     }
 

@@ -2,162 +2,91 @@
  "props": [
   {
    "asset": "glance",
-   "position": [
-    -1,
-    0,
-    0.25
-   ],
-   "rotation": [
-    0,
-    33,
-    0
-   ]
+   "position": [-0.96, 0.0, 0.34],
+   "rotation": [0, 34, 0]
   },
   {
    "asset": "seated",
-   "position": [
-    0.65,
-    0,
-    0
-   ],
-   "rotation": [
-    0,
-    -34,
-    0
-   ]
+   "position": [0.76, 0.0, 0.18],
+   "rotation": [0, -108, 0]
   },
   {
    "asset": "blinds",
-   "position": [
-    0.55,
-    0,
-    -0.82
-   ],
-   "rotation": [
-    0,
-    8,
-    0
-   ]
-  },
-  {
-   "asset": "table",
-   "position": [
-    0.83,
-    0,
-    0.69
-   ],
-   "rotation": [
-    0,
-    -4,
-    0
-   ]
+   "position": [0.68, 0.0, -1.04],
+   "rotation": [0, 10, 0]
   },
   {
    "blueprint": {
-    "name": "阶梯台",
+    "name": "港风卡座",
     "root": {
-     "type": "group",
-     "children": [
-      {
-       "type": "box",
-       "size": [
-        1.15,
-        0.14,
-        0.84
-       ],
-       "position": [
-        0,
-        0.07,
-        0
-       ],
-       "shade": 0.65
-      },
-      {
-       "type": "group",
-       "position": [
-        0,
-        0.14,
-        -0.14
-       ],
-       "children": [
-        {
-         "type": "box",
-         "size": [
-          1.15,
-          0.14,
-          0.56
-         ],
-         "position": [
-          0,
-          0.07,
-          0
-         ]
-        },
-        {
-         "type": "box",
-         "size": [
-          1.15,
-          0.14,
-          0.28
-         ],
-         "position": [
-          0,
-          0.21,
-          -0.14
-         ]
-        }
-       ]
-      }
-     ]
+     "type": "booth",
+     "size": [1.58, 1.02, 1.48],
+     "color": [0.60, 0.24, 0.22],
+     "shade": 0.78
     }
    },
-   "position": [
-    -1.45,
-    0,
-    -0.55
-   ]
+   "position": [0.78, 0.0, 0.22],
+   "rotation": [0, -14, 0]
+  },
+  {
+   "blueprint": {
+    "name": "港风红霓虹",
+    "root": {
+     "type": "neon_sign",
+     "size": [0.96, 0.48, 0.12],
+     "color": [0.96, 0.30, 0.24],
+     "emissive": 0.92
+    }
+   },
+   "position": [-1.42, 1.62, -0.78],
+   "rotation": [0, 26, 0]
+  },
+  {
+   "blueprint": {
+    "name": "港风翠绿霓虹",
+    "root": {
+     "type": "neon_sign",
+     "size": [0.72, 0.42, 0.12],
+     "color": [0.22, 0.88, 0.62],
+     "emissive": 0.88
+    }
+   },
+   "position": [1.62, 1.68, -0.58],
+   "rotation": [0, -34, 0]
+  },
+  {
+   "blueprint": {
+    "name": "复古暖吊灯",
+    "root": {
+     "type": "lantern_post",
+     "size": [0.46, 2.28, 0.46],
+     "color": [1.0, 0.72, 0.34],
+     "emissive": 0.90
+    }
+   },
+   "position": [-1.52, 0.0, 0.42],
+   "rotation": [0, 40, 0]
   },
   {
    "asset": "amber",
-   "position": [
-    -2,
-    2.35,
-    1.48
-   ],
-   "rotation": [
-    -38,
-    -50,
-    0
-   ],
-   "gel": "WARM"
+   "position": [-2.0, 2.35, 1.48],
+   "rotation": [-38, -50, 0],
+   "gel": "WARM",
+   "intensity": 9200
   },
   {
    "asset": "cyan",
-   "position": [
-    2.04,
-    2.18,
-    0.65
-   ],
-   "rotation": [
-    -38,
-    57,
-    0
-   ],
-   "gel": "COOL"
+   "position": [2.04, 2.18, 0.65],
+   "rotation": [-38, 57, 0],
+   "gel": "COOL",
+   "intensity": 5800
   },
   {
    "asset": "soft",
-   "position": [
-    0.32,
-    2.55,
-    -1.78
-   ],
-   "rotation": [
-    -38,
-    173,
-    0
-   ],
-   "gel": "WHITE"
+   "position": [0.32, 2.55, -1.78],
+   "rotation": [-38, 173, 0],
+   "gel": "WHITE",
+   "intensity": 5200
   }
  ]
 }

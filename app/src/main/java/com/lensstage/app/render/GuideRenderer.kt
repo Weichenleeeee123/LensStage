@@ -123,6 +123,13 @@ internal class GuideRenderer(assets: AssetManager) {
                 color.mat("model",it.model)
                 glUniform1f(color.loc("shade"),it.shade)
                 glUniform1i(color.loc("studioSurface"),if(it.casts) 0 else 1)
+                val cTint = it.color
+                if (cTint != null) {
+                    glUniform3f(color.loc("tint"), 0.65f + 0.35f * cTint.x, 0.65f + 0.35f * cTint.y, 0.65f + 0.35f * cTint.z)
+                } else {
+                    glUniform3f(color.loc("tint"), 1f, 1f, 1f)
+                }
+                glUniform1f(color.loc("emissive"), it.emissive)
                 it.mesh.draw()
             }
         }
@@ -184,7 +191,8 @@ void main(){
 precision highp float;
 precision highp sampler2DArrayShadow;
 in vec3 point,norm;
-uniform float shade;
+uniform float shade,emissive;
+uniform vec3 tint;
 uniform int count,first,studioSurface;
 uniform vec3 lightPos[4],axis[4];
 uniform vec4 gel[4];
@@ -195,7 +203,7 @@ void main(){
     vec3 n = normalize(norm);
     float fill=max(dot(n,normalize(vec3(-.31,.74,.60))),0.);
     vec3 base=studioSurface==1 ? vec3(shade*shade*(.14+.22*fill)) :
-        shade*(.014+sqrt(fill)*vec3(.52,.54,.57));
+        shade*(.014+sqrt(fill)*vec3(.52,.54,.57))*tint;
     vec3 direct=vec3(0.);
     for(int i=0;i<count;i++){
         vec3 delta=lightPos[i]-point;
@@ -210,7 +218,8 @@ void main(){
         float visibility=texture(shadowMap,vec4(uvz.xy,float(first+i),uvz.z-.00055));
         direct += pow(gel[i].rgb,vec3(2.2))*gel[i].a*pow(cone,4.)*visibility*max(dot(n,dir),0.)/max(.1,dist*dist);
     }
-    result=vec4((first==0 ? base : vec3(0.)) + shade*.92*sqrt(direct),1.);
+    vec3 glow = (first==0 ? emissive * mix(vec3(0.88), tint, 0.5) * 0.85 : vec3(0.));
+    result=vec4((first==0 ? base : vec3(0.)) + shade*.92*sqrt(direct)*tint + glow,1.);
 }"""
     }
 }

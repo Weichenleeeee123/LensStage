@@ -2,149 +2,80 @@
  "props": [
   {
    "asset": "sprint",
-   "position": [
-    -0.8,
-    0,
-    0.32
-   ],
-   "rotation": [
-    0,
-    48,
-    0
-   ]
+   "position": [-0.84, 0.0, 0.42],
+   "rotation": [0, 48, 0]
   },
   {
    "asset": "reach",
-   "position": [
-    0.72,
-    0,
-    -0.05
-   ],
-   "rotation": [
-    0,
-    -42,
-    0
-   ]
+   "position": [0.76, 0.0, -0.04],
+   "rotation": [0, -40, 0]
   },
   {
    "asset": "arch",
-   "position": [
-    0.4,
-    0,
-    -1
-   ],
-   "rotation": [
-    0,
-    12,
-    0
-   ]
+   "position": [0.52, 0.0, -1.04],
+   "rotation": [0, 14, 0]
   },
   {
    "blueprint": {
-    "name": "阶梯台",
+    "name": "山城宽石阶",
     "root": {
-     "type": "group",
-     "children": [
-      {
-       "type": "box",
-       "size": [
-        1.15,
-        0.14,
-        0.84
-       ],
-       "position": [
-        0,
-        0.07,
-        0
-       ],
-       "shade": 0.65
-      },
-      {
-       "type": "group",
-       "position": [
-        0,
-        0.14,
-        -0.14
-       ],
-       "children": [
-        {
-         "type": "box",
-         "size": [
-          1.15,
-          0.14,
-          0.56
-         ],
-         "position": [
-          0,
-          0.07,
-          0
-         ]
-        },
-        {
-         "type": "box",
-         "size": [
-          1.15,
-          0.14,
-          0.28
-         ],
-         "position": [
-          0,
-          0.21,
-          -0.14
-         ]
-        }
-       ]
-      }
-     ]
+     "type": "stairs",
+     "steps": 5,
+     "size": [1.75, 0.85, 1.45],
+     "color": [0.84, 0.80, 0.74],
+     "shade": 0.82
     }
    },
-   "position": [
-    -1.45,
-    0,
-    -0.55
-   ]
+   "position": [-1.25, 0.0, -0.62],
+   "rotation": [0, 10, 0]
+  },
+  {
+   "blueprint": {
+    "name": "矮石栏杆",
+    "root": {
+     "type": "railing",
+     "posts": 5,
+     "size": [1.95, 0.82, 0.12],
+     "color": [0.78, 0.74, 0.68],
+     "shade": 0.78
+    }
+   },
+   "position": [-1.08, 0.0, -1.35],
+   "rotation": [0, 14, 0]
+  },
+  {
+   "blueprint": {
+    "name": "山城街角灯柱",
+    "root": {
+     "type": "lantern_post",
+     "size": [0.50, 2.38, 0.50],
+     "color": [1.0, 0.82, 0.46],
+     "emissive": 0.86
+    }
+   },
+   "position": [1.56, 0.0, -0.52],
+   "rotation": [0, -24, 0]
   },
   {
    "asset": "amber",
-   "position": [
-    -2,
-    2.35,
-    1.48
-   ],
-   "rotation": [
-    -38,
-    -50,
-    0
-   ],
-   "gel": "WARM"
+   "position": [-2.0, 2.35, 1.48],
+   "rotation": [-38, -50, 0],
+   "gel": "WARM",
+   "intensity": 9400
   },
   {
    "asset": "cyan",
-   "position": [
-    2.04,
-    2.18,
-    0.65
-   ],
-   "rotation": [
-    -38,
-    57,
-    0
-   ],
-   "gel": "WHITE"
+   "position": [2.04, 2.18, 0.65],
+   "rotation": [-38, 57, 0],
+   "gel": "WHITE",
+   "intensity": 6400
   },
   {
    "asset": "soft",
-   "position": [
-    0.32,
-    2.55,
-    -1.78
-   ],
-   "rotation": [
-    -38,
-    173,
-    0
-   ],
-   "gel": "WHITE"
+   "position": [0.32, 2.55, -1.78],
+   "rotation": [-38, 173, 0],
+   "gel": "WHITE",
+   "intensity": 5400
   }
  ]
 }

@@ -25,8 +25,16 @@ enum class Gel(val rgb: V3, val label: String) {
 
 data class Lamp(val gel: Gel, val intensity: Float = 8500f)
 enum class Solid { GROUP, BOX, CYLINDER, SPHERE, CONE }
-data class Primitive(val shape: Solid, val position: V3, val rotation: V3, val size: V3,
-                     val children: List<Primitive>, val shade: Float = .82f)
+data class Primitive(
+    val shape: Solid,
+    val position: V3 = V3(),
+    val rotation: V3 = V3(),
+    val size: V3 = V3(1f, 1f, 1f),
+    val children: List<Primitive> = emptyList(),
+    val shade: Float = .82f,
+    val color: V3? = null,
+    val emissive: Float = 0f
+)
 
 sealed interface Model {
     data class Stock(val asset: Asset) : Model

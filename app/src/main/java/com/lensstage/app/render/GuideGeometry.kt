@@ -67,7 +67,14 @@ internal class GuideMesh(val vao: Int, val count: Int, val indexType: Int) {
     }
 }
 
-internal data class Draw(val mesh: GuideMesh,val model: FloatArray,val shade: Float,val casts: Boolean)
+internal data class Draw(
+    val mesh: GuideMesh,
+    val model: FloatArray,
+    val shade: Float,
+    val casts: Boolean,
+    val color: V3? = null,
+    val emissive: Float = 0f
+)
 internal class GuideGeometry(private val assets: AssetManager) {
     private val meshes = mutableMapOf<String,GuideMesh>()
     private fun get(path: String) = meshes.getOrPut(path) { GuideMesh.read(assets,path) }
@@ -76,7 +83,9 @@ internal class GuideGeometry(private val assets: AssetManager) {
         studioSurfaces.take(2).forEach { add(Draw(cube,transform(it.center,s=it.size),it.shade,false)) }
         fun primitive(spec: Primitive,parent: FloatArray) {
             val m = times(parent,transform(spec.position,spec.rotation,spec.size))
-            if (spec.shape != Solid.GROUP) add(Draw(get("geometry/${spec.shape.name.lowercase()}.glb"),m,spec.shade,true))
+            if (spec.shape != Solid.GROUP) {
+                add(Draw(get("geometry/${spec.shape.name.lowercase()}.glb"),m,spec.shade,true,spec.color,spec.emissive))
+            }
             spec.children.forEach { primitive(it,m) }
         }
         for (p in props) {
