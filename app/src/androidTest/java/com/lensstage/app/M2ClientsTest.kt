@@ -105,14 +105,13 @@ class M2ClientsTest {
     }
 
     @Test fun imageDeadlineProducesAnOfflineFrame() = runBlocking {
-        val client=ImageGeneratorClient(object: Stub() {
+        val result=ImageGeneratorClient(object: Stub() {
             override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
                 delay(30_000)
                 error("Deadline missed")
             }
-        })
-        val result=client.generate(ctx,settings,frame(Style.RAIN),0)
-        assertEquals("离线示例 · 12 秒超时",result.source)
+        }).generate(ctx,settings,frame(Style.RAIN),0)
+        assertEquals("离线示例 · 25 秒超时",result.source)
         assertEquals("asset:"+Style.RAIN.asset("wide"),result.image)
     }
 }

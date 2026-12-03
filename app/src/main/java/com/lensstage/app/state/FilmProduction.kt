@@ -8,19 +8,32 @@ import com.lensstage.app.render.Shutter
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Generation belongs to the film project and continues when a spatial window is closed. */
 internal object FilmProduction {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private val shotSeq = AtomicInteger(0)
+
+    internal fun allocateShotNumber(board: List<Still>): Int {
+        val floor = board.maxOfOrNull { it.number } ?: 0
+        return shotSeq.updateAndGet { cur -> maxOf(cur, floor) + 1 }
+    }
+
+    internal fun resetShotSequenceForTest(value: Int = 0) {
+        shotSeq.set(value)
+    }
+
     fun expose(ctx: Context,snap: SetState,pressed: Long,onGuide: (String)->Unit) {
         val settings=LensStageStore.config
+        val number = allocateShotNumber(LensStageStore.state.value.board)
         scope.launch {
             var pending: Still? = null
             try {
                 val guide=Shutter.shoot(ctx,snap,pressed)
                 val id=guide.file.nameWithoutExtension.removePrefix("guide-")
                 val board=LensStageStore.state.value.board
-                val frame=Still(id,(board.maxOfOrNull { it.number } ?: 0)+1,snap.focal,snap.style,snap.script,
+                val frame=Still(id,number,snap.focal,snap.style,snap.script,
                     snap.camera,filmPrompt(snap.props,snap.camera,snap.focal,snap.style,snap.script),guide.file,guide.millis)
                 LensStageStore.publish(frame)
                 pending = frame
@@ -60,10 +73,13 @@ internal object FilmProduction {
                 val c=Camera(V3(v("x"),v("y"),v("z")),v("yaw"),v("pitch"))
                 val guide=File(dir,d.getString("guide"))
                 val still=d.getString("image")
-                if(guide.isFile && (still.startsWith("asset:") || File(still).isFile))
-                    LensStageStore.publish(Still(d.getString("id"),d.getInt("number"),d.getInt("mm"),
+                if(guide.isFile && (still.startsWith("asset:") || File(still).isFile)) {
+                    val restored = Still(d.getString("id"),d.getInt("number"),d.getInt("mm"),
                         Style.valueOf(d.getString("style")),d.getString("script"),c,d.getString("prompt"),
-                        guide,d.getDouble("millis"),still,d.getString("source")))
+                        guide,d.getDouble("millis"),still,d.getString("source"))
+                    shotSeq.accumulateAndGet(restored.number, ::maxOf)
+                    LensStageStore.publish(restored)
+                }
             }.onFailure { Log.w("LensStageBoard","Unreadable shot metadata: ${file.name}") }
         }
     }

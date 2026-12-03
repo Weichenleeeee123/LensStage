@@ -15,7 +15,7 @@ internal class ImageGeneratorClient(private val transport: AiTransport = ArkTran
             var reason = "无 Key"
             if (settings.key.isNotBlank()) {
                 try {
-                    val result = withTimeoutOrNull(12_000) {
+                    val result = withTimeoutOrNull(25_000) {
                         val cast=ctx.assets.open(frame.style.asset("cast")).use { it.readBytes() }
                         val guide=frame.guide.readBytes()
                         val reply=if (settings.edits) transport.edit(settings,frame.prompt,guide,cast) else {
@@ -35,7 +35,7 @@ internal class ImageGeneratorClient(private val transport: AiTransport = ArkTran
                         frame.copy(image=dest.absolutePath,source="在线生成")
                     }
                     if(result!=null) return@withContext result
-                    reason="12 秒超时"
+                    reason="25 秒超时"
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { reason=e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用" }
             }

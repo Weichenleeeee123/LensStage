@@ -53,7 +53,7 @@ internal object ArkTransport : AiTransport {
             val conn = url.openConnection() as HttpsURLConnection
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 4000
-            conn.readTimeout = 11000
+            conn.readTimeout = 25_000
             continuation.invokeOnCancellation { workers.execute { conn.disconnect() } }
             workers.execute {
                 try {

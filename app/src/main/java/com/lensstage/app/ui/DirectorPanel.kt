@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -173,6 +174,7 @@ internal fun StudioBar(onReturn: () -> Unit) {
         Line {
             listOf(24,50,85).forEach { mm -> Control("$mm mm", state.focal == mm) { store.lens(mm) } }
             Box(Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xffcd343d))
+                .heightIn(min = 48.dp)
                 .clickable(enabled = ready && !busy && state.progress == 1f) {
                     val pressed = android.os.SystemClock.elapsedRealtimeNanos()
                     val snap = store.state.value
@@ -181,7 +183,14 @@ internal fun StudioBar(onReturn: () -> Unit) {
                         status = result
                         busy = false
                     }
-                }.padding(horizontal=16.dp,vertical=8.dp)) { Text("● 快门",color=Paper,fontSize=22.sp) }
+                }.padding(horizontal=16.dp,vertical=8.dp),
+                contentAlignment = Alignment.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).background(Paper, CircleShape))
+                    Spacer(Modifier.width(8.dp))
+                    Text("快门", color = Paper, fontSize = 22.sp)
+                }
+            }
             Text(status,color=Mint,fontSize=16.sp)
         }
         Line {

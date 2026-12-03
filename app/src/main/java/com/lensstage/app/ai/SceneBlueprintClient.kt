@@ -18,7 +18,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             var reason = "无 Key"
             if (config.key.isNotBlank()) {
                 try {
-                    val online = withTimeoutOrNull(2000) {
+                    val online = withTimeoutOrNull(8_000) {
                         val parts = JSONArray().put(JSONObject().put("type","text").put("text",script.ifBlank { "Reconstruct the reference composition." }))
                         if (reference!=null) parts.put(JSONObject().put("type","image_url").put("image_url",
                             JSONObject().put("url",dataUri("image/jpeg",reference))))
@@ -34,7 +34,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                         BlueprintResult(decode(raw),"在线布景")
                     }
                     if (online!=null) return@withContext online
-                    reason = "超时"
+                    reason = "8 秒超时"
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用" }
             }
@@ -48,29 +48,53 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             BlueprintResult(decode(json),"离线预设 · "+reason)
         }
 
-    internal fun decode(raw: String): List<Prop> {
-        val array = JSONObject(raw).getJSONArray("props")
-        require(array.length() in 1..32)
-        return List(array.length()) { i ->
-            val obj = array.getJSONObject(i)
-            fun vector(key: String): V3 {
-                val a = obj.optJSONArray(key) ?: return V3()
-                require(a.length()==3)
-                fun axis(k: Int) = a.getDouble(k).toFloat().also { require(it.isFinite() && kotlin.math.abs(it)<=360f) }
-                return V3(axis(0),axis(1),axis(2))
-            }
-            val pos = vector("position")
-            val custom = obj.optJSONObject("blueprint")
-            val p = if (custom != null) Prop(i,ProceduralBlueprint.decode(custom.toString()),pos)
-                else stock(i,Asset.valueOf(obj.getString("asset").uppercase()),pos)
-            val scale = obj.optDouble("scale",1.0).toFloat()
-            require(scale in .05f..8f)
-            p.copy(rotation = if (obj.has("rotation")) vector("rotation") else p.rotation,scale=scale,
-                lamp = p.lamp?.let { l ->
-                    val power = obj.optDouble("intensity",l.intensity.toDouble()).toFloat()
-                    require(power in 0f..30000f)
-                    Lamp(Gel.valueOf(obj.optString("gel",l.gel.name).uppercase()),power)
-                })
+    internal fun stripCodeFence(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        val firstNewline = trimmed.indexOf('\n')
+        if (firstNewline < 0) return trimmed
+        val opening = trimmed.substring(0, firstNewline).trim()
+        if (!opening.equals("```", ignoreCase = true) && !opening.equals("```json", ignoreCase = true)) {
+            return trimmed
         }
+        val body = trimmed.substring(firstNewline + 1)
+        val closing = body.lastIndexOf("```")
+        return if (closing >= 0) body.substring(0, closing).trim() else body.trim()
+    }
+
+    internal fun decode(raw: String): List<Prop> {
+        val array = JSONObject(stripCodeFence(raw)).getJSONArray("props")
+        require(array.length() in 1..32)
+        val decoded = buildList {
+            for (i in 0 until array.length()) {
+                val prop = runCatching {
+                    val obj = array.getJSONObject(i)
+                    fun vector(key: String): V3 {
+                        val a = obj.optJSONArray(key) ?: return V3()
+                        require(a.length() == 3)
+                        fun axis(k: Int) = a.getDouble(k).toFloat().also { require(it.isFinite() && kotlin.math.abs(it) <= 360f) }
+                        return V3(axis(0), axis(1), axis(2))
+                    }
+                    val pos = vector("position")
+                    val custom = obj.optJSONObject("blueprint")
+                    val base = if (custom != null) Prop(0, ProceduralBlueprint.decode(custom.toString()), pos)
+                        else stock(0, Asset.valueOf(obj.getString("asset").uppercase()), pos)
+                    val scale = obj.optDouble("scale", 1.0).toFloat()
+                    require(scale in .05f..8f)
+                    base.copy(
+                        rotation = if (obj.has("rotation")) vector("rotation") else base.rotation,
+                        scale = scale,
+                        lamp = base.lamp?.let { l ->
+                            val power = obj.optDouble("intensity", l.intensity.toDouble()).toFloat()
+                            require(power in 0f..30000f)
+                            Lamp(Gel.valueOf(obj.optString("gel", l.gel.name).uppercase()), power)
+                        }
+                    )
+                }.getOrNull()
+                if (prop != null) add(prop.copy(id = size))
+            }
+        }
+        require(decoded.isNotEmpty())
+        return decoded
     }
 }

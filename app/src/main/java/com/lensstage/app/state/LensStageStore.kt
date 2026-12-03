@@ -20,6 +20,7 @@ object LensStageStore {
     val state = mutable.asStateFlow()
     private var shotStart = Camera()
     private var shotTime = 0f
+    @Volatile
     var config = com.lensstage.app.ai.AiSettings()
         private set
     fun configure(value: com.lensstage.app.ai.AiSettings) { config=value }
