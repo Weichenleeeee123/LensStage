@@ -1,0 +1,692 @@
+package com.lensstage.app.domain
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+internal class RawGeometry(
+    val positions: FloatArray,
+    val normals: FloatArray,
+    val indices: IntArray
+)
+
+/** Column-major 4x4 affine matrix with inverse-transpose 3x3 normal transformation. */
+internal class Mat4(val m: FloatArray) {
+    operator fun times(o: Mat4): Mat4 {
+        val out = FloatArray(16)
+        val a = m
+        val b = o.m
+        for (c in 0..3) {
+            val b0 = b[c * 4]
+            val b1 = b[c * 4 + 1]
+            val b2 = b[c * 4 + 2]
+            val b3 = b[c * 4 + 3]
+            for (r in 0..3) {
+                out[c * 4 + r] = a[r] * b0 + a[4 + r] * b1 + a[8 + r] * b2 + a[12 + r] * b3
+            }
+        }
+        return Mat4(out)
+    }
+
+    fun det3x3(): Float {
+        val a00 = m[0]; val a10 = m[1]; val a20 = m[2]
+        val a01 = m[4]; val a11 = m[5]; val a21 = m[6]
+        val a02 = m[8]; val a12 = m[9]; val a22 = m[10]
+        return a00 * (a11 * a22 - a12 * a21) -
+            a01 * (a10 * a22 - a12 * a20) +
+            a02 * (a10 * a21 - a11 * a20)
+    }
+
+    fun inverseTranspose3x3(): FloatArray {
+        val a00 = m[0]; val a10 = m[1]; val a20 = m[2]
+        val a01 = m[4]; val a11 = m[5]; val a21 = m[6]
+        val a02 = m[8]; val a12 = m[9]; val a22 = m[10]
+        val c00 = a11 * a22 - a12 * a21
+        val c10 = -(a01 * a22 - a02 * a21)
+        val c20 = a01 * a12 - a02 * a11
+        val c01 = -(a10 * a22 - a12 * a20)
+        val c11 = a00 * a22 - a02 * a20
+        val c21 = -(a00 * a12 - a02 * a10)
+        val c02 = a10 * a21 - a11 * a20
+        val c12 = -(a00 * a21 - a01 * a20)
+        val c22 = a00 * a11 - a01 * a10
+        val det = a00 * c00 + a01 * c01 + a02 * c02
+        if (abs(det) < 1e-12f) {
+            return floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        }
+        val inv = 1f / det
+        // Return row-wise transpose of inverse directly as 3x3 for normal vector multiply
+        return floatArrayOf(
+            c00 * inv, c01 * inv, c02 * inv,
+            c10 * inv, c11 * inv, c12 * inv,
+            c20 * inv, c21 * inv, c22 * inv
+        )
+    }
+
+    fun transformX(x: Float, y: Float, z: Float) = m[0] * x + m[4] * y + m[8] * z + m[12]
+    fun transformY(x: Float, y: Float, z: Float) = m[1] * x + m[5] * y + m[9] * z + m[13]
+    fun transformZ(x: Float, y: Float, z: Float) = m[2] * x + m[6] * y + m[10] * z + m[14]
+
+    companion object {
+        fun identity() = Mat4(
+            floatArrayOf(
+                1f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f,
+                0f, 0f, 1f, 0f,
+                0f, 0f, 0f, 1f
+            )
+        )
+
+        fun translate(x: Float, y: Float, z: Float) = Mat4(
+            floatArrayOf(
+                1f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f,
+                0f, 0f, 1f, 0f,
+                x, y, z, 1f
+            )
+        )
+
+        fun scale(sx: Float, sy: Float, sz: Float) = Mat4(
+            floatArrayOf(
+                sx, 0f, 0f, 0f,
+                0f, sy, 0f, 0f,
+                0f, 0f, sz, 0f,
+                0f, 0f, 0f, 1f
+            )
+        )
+
+        fun rotateEulerDeg(rx: Float, ry: Float, rz: Float): Mat4 {
+            val px = radians(rx)
+            val py = radians(ry)
+            val pz = radians(rz)
+            val cx = cos(px); val sx = sin(px)
+            val cy = cos(py); val sy = sin(py)
+            val cz = cos(pz); val sz = sin(pz)
+            val mRx = Mat4(floatArrayOf(1f, 0f, 0f, 0f, 0f, cx, sx, 0f, 0f, -sx, cx, 0f, 0f, 0f, 0f, 1f))
+            val mRy = Mat4(floatArrayOf(cy, 0f, -sy, 0f, 0f, 1f, 0f, 0f, sy, 0f, cy, 0f, 0f, 0f, 0f, 1f))
+            val mRz = Mat4(floatArrayOf(cz, sz, 0f, 0f, -sz, cz, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f))
+            return mRy * mRx * mRz
+        }
+    }
+}
+
+/** Pure-Kotlin parametric & freeform 3D mesh generators + Ear-Clipping / Bishop Frame sweep. */
+internal object MeshPrimitives {
+    private class Builder {
+        val pos = mutableListOf<Float>()
+        val norm = mutableListOf<Float>()
+        val idx = mutableListOf<Int>()
+
+        fun vertex(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float): Int {
+            val index = pos.size / 3
+            pos.add(x); pos.add(y); pos.add(z)
+            val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f)
+            norm.add(nx / len); norm.add(ny / len); norm.add(nz / len)
+            return index
+        }
+
+        fun tri(a: Int, b: Int, c: Int) {
+            idx.add(a); idx.add(b); idx.add(c)
+        }
+
+        fun quad(a: Int, b: Int, c: Int, d: Int) {
+            tri(a, b, c)
+            tri(a, c, d)
+        }
+
+        fun build() = RawGeometry(pos.toFloatArray(), norm.toFloatArray(), idx.toIntArray())
+    }
+
+    fun box(w: Float, h: Float, d: Float): RawGeometry {
+        val hx = w * 0.5f; val hy = h * 0.5f; val hz = d * 0.5f
+        val b = Builder()
+        fun face(
+            p0: Triple<Float, Float, Float>, p1: Triple<Float, Float, Float>,
+            p2: Triple<Float, Float, Float>, p3: Triple<Float, Float, Float>,
+            nx: Float, ny: Float, nz: Float
+        ) {
+            val i0 = b.vertex(p0.first, p0.second, p0.third, nx, ny, nz)
+            val i1 = b.vertex(p1.first, p1.second, p1.third, nx, ny, nz)
+            val i2 = b.vertex(p2.first, p2.second, p2.third, nx, ny, nz)
+            val i3 = b.vertex(p3.first, p3.second, p3.third, nx, ny, nz)
+            b.quad(i0, i1, i2, i3)
+        }
+        face(Triple(-hx, -hy, hz), Triple(hx, -hy, hz), Triple(hx, hy, hz), Triple(-hx, hy, hz), 0f, 0f, 1f)
+        face(Triple(hx, -hy, -hz), Triple(-hx, -hy, -hz), Triple(-hx, hy, -hz), Triple(hx, hy, -hz), 0f, 0f, -1f)
+        face(Triple(hx, -hy, hz), Triple(hx, -hy, -hz), Triple(hx, hy, -hz), Triple(hx, hy, hz), 1f, 0f, 0f)
+        face(Triple(-hx, -hy, -hz), Triple(-hx, -hy, hz), Triple(-hx, hy, hz), Triple(-hx, hy, -hz), -1f, 0f, 0f)
+        face(Triple(-hx, hy, hz), Triple(hx, hy, hz), Triple(hx, hy, -hz), Triple(-hx, hy, -hz), 0f, 1f, 0f)
+        face(Triple(-hx, -hy, -hz), Triple(hx, -hy, -hz), Triple(hx, -hy, hz), Triple(-hx, -hy, hz), 0f, -1f, 0f)
+        return b.build()
+    }
+
+    fun cylinder(rBottom: Float, rTop: Float, h: Float, segs: Int = 24): RawGeometry {
+        val n = segs.coerceIn(6, 64)
+        val hy = h * 0.5f
+        val dr = rBottom - rTop
+        val b = Builder()
+        val ring = mutableListOf<Pair<Int, Int>>()
+        for (i in 0..n) {
+            val u = (2.0 * PI * i / n).toFloat()
+            val c = cos(u); val s = -sin(u)
+            val vb = b.vertex(rBottom * c, -hy, rBottom * s, c * h, dr, s * h)
+            val vt = b.vertex(rTop * c, hy, rTop * s, c * h, dr, s * h)
+            ring.add(vb to vt)
+        }
+        for (i in 0 until n) {
+            val (b0, t0) = ring[i]
+            val (b1, t1) = ring[i + 1]
+            b.quad(b0, b1, t1, t0)
+        }
+        if (rTop > 1e-4f) {
+            val center = b.vertex(0f, hy, 0f, 0f, 1f, 0f)
+            val cap = (0..n).map { i ->
+                val u = (2.0 * PI * i / n).toFloat()
+                b.vertex(rTop * cos(u), hy, -rTop * sin(u), 0f, 1f, 0f)
+            }
+            for (i in 0 until n) b.tri(center, cap[i], cap[i + 1])
+        }
+        if (rBottom > 1e-4f) {
+            val center = b.vertex(0f, -hy, 0f, 0f, -1f, 0f)
+            val cap = (0..n).map { i ->
+                val u = (2.0 * PI * i / n).toFloat()
+                b.vertex(rBottom * cos(u), -hy, -rBottom * sin(u), 0f, -1f, 0f)
+            }
+            for (i in 0 until n) b.tri(center, cap[i + 1], cap[i])
+        }
+        return b.build()
+    }
+
+    fun cone(r: Float, h: Float, segs: Int = 24): RawGeometry = cylinder(r, 0f, h, segs)
+
+    fun sphere(r: Float, segs: Int = 20): RawGeometry {
+        val cols = segs.coerceIn(8, 48)
+        val rows = (cols / 2).coerceIn(6, 24)
+        val b = Builder()
+        val grid = Array(rows + 1) { row ->
+            val phi = (PI * row / rows).toFloat()
+            val sp = sin(phi); val cp = cos(phi)
+            IntArray(cols + 1) { col ->
+                val theta = (2.0 * PI * col / cols).toFloat()
+                val nx = sp * cos(theta)
+                val ny = cp
+                val nz = -sp * sin(theta)
+                b.vertex(r * nx, r * ny, r * nz, nx, ny, nz)
+            }
+        }
+        for (row in 0 until rows) {
+            for (col in 0 until cols) {
+                val a = grid[row][col]
+                val c = grid[row][col + 1]
+                val d = grid[row + 1][col + 1]
+                val bIdx = grid[row + 1][col]
+                if (row != 0) b.tri(a, bIdx, c)
+                if (row != rows - 1) b.tri(c, bIdx, d)
+            }
+        }
+        return b.build()
+    }
+
+    fun torus(majorR: Float, minorR: Float, segs: Int = 28): RawGeometry {
+        val majorN = segs.coerceIn(8, 64)
+        val minorN = (majorN / 2).coerceIn(8, 32)
+        val b = Builder()
+        val grid = Array(majorN + 1) { i ->
+            val u = (2.0 * PI * i / majorN).toFloat()
+            val cu = cos(u); val su = -sin(u)
+            IntArray(minorN + 1) { j ->
+                val v = (2.0 * PI * j / minorN).toFloat()
+                val cv = cos(v); val sv = sin(v)
+                val nx = cu * cv
+                val ny = sv
+                val nz = su * cv
+                val rad = majorR + minorR * cv
+                b.vertex(cu * rad, minorR * sv, su * rad, nx, ny, nz)
+            }
+        }
+        for (i in 0 until majorN) {
+            for (j in 0 until minorN) {
+                val a = grid[i][j]
+                val bIdx = grid[i + 1][j]
+                val c = grid[i + 1][j + 1]
+                val d = grid[i][j + 1]
+                b.quad(a, bIdx, c, d)
+            }
+        }
+        return b.build()
+    }
+
+    /** Extrudes an arbitrary simple 2D polygon (convex or concave) symmetrically along Z [-depth/2, +depth/2]. */
+    fun extrude(polygon2D: List<Pair<Float, Float>>, depth: Float): RawGeometry {
+        val cleaned = mutableListOf<Pair<Float, Float>>()
+        for (p in polygon2D) {
+            if (cleaned.isEmpty() || abs(cleaned.last().first - p.first) + abs(cleaned.last().second - p.second) > 1e-5f) {
+                cleaned.add(p)
+            }
+        }
+        if (cleaned.size >= 2 &&
+            abs(cleaned.first().first - cleaned.last().first) + abs(cleaned.first().second - cleaned.last().second) < 1e-5f
+        ) {
+            cleaned.removeAt(cleaned.lastIndex)
+        }
+        if (cleaned.size < 3) throw CodeCadException("extrude 多边形至少需要 3 个不重合顶点")
+
+        // Normalize to CCW winding via signed area
+        var area = 0f
+        for (i in cleaned.indices) {
+            val a = cleaned[i]
+            val c = cleaned[(i + 1) % cleaned.size]
+            area += a.first * c.second - c.first * a.second
+        }
+        if (abs(area) < 1e-6f) throw CodeCadException("extrude 多边形面积不能为 0")
+        val poly = if (area > 0f) cleaned else cleaned.reversed()
+
+        val triangles = earClipTriangulate(poly)
+        val hz = depth * 0.5f
+        val b = Builder()
+
+        // Front cap (+Z)
+        val frontVerts = poly.map { (x, y) -> b.vertex(x, y, hz, 0f, 0f, 1f) }
+        for (t in triangles) b.tri(frontVerts[t.first], frontVerts[t.second], frontVerts[t.third])
+
+        // Back cap (-Z)
+        val backVerts = poly.map { (x, y) -> b.vertex(x, y, -hz, 0f, 0f, -1f) }
+        for (t in triangles) b.tri(backVerts[t.first], backVerts[t.third], backVerts[t.second])
+
+        // Hard-edged side walls (CCW outer normal in XY is (dy, -dx))
+        for (i in poly.indices) {
+            val p0 = poly[i]
+            val p1 = poly[(i + 1) % poly.size]
+            val dx = p1.first - p0.first
+            val dy = p1.second - p0.second
+            val nx = dy
+            val ny = -dx
+            val f0 = b.vertex(p0.first, p0.second, hz, nx, ny, 0f)
+            val b0 = b.vertex(p0.first, p0.second, -hz, nx, ny, 0f)
+            val b1 = b.vertex(p1.first, p1.second, -hz, nx, ny, 0f)
+            val f1 = b.vertex(p1.first, p1.second, hz, nx, ny, 0f)
+            b.quad(f0, b0, b1, f1)
+        }
+        return b.build()
+    }
+
+    private fun cross2D(ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float): Float =
+        (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+    private fun pointInTri(
+        px: Float, py: Float,
+        ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float
+    ): Boolean {
+        val c1 = cross2D(ax, ay, bx, by, px, py)
+        val c2 = cross2D(bx, by, cx, cy, px, py)
+        val c3 = cross2D(cx, cy, ax, ay, px, py)
+        return c1 >= -1e-6f && c2 >= -1e-6f && c3 >= -1e-6f
+    }
+
+    internal fun earClipTriangulate(poly: List<Pair<Float, Float>>): List<Triple<Int, Int, Int>> {
+        val indices = poly.indices.toMutableList()
+        val result = mutableListOf<Triple<Int, Int, Int>>()
+        var guard = poly.size * poly.size + 16
+        while (indices.size > 3 && --guard > 0) {
+            var clipped = false
+            val n = indices.size
+            for (k in 0 until n) {
+                val iPrev = indices[(k + n - 1) % n]
+                val iCurr = indices[k]
+                val iNext = indices[(k + 1) % n]
+                val a = poly[iPrev]; val b = poly[iCurr]; val c = poly[iNext]
+                if (cross2D(a.first, a.second, b.first, b.second, c.first, c.second) <= 1e-6f) continue
+                var containsOther = false
+                for (m in 0 until n) {
+                    val idx = indices[m]
+                    if (idx == iPrev || idx == iCurr || idx == iNext) continue
+                    val p = poly[idx]
+                    if (pointInTri(p.first, p.second, a.first, a.second, b.first, b.second, c.first, c.second)) {
+                        containsOther = true
+                        break
+                    }
+                }
+                if (!containsOther) {
+                    result.add(Triple(iPrev, iCurr, iNext))
+                    indices.removeAt(k)
+                    clipped = true
+                    break
+                }
+            }
+            if (!clipped) break
+        }
+        if (indices.size == 3) {
+            result.add(Triple(indices[0], indices[1], indices[2]))
+        } else if (indices.size > 3) {
+            // Fallback fan for nearly-collinear degenerate polygons
+            for (k in 1 until indices.lastIndex) {
+                result.add(Triple(indices[0], indices[k], indices[k + 1]))
+            }
+        }
+        return result
+    }
+
+    /** Revolves a 2D (r, y) profile 360 degrees around +Y axis with smooth outward normals. */
+    fun lathe(profile2D: List<Pair<Float, Float>>, segments: Int = 24): RawGeometry {
+        if (profile2D.size < 2) throw CodeCadException("lathe 截面至少需要 2 个点")
+        val prof = profile2D.map { it.first.coerceAtLeast(0f) to it.second }
+        val segs = segments.coerceIn(6, 64)
+        val b = Builder()
+
+        // Ensure side normals point outward from the Y axis
+        val segNormals = Array(prof.size - 1) { i ->
+            val dr = prof[i + 1].first - prof[i].first
+            val dy = prof[i + 1].second - prof[i].second
+            val len = sqrt(dr * dr + dy * dy).coerceAtLeast(1e-6f)
+            // If profile advances upward (+dy), outward normal has +nr = +dy, ny = -dr
+            (dy / len) to (-dr / len)
+        }
+        val upwardCount = (0 until prof.size - 1).sumOf { i ->
+            if (prof[i + 1].second >= prof[i].second) 1L else -1L
+        }
+        val sign = if (upwardCount >= 0L) 1f else -1f
+
+        val profNormals = Array(prof.size) { i ->
+            val nr: Float
+            val ny: Float
+            when (i) {
+                0 -> {
+                    nr = segNormals[0].first * sign
+                    ny = segNormals[0].second * sign
+                }
+                prof.lastIndex -> {
+                    nr = segNormals.last().first * sign
+                    ny = segNormals.last().second * sign
+                }
+                else -> {
+                    nr = (segNormals[i - 1].first + segNormals[i].first) * 0.5f * sign
+                    ny = (segNormals[i - 1].second + segNormals[i].second) * 0.5f * sign
+                }
+            }
+            val len = sqrt(nr * nr + ny * ny)
+            if (len < 1e-5f) 1f to 0f else (nr / len) to (ny / len)
+        }
+
+        val rings = Array(prof.size) { pIdx ->
+            val (r, y) = prof[pIdx]
+            val (nr, ny) = profNormals[pIdx]
+            IntArray(segs + 1) { sIdx ->
+                val u = (2.0 * PI * sIdx / segs).toFloat()
+                val cu = cos(u); val su = -sin(u)
+                b.vertex(r * cu, y, r * su, nr * cu, ny, nr * su)
+            }
+        }
+
+        for (pIdx in 0 until prof.lastIndex) {
+            for (sIdx in 0 until segs) {
+                val a = rings[pIdx][sIdx]
+                val bIdx = rings[pIdx][sIdx + 1]
+                val c = rings[pIdx + 1][sIdx + 1]
+                val d = rings[pIdx + 1][sIdx]
+                if (sign >= 0f) {
+                    b.quad(a, bIdx, c, d)
+                } else {
+                    b.quad(a, d, c, bIdx)
+                }
+            }
+        }
+
+        // Auto-cap open bottom/top rims where r > 0
+        val bottom = prof.first()
+        if (bottom.first > 1e-4f) {
+            val nyCap = if (sign >= 0f) -1f else 1f
+            val center = b.vertex(0f, bottom.second, 0f, 0f, nyCap, 0f)
+            val rim = IntArray(segs + 1) { sIdx ->
+                val u = (2.0 * PI * sIdx / segs).toFloat()
+                b.vertex(bottom.first * cos(u), bottom.second, -bottom.first * sin(u), 0f, nyCap, 0f)
+            }
+            for (sIdx in 0 until segs) {
+                if (nyCap < 0f) b.tri(center, rim[sIdx + 1], rim[sIdx])
+                else b.tri(center, rim[sIdx], rim[sIdx + 1])
+            }
+        }
+        val top = prof.last()
+        if (top.first > 1e-4f) {
+            val nyCap = if (sign >= 0f) 1f else -1f
+            val center = b.vertex(0f, top.second, 0f, 0f, nyCap, 0f)
+            val rim = IntArray(segs + 1) { sIdx ->
+                val u = (2.0 * PI * sIdx / segs).toFloat()
+                b.vertex(top.first * cos(u), top.second, -top.first * sin(u), 0f, nyCap, 0f)
+            }
+            for (sIdx in 0 until segs) {
+                if (nyCap > 0f) b.tri(center, rim[sIdx], rim[sIdx + 1])
+                else b.tri(center, rim[sIdx + 1], rim[sIdx])
+            }
+        }
+        return b.build()
+    }
+
+    /** Sweeps a circular cross-section along an arbitrary 3D polyline using Parallel Transport (Bishop Frame). */
+    fun tube(points3D: List<V3>, radius: Float, segments: Int = 16): RawGeometry {
+        val pts = mutableListOf<V3>()
+        for (p in points3D) {
+            if (pts.isEmpty() || dist(pts.last(), p) > 1e-5f) pts.add(p)
+        }
+        if (pts.size < 2) throw CodeCadException("tube 路径至少需要 2 个不重合 3D 控制点")
+        val segs = segments.coerceIn(6, 48)
+
+        fun normalize(v: V3): V3 {
+            val l = sqrt(v.x * v.x + v.y * v.y + v.z * v.z).coerceAtLeast(1e-6f)
+            return V3(v.x / l, v.y / l, v.z / l)
+        }
+
+        fun cross(a: V3, b: V3) = V3(
+            a.y * b.z - a.z * b.y,
+            a.z * b.x - a.x * b.z,
+            a.x * b.y - a.y * b.x
+        )
+
+        fun dot(a: V3, b: V3) = a.x * b.x + a.y * b.y + a.z * b.z
+
+        fun rotateByAxisAngle(v: V3, axis: V3, angleRad: Float): V3 {
+            val c = cos(angleRad); val s = sin(angleRad)
+            val axv = cross(axis, v)
+            val dv = dot(axis, v)
+            return V3(
+                v.x * c + axv.x * s + axis.x * dv * (1f - c),
+                v.y * c + axv.y * s + axis.y * dv * (1f - c),
+                v.z * c + axv.z * s + axis.z * dv * (1f - c)
+            )
+        }
+
+        val tangents = Array(pts.size) { i ->
+            val dir = when (i) {
+                0 -> pts[1] + (pts[0] * -1f)
+                pts.lastIndex -> pts.last() + (pts[pts.lastIndex - 1] * -1f)
+                else -> {
+                    val tPrev = normalize(pts[i] + (pts[i - 1] * -1f))
+                    val tNext = normalize(pts[i + 1] + (pts[i] * -1f))
+                    val sum = tPrev + tNext
+                    if (dot(sum, sum) > 1e-6f) sum else tNext
+                }
+            }
+            normalize(dir)
+        }
+
+        // Initial reference normal orthogonal to T[0]
+        val t0 = tangents[0]
+        val upHint = if (abs(t0.y) < 0.9f) V3(0f, 1f, 0f) else V3(1f, 0f, 0f)
+        var curNormal = normalize(cross(t0, upHint))
+        var curBinormal = normalize(cross(t0, curNormal))
+
+        val b = Builder()
+        val rings = Array(pts.size) { i ->
+            if (i > 0) {
+                val prevT = tangents[i - 1]
+                val nextT = tangents[i]
+                val d = dot(prevT, nextT).coerceIn(-1f, 1f)
+                if (d < 0.99998f) {
+                    val axisRaw = cross(prevT, nextT)
+                    val axisLen = sqrt(dot(axisRaw, axisRaw))
+                    if (axisLen > 1e-5f) {
+                        val axis = V3(axisRaw.x / axisLen, axisRaw.y / axisLen, axisRaw.z / axisLen)
+                        val angle = kotlin.math.acos(d.toDouble()).toFloat()
+                        curNormal = normalize(rotateByAxisAngle(curNormal, axis, angle))
+                    } else if (d < 0f) {
+                        curNormal = curNormal * -1f
+                    }
+                    curBinormal = normalize(cross(nextT, curNormal))
+                }
+            }
+            val p = pts[i]
+            IntArray(segs + 1) { j ->
+                val a = (2.0 * PI * j / segs).toFloat()
+                val ca = cos(a); val sa = sin(a)
+                val nx = curNormal.x * ca + curBinormal.x * sa
+                val ny = curNormal.y * ca + curBinormal.y * sa
+                val nz = curNormal.z * ca + curBinormal.z * sa
+                b.vertex(p.x + nx * radius, p.y + ny * radius, p.z + nz * radius, nx, ny, nz)
+            }
+        }
+
+        for (i in 0 until pts.lastIndex) {
+            for (j in 0 until segs) {
+                b.quad(rings[i][j], rings[i][j + 1], rings[i + 1][j + 1], rings[i + 1][j])
+            }
+        }
+
+        // Start cap (normal -t0) & End cap (normal +tangents.last())
+        fun capAt(pointIdx: Int, capNormal: V3, reverse: Boolean) {
+            val p = pts[pointIdx]
+            val c = b.vertex(p.x, p.y, p.z, capNormal.x, capNormal.y, capNormal.z)
+            val rim = IntArray(segs + 1) { j ->
+                val src = rings[pointIdx][j]
+                b.vertex(b.pos[src * 3], b.pos[src * 3 + 1], b.pos[src * 3 + 2], capNormal.x, capNormal.y, capNormal.z)
+            }
+            for (j in 0 until segs) {
+                if (reverse) b.tri(c, rim[j + 1], rim[j])
+                else b.tri(c, rim[j], rim[j + 1])
+            }
+        }
+        capAt(0, t0 * -1f, reverse = true)
+        capAt(pts.lastIndex, tangents.last(), reverse = false)
+        return b.build()
+    }
+
+    private fun dist(a: V3, b: V3): Float {
+        val dx = a.x - b.x; val dy = a.y - b.y; val dz = a.z - b.z
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+}
+
+internal class MeshCollector(
+    private val maxVertices: Int = 18_000,
+    private val maxTriangles: Int = 32_000
+) {
+    private data class MatKey(val shadeQ: Int, val colorKey: Int, val emissiveQ: Int)
+    private class Batch(val shade: Float, val color: V3?, val emissive: Float) {
+        val pos = mutableListOf<Float>()
+        val norm = mutableListOf<Float>()
+        val idx = mutableListOf<Int>()
+    }
+
+    private val batches = linkedMapOf<MatKey, Batch>()
+    var totalVertices = 0
+        private set
+    var totalTriangles = 0
+        private set
+
+    fun emit(geo: RawGeometry, mat: Mat4, shade: Float, color: V3?, emissive: Float, line: Int) {
+        val vCount = geo.positions.size / 3
+        val tCount = geo.indices.size / 3
+        if (totalVertices + vCount > maxVertices) {
+            throw CodeCadException("模型顶点数超限 (${totalVertices + vCount} > $maxVertices)", line)
+        }
+        if (totalTriangles + tCount > maxTriangles) {
+            throw CodeCadException("模型三角面超限 (${totalTriangles + tCount} > $maxTriangles)", line)
+        }
+
+        val cKey = color?.let {
+            ((it.x * 255f).toInt().coerceIn(0, 255) shl 16) or
+                ((it.y * 255f).toInt().coerceIn(0, 255) shl 8) or
+                (it.z * 255f).toInt().coerceIn(0, 255)
+        } ?: -1
+        val key = MatKey((shade * 100f).toInt(), cKey, (emissive * 100f).toInt())
+        val batch = batches.getOrPut(key) { Batch(shade, color, emissive) }
+        val base = batch.pos.size / 3
+        val nMat = mat.inverseTranspose3x3()
+        val flipWinding = mat.det3x3() < 0f
+
+        var i = 0
+        while (i < geo.positions.size) {
+            val px = geo.positions[i]
+            val py = geo.positions[i + 1]
+            val pz = geo.positions[i + 2]
+            val wx = mat.transformX(px, py, pz)
+            val wy = mat.transformY(px, py, pz)
+            val wz = mat.transformZ(px, py, pz)
+            if (!wx.isFinite() || !wy.isFinite() || !wz.isFinite()) {
+                throw CodeCadException("产生非有限坐标", line)
+            }
+            batch.pos.add(wx); batch.pos.add(wy); batch.pos.add(wz)
+
+            val nx = geo.normals[i]
+            val ny = geo.normals[i + 1]
+            val nz = geo.normals[i + 2]
+            val tnx = nMat[0] * nx + nMat[1] * ny + nMat[2] * nz
+            val tny = nMat[3] * nx + nMat[4] * ny + nMat[5] * nz
+            val tnz = nMat[6] * nx + nMat[7] * ny + nMat[8] * nz
+            val nLen = sqrt(tnx * tnx + tny * tny + tnz * tnz).coerceAtLeast(1e-6f)
+            batch.norm.add(tnx / nLen); batch.norm.add(tny / nLen); batch.norm.add(tnz / nLen)
+            i += 3
+        }
+
+        var t = 0
+        while (t < geo.indices.size) {
+            val a = base + geo.indices[t]
+            val b = base + geo.indices[t + 1]
+            val c = base + geo.indices[t + 2]
+            if (flipWinding) {
+                batch.idx.add(a); batch.idx.add(c); batch.idx.add(b)
+            } else {
+                batch.idx.add(a); batch.idx.add(b); batch.idx.add(c)
+            }
+            t += 3
+        }
+
+        totalVertices += vCount
+        totalTriangles += tCount
+    }
+
+    fun build(startNanos: Long): CompileReport {
+        if (batches.isEmpty() || totalTriangles == 0) {
+            throw CodeCadException("建模代码未输出任何几何体")
+        }
+        var minY = Float.POSITIVE_INFINITY
+        for (batch in batches.values) {
+            var idx = 1
+            while (idx < batch.pos.size) {
+                val y = batch.pos[idx]
+                if (y < minY) minY = y
+                idx += 3
+            }
+        }
+        val parts = batches.values.map { batch ->
+            val posArr = batch.pos.toFloatArray()
+            if (minY.isFinite() && abs(minY) > 1e-4f) {
+                var idx = 1
+                while (idx < posArr.size) {
+                    posArr[idx] -= minY
+                    idx += 3
+                }
+            }
+            MeshPart(
+                positions = posArr,
+                normals = batch.norm.toFloatArray(),
+                indices = batch.idx.toIntArray(),
+                shade = batch.shade,
+                color = batch.color,
+                emissive = batch.emissive
+            )
+        }
+        val millis = (System.nanoTime() - startNanos) / 1_000_000.0
+        return CompileReport(parts, totalVertices, totalTriangles, millis)
+    }
+}

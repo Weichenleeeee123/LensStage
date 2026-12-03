@@ -1,0 +1,791 @@
+package com.lensstage.app.domain
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tan
+
+/** Pure-Kotlin zero-dependency sandboxed lexer, recursive-descent parser and evaluator for Code-to-Mesh. */
+object CodeCadEngine {
+    const val MAX_STEPS = 20_000
+    const val MAX_DEPTH = 24
+    const val MAX_VERTICES = 18_000
+    const val MAX_TRIANGLES = 32_000
+
+    private enum class TokType {
+        IDENT, NUMBER, STRING,
+        LPAREN, RPAREN, LBRACE, RBRACE, LBRACK, RBRACK,
+        COMMA, SEMI, ASSIGN,
+        DOTDOT, DOTDOTLT,
+        PLUS, MINUS, STAR, SLASH, PERCENT,
+        LT, LE, GT, GE, EQ, NE, AND, OR, BANG,
+        EOF
+    }
+
+    private data class Token(val type: TokType, val text: String, val line: Int)
+
+    private fun tokenize(source: String): List<Token> {
+        val tokens = mutableListOf<Token>()
+        var i = 0
+        var line = 1
+        val n = source.length
+        while (i < n) {
+            val ch = source[i]
+            when {
+                ch == '\n' -> { line++; i++ }
+                ch.isWhitespace() -> i++
+                ch == '/' && i + 1 < n && source[i + 1] == '/' -> {
+                    i += 2
+                    while (i < n && source[i] != '\n') i++
+                }
+                ch == '/' && i + 1 < n && source[i + 1] == '*' -> {
+                    i += 2
+                    while (i + 1 < n && !(source[i] == '*' && source[i + 1] == '/')) {
+                        if (source[i] == '\n') line++
+                        i++
+                    }
+                    if (i + 1 >= n) throw CodeCadException("未闭合的块注释 /* ... */", line)
+                    i += 2
+                }
+                ch == '"' || ch == '\'' -> {
+                    val quote = ch
+                    val startLine = line
+                    i++
+                    val sb = StringBuilder()
+                    while (i < n && source[i] != quote) {
+                        if (source[i] == '\n') throw CodeCadException("字符串未闭合", startLine)
+                        if (source[i] == '\\' && i + 1 < n) {
+                            i++
+                            sb.append(source[i])
+                        } else {
+                            sb.append(source[i])
+                        }
+                        i++
+                    }
+                    if (i >= n) throw CodeCadException("字符串未闭合", startLine)
+                    i++
+                    tokens.add(Token(TokType.STRING, sb.toString(), startLine))
+                }
+                ch == '.' -> {
+                    if (i + 2 < n && source[i + 1] == '.' && source[i + 2] == '<') {
+                        tokens.add(Token(TokType.DOTDOTLT, "..<", line)); i += 3
+                    } else if (i + 1 < n && source[i + 1] == '.') {
+                        tokens.add(Token(TokType.DOTDOT, "..", line)); i += 2
+                    } else if (i + 1 < n && source[i + 1].isDigit()) {
+                        val start = i++
+                        while (i < n && source[i].isDigit()) i++
+                        tokens.add(Token(TokType.NUMBER, source.substring(start, i), line))
+                    } else {
+                        throw CodeCadException("意外字符 '.'", line)
+                    }
+                }
+                ch.isDigit() -> {
+                    val start = i
+                    while (i < n && source[i].isDigit()) i++
+                    if (i < n && source[i] == '.' && !(i + 1 < n && source[i + 1] == '.')) {
+                        i++
+                        while (i < n && source[i].isDigit()) i++
+                    }
+                    tokens.add(Token(TokType.NUMBER, source.substring(start, i), line))
+                }
+                ch.isLetter() || ch == '_' -> {
+                    val start = i
+                    while (i < n && (source[i].isLetterOrDigit() || source[i] == '_')) i++
+                    tokens.add(Token(TokType.IDENT, source.substring(start, i), line))
+                }
+                ch == '(' -> { tokens.add(Token(TokType.LPAREN, "(", line)); i++ }
+                ch == ')' -> { tokens.add(Token(TokType.RPAREN, ")", line)); i++ }
+                ch == '{' -> { tokens.add(Token(TokType.LBRACE, "{", line)); i++ }
+                ch == '}' -> { tokens.add(Token(TokType.RBRACE, "}", line)); i++ }
+                ch == '[' -> { tokens.add(Token(TokType.LBRACK, "[", line)); i++ }
+                ch == ']' -> { tokens.add(Token(TokType.RBRACK, "]", line)); i++ }
+                ch == ',' -> { tokens.add(Token(TokType.COMMA, ",", line)); i++ }
+                ch == ';' -> { tokens.add(Token(TokType.SEMI, ";", line)); i++ }
+                ch == '+' -> { tokens.add(Token(TokType.PLUS, "+", line)); i++ }
+                ch == '-' -> { tokens.add(Token(TokType.MINUS, "-", line)); i++ }
+                ch == '*' -> { tokens.add(Token(TokType.STAR, "*", line)); i++ }
+                ch == '/' -> { tokens.add(Token(TokType.SLASH, "/", line)); i++ }
+                ch == '%' -> { tokens.add(Token(TokType.PERCENT, "%", line)); i++ }
+                ch == '=' -> {
+                    if (i + 1 < n && source[i + 1] == '=') {
+                        tokens.add(Token(TokType.EQ, "==", line)); i += 2
+                    } else {
+                        tokens.add(Token(TokType.ASSIGN, "=", line)); i++
+                    }
+                }
+                ch == '!' -> {
+                    if (i + 1 < n && source[i + 1] == '=') {
+                        tokens.add(Token(TokType.NE, "!=", line)); i += 2
+                    } else {
+                        tokens.add(Token(TokType.BANG, "!", line)); i++
+                    }
+                }
+                ch == '<' -> {
+                    if (i + 1 < n && source[i + 1] == '=') {
+                        tokens.add(Token(TokType.LE, "<=", line)); i += 2
+                    } else {
+                        tokens.add(Token(TokType.LT, "<", line)); i++
+                    }
+                }
+                ch == '>' -> {
+                    if (i + 1 < n && source[i + 1] == '=') {
+                        tokens.add(Token(TokType.GE, ">=", line)); i += 2
+                    } else {
+                        tokens.add(Token(TokType.GT, ">", line)); i++
+                    }
+                }
+                ch == '&' && i + 1 < n && source[i + 1] == '&' -> {
+                    tokens.add(Token(TokType.AND, "&&", line)); i += 2
+                }
+                ch == '|' && i + 1 < n && source[i + 1] == '|' -> {
+                    tokens.add(Token(TokType.OR, "||", line)); i += 2
+                }
+                else -> throw CodeCadException("不支持的字符 '$ch'", line)
+            }
+        }
+        tokens.add(Token(TokType.EOF, "", line))
+        return tokens
+    }
+
+    private sealed interface Expr {
+        val line: Int
+        data class Num(val value: Double, override val line: Int) : Expr
+        data class Str(val value: String, override val line: Int) : Expr
+        data class Bool(val value: Boolean, override val line: Int) : Expr
+        data class Var(val name: String, override val line: Int) : Expr
+        data class Arr(val items: List<Expr>, override val line: Int) : Expr
+        data class Unary(val op: String, val inner: Expr, override val line: Int) : Expr
+        data class Binary(val op: String, val left: Expr, val right: Expr, override val line: Int) : Expr
+        data class Call(val name: String, val args: List<Expr>, override val line: Int) : Expr
+    }
+
+    private sealed interface Stmt {
+        val line: Int
+        data class VarDecl(val name: String, val expr: Expr, override val line: Int) : Stmt
+        data class Assign(val name: String, val expr: Expr, override val line: Int) : Stmt
+        data class IfStmt(val cond: Expr, val thenBranch: List<Stmt>, val elseBranch: List<Stmt>, override val line: Int) : Stmt
+        data class ForRange(
+            val varName: String,
+            val start: Expr,
+            val end: Expr,
+            val inclusive: Boolean,
+            val body: List<Stmt>,
+            override val line: Int
+        ) : Stmt
+        data class Command(
+            val name: String,
+            val args: List<Expr>,
+            val body: List<Stmt>?,
+            override val line: Int
+        ) : Stmt
+    }
+
+    private class Parser(private val tokens: List<Token>) {
+        private var pos = 0
+        private fun peek() = tokens[pos]
+        private fun peekNext() = tokens.getOrElse(pos + 1) { tokens.last() }
+        private fun advance(): Token = tokens[pos++]
+        private fun match(type: TokType): Boolean {
+            if (peek().type == type) {
+                advance()
+                return true
+            }
+            return false
+        }
+        private fun expect(type: TokType, msg: String): Token {
+            val t = peek()
+            if (t.type != type) throw CodeCadException("$msg（遇到 '${t.text.ifEmpty { "EOF" }}'）", t.line)
+            return advance()
+        }
+
+        fun parseProgram(): List<Stmt> {
+            val list = mutableListOf<Stmt>()
+            while (peek().type != TokType.EOF) {
+                if (match(TokType.SEMI)) continue
+                list.add(parseStmt())
+            }
+            return list
+        }
+
+        private fun parseBlock(): List<Stmt> {
+            expect(TokType.LBRACE, "需要 '{'")
+            val list = mutableListOf<Stmt>()
+            while (peek().type != TokType.RBRACE) {
+                if (peek().type == TokType.EOF) throw CodeCadException("缺少闭合 '}'", peek().line)
+                if (match(TokType.SEMI)) continue
+                list.add(parseStmt())
+            }
+            advance()
+            return list
+        }
+
+        private fun parseStmt(): Stmt {
+            val t = peek()
+            return when {
+                t.type == TokType.IDENT && (t.text == "let" || t.text == "val" || t.text == "var") -> {
+                    advance()
+                    val name = expect(TokType.IDENT, "需要变量名").text
+                    expect(TokType.ASSIGN, "变量声明需要 '='")
+                    val expr = parseExpr()
+                    match(TokType.SEMI)
+                    Stmt.VarDecl(name, expr, t.line)
+                }
+                t.type == TokType.IDENT && t.text == "if" -> parseIf()
+                t.type == TokType.IDENT && t.text == "for" -> parseFor()
+                t.type == TokType.IDENT && peekNext().type == TokType.ASSIGN -> {
+                    val name = advance().text
+                    advance()
+                    val expr = parseExpr()
+                    match(TokType.SEMI)
+                    Stmt.Assign(name, expr, t.line)
+                }
+                t.type == TokType.IDENT && peekNext().type == TokType.LPAREN -> {
+                    val name = advance().text
+                    advance()
+                    val args = mutableListOf<Expr>()
+                    if (peek().type != TokType.RPAREN) {
+                        do {
+                            args.add(parseExpr())
+                        } while (match(TokType.COMMA))
+                    }
+                    expect(TokType.RPAREN, "函数调用需要 ')'")
+                    val body = if (peek().type == TokType.LBRACE) parseBlock() else null
+                    match(TokType.SEMI)
+                    Stmt.Command(name, args, body, t.line)
+                }
+                else -> throw CodeCadException("无法识别的语句 '${t.text}'", t.line)
+            }
+        }
+
+        private fun parseIf(): Stmt.IfStmt {
+            val kw = advance()
+            expect(TokType.LPAREN, "if 后需要 '('")
+            val cond = parseExpr()
+            expect(TokType.RPAREN, "if 条件后需要 ')'")
+            val thenBranch = parseBlock()
+            val elseBranch = if (peek().type == TokType.IDENT && peek().text == "else") {
+                advance()
+                if (peek().type == TokType.IDENT && peek().text == "if") {
+                    listOf(parseIf())
+                } else {
+                    parseBlock()
+                }
+            } else emptyList()
+            return Stmt.IfStmt(cond, thenBranch, elseBranch, kw.line)
+        }
+
+        private fun parseFor(): Stmt.ForRange {
+            val kw = advance()
+            expect(TokType.LPAREN, "for 后需要 '('")
+            val varName = expect(TokType.IDENT, "for 循环需要索引变量名").text
+            val inTok = expect(TokType.IDENT, "for 循环需要使用 'in'")
+            if (inTok.text != "in") throw CodeCadException("for 循环需要使用 'in'", inTok.line)
+            val start = parseExpr()
+            val inclusive = when {
+                match(TokType.DOTDOT) -> true
+                match(TokType.DOTDOTLT) -> false
+                else -> throw CodeCadException("for 区间需要使用 '..' 或 '..<'", peek().line)
+            }
+            val end = parseExpr()
+            expect(TokType.RPAREN, "for 头部需要 ')'")
+            val body = parseBlock()
+            return Stmt.ForRange(varName, start, end, inclusive, body, kw.line)
+        }
+
+        private fun parseExpr(): Expr = parseOr()
+
+        private fun parseOr(): Expr {
+            var left = parseAnd()
+            while (match(TokType.OR)) {
+                val line = tokens[pos - 1].line
+                left = Expr.Binary("||", left, parseAnd(), line)
+            }
+            return left
+        }
+
+        private fun parseAnd(): Expr {
+            var left = parseEq()
+            while (match(TokType.AND)) {
+                val line = tokens[pos - 1].line
+                left = Expr.Binary("&&", left, parseEq(), line)
+            }
+            return left
+        }
+
+        private fun parseEq(): Expr {
+            var left = parseCmp()
+            while (peek().type == TokType.EQ || peek().type == TokType.NE) {
+                val op = advance()
+                left = Expr.Binary(op.text, left, parseCmp(), op.line)
+            }
+            return left
+        }
+
+        private fun parseCmp(): Expr {
+            var left = parseAdd()
+            while (peek().type in listOf(TokType.LT, TokType.LE, TokType.GT, TokType.GE)) {
+                val op = advance()
+                left = Expr.Binary(op.text, left, parseAdd(), op.line)
+            }
+            return left
+        }
+
+        private fun parseAdd(): Expr {
+            var left = parseMul()
+            while (peek().type == TokType.PLUS || peek().type == TokType.MINUS) {
+                val op = advance()
+                left = Expr.Binary(op.text, left, parseMul(), op.line)
+            }
+            return left
+        }
+
+        private fun parseMul(): Expr {
+            var left = parseUnary()
+            while (peek().type in listOf(TokType.STAR, TokType.SLASH, TokType.PERCENT)) {
+                val op = advance()
+                left = Expr.Binary(op.text, left, parseUnary(), op.line)
+            }
+            return left
+        }
+
+        private fun parseUnary(): Expr {
+            val t = peek()
+            return when (t.type) {
+                TokType.MINUS -> { advance(); Expr.Unary("-", parseUnary(), t.line) }
+                TokType.BANG -> { advance(); Expr.Unary("!", parseUnary(), t.line) }
+                TokType.PLUS -> { advance(); parseUnary() }
+                else -> parsePrimary()
+            }
+        }
+
+        private fun parsePrimary(): Expr {
+            val t = peek()
+            return when (t.type) {
+                TokType.NUMBER -> {
+                    advance()
+                    val v = t.text.toDoubleOrNull() ?: throw CodeCadException("非法数字 '${t.text}'", t.line)
+                    Expr.Num(v, t.line)
+                }
+                TokType.STRING -> { advance(); Expr.Str(t.text, t.line) }
+                TokType.IDENT -> {
+                    advance()
+                    when {
+                        t.text == "true" -> Expr.Bool(true, t.line)
+                        t.text == "false" -> Expr.Bool(false, t.line)
+                        match(TokType.LPAREN) -> {
+                            val args = mutableListOf<Expr>()
+                            if (peek().type != TokType.RPAREN) {
+                                do {
+                                    args.add(parseExpr())
+                                } while (match(TokType.COMMA))
+                            }
+                            expect(TokType.RPAREN, "函数 '${t.text}' 缺少 ')'")
+                            Expr.Call(t.text, args, t.line)
+                        }
+                        else -> Expr.Var(t.text, t.line)
+                    }
+                }
+                TokType.LBRACK -> {
+                    advance()
+                    val items = mutableListOf<Expr>()
+                    if (peek().type != TokType.RBRACK) {
+                        do {
+                            items.add(parseExpr())
+                        } while (match(TokType.COMMA))
+                    }
+                    expect(TokType.RBRACK, "数组需要 ']'")
+                    Expr.Arr(items, t.line)
+                }
+                TokType.LPAREN -> {
+                    advance()
+                    val inner = parseExpr()
+                    expect(TokType.RPAREN, "缺少 ')'")
+                    inner
+                }
+                else -> throw CodeCadException("意外的表达式标记 '${t.text.ifEmpty { "EOF" }}'", t.line)
+            }
+        }
+    }
+
+    private data class MaterialBrush(val shade: Float = 0.82f, val color: V3? = null, val emissive: Float = 0f)
+
+    private class Scope(val parent: Scope?) {
+        private val vars = mutableMapOf<String, Any>()
+        fun define(name: String, value: Any) { vars[name] = value }
+        fun get(name: String, line: Int): Any = vars[name] ?: parent?.get(name, line)
+            ?: throw CodeCadException("未定义变量 '$name'", line)
+        fun set(name: String, value: Any, line: Int) {
+            if (vars.containsKey(name)) vars[name] = value
+            else if (parent != null) parent.set(name, value, line)
+            else throw CodeCadException("未定义变量 '$name'", line)
+        }
+    }
+
+    private class Evaluator {
+        private val collector = MeshCollector(MAX_VERTICES, MAX_TRIANGLES)
+        private val matStack = mutableListOf(Mat4.identity())
+        private val brushStack = mutableListOf(MaterialBrush())
+        private var steps = 0
+
+        private fun step(line: Int) {
+            if (++steps > MAX_STEPS) {
+                throw CodeCadException("脚本执行步数超出安全上限 ($MAX_STEPS)", line)
+            }
+        }
+
+        fun run(stmts: List<Stmt>, startNanos: Long): CompileReport {
+            val rootScope = Scope(null).apply { define("PI", PI) }
+            execBlock(stmts, rootScope, 0)
+            return collector.build(startNanos)
+        }
+
+        private fun currentMat() = matStack.last()
+        private fun currentBrush() = brushStack.last()
+
+        private fun execBlock(stmts: List<Stmt>, scope: Scope, depth: Int) {
+            if (depth > MAX_DEPTH) throw CodeCadException("嵌套深度超出上限 ($MAX_DEPTH)", stmts.firstOrNull()?.line ?: 0)
+            for (s in stmts) execStmt(s, scope, depth)
+        }
+
+        private fun execStmt(s: Stmt, scope: Scope, depth: Int) {
+            step(s.line)
+            when (s) {
+                is Stmt.VarDecl -> scope.define(s.name, evalExpr(s.expr, scope))
+                is Stmt.Assign -> scope.set(s.name, evalExpr(s.expr, scope), s.line)
+                is Stmt.IfStmt -> {
+                    val cond = asBool(evalExpr(s.cond, scope), s.line)
+                    val branch = if (cond) s.thenBranch else s.elseBranch
+                    if (branch.isNotEmpty()) execBlock(branch, Scope(scope), depth + 1)
+                }
+                is Stmt.ForRange -> {
+                    val start = asDouble(evalExpr(s.start, scope), s.line).roundToInt()
+                    val end = asDouble(evalExpr(s.end, scope), s.line).roundToInt()
+                    val last = if (s.inclusive) end else end - 1
+                    val child = Scope(scope)
+                    for (idx in start..last) {
+                        step(s.line)
+                        child.define(s.varName, idx.toDouble())
+                        execBlock(s.body, Scope(child), depth + 1)
+                    }
+                }
+                is Stmt.Command -> execCommand(s, scope, depth)
+            }
+        }
+
+        private fun execCommand(cmd: Stmt.Command, scope: Scope, depth: Int) {
+            val line = cmd.line
+            val args = cmd.args.map { evalExpr(it, scope) }
+            fun bodyOrThrow(): List<Stmt> = cmd.body ?: throw CodeCadException("'${cmd.name}' 需要 '{ ... }' 代码块", line)
+            fun pushTransform(m: Mat4, body: List<Stmt>) {
+                matStack.add(currentMat() * m)
+                brushStack.add(currentBrush())
+                try {
+                    execBlock(body, Scope(scope), depth + 1)
+                } finally {
+                    matStack.removeAt(matStack.lastIndex)
+                    brushStack.removeAt(brushStack.lastIndex)
+                }
+            }
+
+            when (cmd.name) {
+                "translate" -> {
+                    requireArgs(cmd.name, args, 3, 3, line)
+                    val m = Mat4.translate(asPosFloat(args[0], line), asPosFloat(args[1], line), asPosFloat(args[2], line))
+                    pushTransform(m, bodyOrThrow())
+                }
+                "rotate" -> {
+                    requireArgs(cmd.name, args, 3, 3, line)
+                    val m = Mat4.rotateEulerDeg(asAngleFloat(args[0], line), asAngleFloat(args[1], line), asAngleFloat(args[2], line))
+                    pushTransform(m, bodyOrThrow())
+                }
+                "scale" -> {
+                    requireArgs(cmd.name, args, 1, 3, line)
+                    val sx = asNonZeroScale(args[0], line)
+                    val sy = if (args.size == 3) asNonZeroScale(args[1], line) else sx
+                    val sz = if (args.size == 3) asNonZeroScale(args[2], line) else sx
+                    pushTransform(Mat4.scale(sx, sy, sz), bodyOrThrow())
+                }
+                "mirror" -> {
+                    requireArgs(cmd.name, args, 1, 1, line)
+                    val axis = (args[0] as? String ?: throw CodeCadException("mirror 参数应为 \"x\" 或 \"z\"", line)).lowercase()
+                    val body = bodyOrThrow()
+                    // Render original once, then mirrored copy along selected axis
+                    pushTransform(Mat4.identity(), body)
+                    val m = when (axis) {
+                        "x" -> Mat4.scale(-1f, 1f, 1f)
+                        "z" -> Mat4.scale(1f, 1f, -1f)
+                        else -> throw CodeCadException("mirror 仅支持 \"x\" 或 \"z\"", line)
+                    }
+                    pushTransform(m, body)
+                }
+                "radial" -> {
+                    requireArgs(cmd.name, args, 2, 2, line)
+                    val count = asDouble(args[0], line).roundToInt()
+                    if (count !in 1..64) throw CodeCadException("radial 数量必须在 1..64 之间", line)
+                    val radius = asPosFloat(args[1], line)
+                    val body = bodyOrThrow()
+                    for (i in 0 until count) {
+                        step(line)
+                        val angleDeg = 360f * i / count.toFloat()
+                        val m = Mat4.rotateEulerDeg(0f, angleDeg, 0f) * Mat4.translate(radius, 0f, 0f)
+                        val loopScope = Scope(scope).apply { define("idx", i.toDouble()) }
+                        matStack.add(currentMat() * m)
+                        brushStack.add(currentBrush())
+                        try {
+                            execBlock(body, loopScope, depth + 1)
+                        } finally {
+                            matStack.removeAt(matStack.lastIndex)
+                            brushStack.removeAt(brushStack.lastIndex)
+                        }
+                    }
+                }
+                "material" -> {
+                    requireArgs(cmd.name, args, 3, 4, line)
+                    val r = asUnitFloat(args[0], line, "color.r")
+                    val g = asUnitFloat(args[1], line, "color.g")
+                    val b = asUnitFloat(args[2], line, "color.b")
+                    val e = if (args.size == 4) asUnitFloat(args[3], line, "emissive") else 0f
+                    val nextBrush = MaterialBrush(shade = 0.85f, color = V3(r, g, b), emissive = e)
+                    if (cmd.body != null) {
+                        matStack.add(currentMat())
+                        brushStack.add(nextBrush)
+                        try {
+                            execBlock(cmd.body, Scope(scope), depth + 1)
+                        } finally {
+                            matStack.removeAt(matStack.lastIndex)
+                            brushStack.removeAt(brushStack.lastIndex)
+                        }
+                    } else {
+                        brushStack[brushStack.lastIndex] = nextBrush
+                    }
+                }
+                "box" -> {
+                    requireArgs(cmd.name, args, 3, 3, line)
+                    emitShape(MeshPrimitives.box(posDim(args[0], line), posDim(args[1], line), posDim(args[2], line)), line)
+                }
+                "cylinder" -> {
+                    requireArgs(cmd.name, args, 2, 4, line)
+                    val (rb, rt, h, segs) = when (args.size) {
+                        2 -> listOf(posDim(args[0], line), posDim(args[0], line), posDim(args[1], line), 24f)
+                        3 -> listOf(nonNegDim(args[0], line), nonNegDim(args[1], line), posDim(args[2], line), 24f)
+                        else -> listOf(nonNegDim(args[0], line), nonNegDim(args[1], line), posDim(args[2], line), asDouble(args[3], line).toFloat())
+                    }
+                    if (rb < 1e-4f && rt < 1e-4f) throw CodeCadException("cylinder 上下半径不能同时为 0", line)
+                    emitShape(MeshPrimitives.cylinder(rb, rt, h, segs.roundToInt()), line)
+                }
+                "cone" -> {
+                    requireArgs(cmd.name, args, 2, 3, line)
+                    val r = posDim(args[0], line)
+                    val h = posDim(args[1], line)
+                    val segs = if (args.size == 3) asDouble(args[2], line).roundToInt() else 24
+                    emitShape(MeshPrimitives.cone(r, h, segs), line)
+                }
+                "sphere" -> {
+                    requireArgs(cmd.name, args, 1, 2, line)
+                    val r = posDim(args[0], line)
+                    val segs = if (args.size == 2) asDouble(args[1], line).roundToInt() else 20
+                    emitShape(MeshPrimitives.sphere(r, segs), line)
+                }
+                "torus" -> {
+                    requireArgs(cmd.name, args, 2, 3, line)
+                    val majorR = posDim(args[0], line)
+                    val minorR = posDim(args[1], line)
+                    val segs = if (args.size == 3) asDouble(args[2], line).roundToInt() else 28
+                    emitShape(MeshPrimitives.torus(majorR, minorR, segs), line)
+                }
+                "extrude" -> {
+                    requireArgs(cmd.name, args, 2, 2, line)
+                    val pts = parseVec2List(args[0], line)
+                    val depthVal = posDim(args[1], line)
+                    emitShape(MeshPrimitives.extrude(pts, depthVal), line)
+                }
+                "lathe" -> {
+                    requireArgs(cmd.name, args, 1, 2, line)
+                    val prof = parseVec2List(args[0], line)
+                    val segs = if (args.size == 2) asDouble(args[1], line).roundToInt() else 24
+                    emitShape(MeshPrimitives.lathe(prof, segs), line)
+                }
+                "tube" -> {
+                    requireArgs(cmd.name, args, 2, 3, line)
+                    val pts = parseVec3List(args[0], line)
+                    val r = posDim(args[1], line)
+                    val segs = if (args.size == 3) asDouble(args[2], line).roundToInt() else 16
+                    emitShape(MeshPrimitives.tube(pts, r, segs), line)
+                }
+                else -> throw CodeCadException("未知建模命令 '${cmd.name}'", line)
+            }
+        }
+
+        private fun emitShape(raw: RawGeometry, line: Int) {
+            val brush = currentBrush()
+            collector.emit(raw, currentMat(), brush.shade, brush.color, brush.emissive, line)
+        }
+
+        private fun evalExpr(expr: Expr, scope: Scope): Any = when (expr) {
+            is Expr.Num -> expr.value
+            is Expr.Str -> expr.value
+            is Expr.Bool -> expr.value
+            is Expr.Var -> scope.get(expr.name, expr.line)
+            is Expr.Arr -> expr.items.map { evalExpr(it, scope) }
+            is Expr.Unary -> {
+                val v = evalExpr(expr.inner, scope)
+                when (expr.op) {
+                    "-" -> -asDouble(v, expr.line)
+                    "!" -> !asBool(v, expr.line)
+                    else -> throw CodeCadException("未知一元运算符 '${expr.op}'", expr.line)
+                }
+            }
+            is Expr.Binary -> {
+                if (expr.op == "&&") {
+                    asBool(evalExpr(expr.left, scope), expr.line) && asBool(evalExpr(expr.right, scope), expr.line)
+                } else if (expr.op == "||") {
+                    asBool(evalExpr(expr.left, scope), expr.line) || asBool(evalExpr(expr.right, scope), expr.line)
+                } else {
+                    val l = evalExpr(expr.left, scope)
+                    val r = evalExpr(expr.right, scope)
+                    when (expr.op) {
+                        "+" -> asDouble(l, expr.line) + asDouble(r, expr.line)
+                        "-" -> asDouble(l, expr.line) - asDouble(r, expr.line)
+                        "*" -> asDouble(l, expr.line) * asDouble(r, expr.line)
+                        "/" -> {
+                            val d = asDouble(r, expr.line)
+                            if (abs(d) < 1e-12) throw CodeCadException("除以 0", expr.line)
+                            asDouble(l, expr.line) / d
+                        }
+                        "%" -> {
+                            val d = asDouble(r, expr.line)
+                            if (abs(d) < 1e-12) throw CodeCadException("取模除数为 0", expr.line)
+                            asDouble(l, expr.line) % d
+                        }
+                        "<" -> asDouble(l, expr.line) < asDouble(r, expr.line)
+                        "<=" -> asDouble(l, expr.line) <= asDouble(r, expr.line)
+                        ">" -> asDouble(l, expr.line) > asDouble(r, expr.line)
+                        ">=" -> asDouble(l, expr.line) >= asDouble(r, expr.line)
+                        "==" -> l == r
+                        "!=" -> l != r
+                        else -> throw CodeCadException("未知二元运算符 '${expr.op}'", expr.line)
+                    }
+                }
+            }
+            is Expr.Call -> evalFunc(expr.name, expr.args.map { evalExpr(it, scope) }, expr.line)
+        }
+
+        private fun evalFunc(name: String, args: List<Any>, line: Int): Any = when (name) {
+            "sin" -> { requireArgs(name, args, 1, 1, line); sin(asDouble(args[0], line)) }
+            "cos" -> { requireArgs(name, args, 1, 1, line); cos(asDouble(args[0], line)) }
+            "tan" -> { requireArgs(name, args, 1, 1, line); tan(asDouble(args[0], line)) }
+            "abs" -> { requireArgs(name, args, 1, 1, line); abs(asDouble(args[0], line)) }
+            "sqrt" -> {
+                requireArgs(name, args, 1, 1, line)
+                val v = asDouble(args[0], line)
+                if (v < 0.0) throw CodeCadException("sqrt 参数不能为负", line)
+                sqrt(v)
+            }
+            "floor" -> { requireArgs(name, args, 1, 1, line); floor(asDouble(args[0], line)) }
+            "ceil" -> { requireArgs(name, args, 1, 1, line); ceil(asDouble(args[0], line)) }
+            "min" -> { requireArgs(name, args, 2, 2, line); min(asDouble(args[0], line), asDouble(args[1], line)) }
+            "max" -> { requireArgs(name, args, 2, 2, line); max(asDouble(args[0], line), asDouble(args[1], line)) }
+            "pow" -> { requireArgs(name, args, 2, 2, line); asDouble(args[0], line).pow(asDouble(args[1], line)) }
+            "clamp" -> {
+                requireArgs(name, args, 3, 3, line)
+                asDouble(args[0], line).coerceIn(asDouble(args[1], line), asDouble(args[2], line))
+            }
+            "rad" -> { requireArgs(name, args, 1, 1, line); Math.toRadians(asDouble(args[0], line)) }
+            "deg" -> { requireArgs(name, args, 1, 1, line); Math.toDegrees(asDouble(args[0], line)) }
+            "append", "push" -> {
+                requireArgs(name, args, 2, 2, line)
+                val base = args[0] as? List<*> ?: throw CodeCadException("$name 第一个参数应为数组", line)
+                base + listOf(args[1])
+            }
+            else -> throw CodeCadException("未知函数 '$name'", line)
+        }
+
+        private fun requireArgs(name: String, args: List<Any>, min: Int, max: Int, line: Int) {
+            if (args.size !in min..max) {
+                throw CodeCadException("'$name' 需要 $min..$max 个参数（当前 ${args.size} 个）", line)
+            }
+        }
+
+        private fun asDouble(v: Any, line: Int): Double {
+            val d = (v as? Number)?.toDouble() ?: throw CodeCadException("需要数值参数", line)
+            if (!d.isFinite()) throw CodeCadException("数值不能为 NaN 或 Infinity", line)
+            return d
+        }
+
+        private fun asBool(v: Any, line: Int): Boolean = when (v) {
+            is Boolean -> v
+            is Number -> v.toDouble() != 0.0
+            else -> throw CodeCadException("需要布尔条件", line)
+        }
+
+        private fun asPosFloat(v: Any, line: Int): Float = asDouble(v, line).toFloat().also {
+            if (abs(it) > 50f) throw CodeCadException("尺寸或平移值过大 ($it)", line)
+        }
+
+        private fun asAngleFloat(v: Any, line: Int): Float = asDouble(v, line).toFloat().also {
+            if (abs(it) > 3600f) throw CodeCadException("旋转角度过大 ($it)", line)
+        }
+
+        private fun asNonZeroScale(v: Any, line: Int): Float {
+            val s = asPosFloat(v, line)
+            if (abs(s) < 1e-4f) throw CodeCadException("scale 不能为 0", line)
+            return s
+        }
+
+        private fun asUnitFloat(v: Any, line: Int, label: String): Float {
+            val f = asDouble(v, line).toFloat()
+            if (f !in 0f..1f) throw CodeCadException("$label 必须在 0..1 范围内", line)
+            return f
+        }
+
+        private fun posDim(v: Any, line: Int): Float {
+            val d = asDouble(v, line).toFloat()
+            if (d <= 0f || d > 24f) throw CodeCadException("几何尺寸必须在 (0, 24] 范围内（当前 $d）", line)
+            return d
+        }
+
+        private fun nonNegDim(v: Any, line: Int): Float {
+            val d = asDouble(v, line).toFloat()
+            if (d < 0f || d > 24f) throw CodeCadException("半径不能为负或大于 24（当前 $d）", line)
+            return d
+        }
+
+        private fun parseVec2List(v: Any, line: Int): List<Pair<Float, Float>> {
+            val list = v as? List<*> ?: throw CodeCadException("需要二维点数组 [[x, y], ...]", line)
+            return list.map { item ->
+                val pair = item as? List<*> ?: throw CodeCadException("二维点格式应为 [x, y]", line)
+                if (pair.size != 2) throw CodeCadException("二维点需要 2 个坐标", line)
+                asPosFloat(pair[0]!!, line) to asPosFloat(pair[1]!!, line)
+            }
+        }
+
+        private fun parseVec3List(v: Any, line: Int): List<V3> {
+            val list = v as? List<*> ?: throw CodeCadException("需要三维点数组 [[x, y, z], ...]", line)
+            return list.map { item ->
+                val tri = item as? List<*> ?: throw CodeCadException("三维点格式应为 [x, y, z]", line)
+                if (tri.size != 3) throw CodeCadException("三维点需要 3 个坐标", line)
+                V3(asPosFloat(tri[0]!!, line), asPosFloat(tri[1]!!, line), asPosFloat(tri[2]!!, line))
+            }
+        }
+    }
+
+    fun compile(code: String): CompileReport {
+        val startNanos = System.nanoTime()
+        val tokens = tokenize(code)
+        val stmts = Parser(tokens).parseProgram()
+        return Evaluator().run(stmts, startNanos)
+    }
+
+    fun compileToModel(title: String, code: String): Pair<Model.CodeMesh, CompileReport> {
+        val report = compile(code)
+        return Model.CodeMesh(title, code, report.parts) to report
+    }
+}

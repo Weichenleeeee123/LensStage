@@ -36,9 +36,48 @@ data class Primitive(
     val emissive: Float = 0f
 )
 
+class MeshPart(
+    val positions: FloatArray,
+    val normals: FloatArray,
+    val indices: IntArray,
+    val shade: Float = .82f,
+    val color: V3? = null,
+    val emissive: Float = 0f
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MeshPart) return false
+        return shade == other.shade &&
+            color == other.color &&
+            emissive == other.emissive &&
+            positions.contentEquals(other.positions) &&
+            normals.contentEquals(other.normals) &&
+            indices.contentEquals(other.indices)
+    }
+
+    override fun hashCode(): Int {
+        var result = positions.contentHashCode()
+        result = 31 * result + normals.contentHashCode()
+        result = 31 * result + indices.contentHashCode()
+        result = 31 * result + shade.hashCode()
+        result = 31 * result + (color?.hashCode() ?: 0)
+        result = 31 * result + emissive.hashCode()
+        return result
+    }
+}
+
 sealed interface Model {
     data class Stock(val asset: Asset) : Model
     data class Blueprint(val title: String, val root: Primitive) : Model
+    class CodeMesh(val title: String, val code: String, val parts: List<MeshPart>) : Model {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is CodeMesh) return false
+            return title == other.title && code == other.code
+        }
+
+        override fun hashCode(): Int = 31 * title.hashCode() + code.hashCode()
+    }
 }
 
 data class Prop(val id: Int, val model: Model, val position: V3, val rotation: V3 = V3(),
@@ -46,6 +85,7 @@ data class Prop(val id: Int, val model: Model, val position: V3, val rotation: V
     val label get() = when (model) {
         is Model.Stock -> model.asset.label
         is Model.Blueprint -> model.title
+        is Model.CodeMesh -> model.title
     }
 }
 
