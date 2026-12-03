@@ -24,6 +24,7 @@ import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
@@ -109,6 +110,18 @@ fun HomeStage(studio: Boolean) {
             }
         }
     }
+    val tap = if (studio) Modifier else Modifier.pointerInput(context) {
+        detectSpatialTapGesture(
+            context = context,
+            targetedToEntity = TargetEntity.any { it.getName().startsWith("prop-") }
+        ) { hit ->
+            val id = hit.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
+            if (id != null) {
+                store.select(id)
+                Log.i("LensStage", "Table tap selected prop-$id")
+            }
+        }
+    }
     val drag = if (studio) Modifier else Modifier.pointerInput(context) {
         fun meters(pixel: Float) = with(density) { lengths.dpToLength(pixel.toDp(), LengthUnit.Meters) }
         detectSpatialDragGesture(context = context, targetedToEntity = TargetEntity.any {
@@ -123,7 +136,7 @@ fun HomeStage(studio: Boolean) {
             }
         })
     }
-    SpatialView(modifier = Modifier.fillMaxSize().then(drag), attachments = {
+    SpatialView(modifier = Modifier.fillMaxSize().then(tap).then(drag), attachments = {
         AttachmentPanel("director") {
             if (studio) StudioBar {
                 if (studioReady) {

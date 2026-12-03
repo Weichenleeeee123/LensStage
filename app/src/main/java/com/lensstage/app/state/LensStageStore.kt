@@ -13,7 +13,8 @@ data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
                     val board: List<Still> = emptyList(),
                     val recording: Boolean = false, val recordingElapsedMs: Long = 0L,
                     val recordingCount: Int = 0, val flashSeq: Long = 0L,
-                    val viewfinderVisible: Boolean = true, val aspectScope: Boolean = false) {
+                    val viewfinderVisible: Boolean = true, val aspectScope: Boolean = false,
+                    val onlineReady: Boolean = false) {
     val subject get() = props.first { it.id == selected }
 }
 
@@ -26,7 +27,10 @@ object LensStageStore {
     @Volatile
     var config = com.lensstage.app.ai.AiSettings()
         private set
-    fun configure(value: com.lensstage.app.ai.AiSettings) { config=value }
+    fun configure(value: com.lensstage.app.ai.AiSettings) {
+        config = value
+        mutable.update { it.copy(onlineReady = value.key.isNotBlank()) }
+    }
     fun style(value: Style) = mutable.update { it.copy(style=value) }
     fun publish(frame: Still) = mutable.update { s ->
         s.copy(board=(s.board.filterNot { it.id==frame.id }+frame).sortedBy { it.number })

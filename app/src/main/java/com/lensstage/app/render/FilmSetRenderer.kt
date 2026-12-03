@@ -661,6 +661,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
                     entity.setName(name)
                     entity.createCollisionShapes(false)
                     entity.components.set(InteractableComponent())
+                    entity.components.set(HoverEffectComponent())
                 }
             }
             entity.getChildren().forEach(::prepare)
