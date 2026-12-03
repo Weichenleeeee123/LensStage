@@ -1,0 +1,54 @@
+package com.lensstage.app.state
+
+import com.lensstage.app.domain.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+enum class Space { TABLE, STUDIO }
+data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
+                    val space: Space = Space.TABLE, val camera: Camera = Camera(),
+                    val progress: Float = 0f, val shot: Shot? = null) {
+    val subject get() = props.first { it.id == selected }
+}
+
+/** All window instances and the Stage use the same application-process store. */
+object LensStageStore {
+    private val mutable = MutableStateFlow(SetState())
+    val state = mutable.asStateFlow()
+    private var shotStart = Camera()
+    private var shotTime = 0f
+
+    fun select(id: Int) = mutable.update { s -> if (s.props.any { it.id == id }) s.copy(selected = id) else s }
+    fun edit(id: Int, change: (Prop) -> Prop) = mutable.update { s ->
+        s.copy(props = s.props.map { if (it.id == id) change(it) else it }, selected = id)
+    }
+    fun offset(id: Int, delta: V3) = edit(id) { it.copy(position = it.position + delta) }
+    fun add(asset: Asset) = append { id -> stock(id, asset, V3(.24f, if (asset.family == Family.LIGHT) 2f else 0f, .65f)) }
+    fun add(model: Model.Blueprint) = append { id -> Prop(id, model, V3(-1.32f,0f,.42f)) }
+    private fun append(make: (Int) -> Prop) = mutable.update { s ->
+        val prop = make(s.props.maxOf { it.id } + 1)
+        s.copy(props = s.props + prop, selected = prop.id)
+    }
+    fun stage(entered: Boolean) = mutable.update { s ->
+        s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null)
+    }
+    fun transition(t: Float) = mutable.update { it.copy(progress = t.coerceIn(0f,1f)) }
+    fun move(right: Float, up: Float, forward: Float) = mutable.update {
+        it.copy(camera = it.camera.translate(right,up,forward), shot = null)
+    }
+    fun look(yaw: Float, pitch: Float) = mutable.update {
+        it.copy(camera = it.camera.copy(yaw = it.camera.yaw+yaw, pitch = (it.camera.pitch+pitch).coerceIn(-80f,80f)), shot = null)
+    }
+    fun startShot(shot: Shot) {
+        shotStart = state.value.camera
+        shotTime = 0f
+        mutable.update { it.copy(shot = shot) }
+    }
+    fun advanceShot(dt: Float) {
+        val shot = state.value.shot ?: return
+        shotTime = (shotTime + dt / 2.4f).coerceAtMost(1f)
+        mutable.update { it.copy(camera = shotPose(shot, shotStart, shotTime), shot = shot.takeIf { shotTime < 1f }) }
+    }
+    fun resetCamera() = mutable.update { it.copy(camera = Camera(), shot = null) }
+}
