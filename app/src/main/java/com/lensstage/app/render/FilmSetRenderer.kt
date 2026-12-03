@@ -44,6 +44,8 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     private val unlitMaterials = mutableMapOf<Int, UnlitMaterial>()
     private var beamTexture: TextureResource? = null
     private val objects = mutableMapOf<Int, Entity>()
+    private val propModels = mutableMapOf<Int, Model>()
+    private val propMeshes = mutableMapOf<Int, MutableList<MeshResource>>()
     private val lights = mutableMapOf<Int, SpotLightComponent>()
     private val lampGuides = mutableMapOf<Int, LampGuide>()
 
@@ -415,7 +417,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
                 Family.ACTOR -> (0.88f * prop.scale).coerceIn(0.45f, 1.8f)
                 Family.LIGHT -> 0.78f
             }
-            is Model.Blueprint -> (1.45f * prop.scale).coerceIn(0.65f, 2.6f)
+            is Model.Blueprint, is Model.CodeMesh -> (1.45f * prop.scale).coerceIn(0.65f, 2.6f)
         }
         selectionRing?.pose?.setScaleVector(Vector3(ringDiameter, ringDiameter, 1f))
         val elevated = prop.position.y > 0.15f
@@ -489,11 +491,20 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
             for (id in objects.keys - live) {
                 lights.remove(id)
                 objects.remove(id)?.destroy()
+                propModels.remove(id)
+                releasePropMeshes(id)
                 lampGuides.remove(id)?.let { destroyLampGuide(it) }
             }
             for (prop in state.props) {
+                val modelChanged = objects.containsKey(prop.id) && propModels[prop.id] != prop.model
+                if (modelChanged) {
+                    lights.remove(prop.id)
+                    objects.remove(prop.id)?.destroy()
+                    releasePropMeshes(prop.id)
+                    lampGuides.remove(prop.id)?.let { destroyLampGuide(it) }
+                }
                 val node = objects.getOrPut(prop.id) { instantiate(prop) }
-                if (previous?.props?.find { it.id == prop.id } != prop) {
+                if (modelChanged || previous?.props?.find { it.id == prop.id } != prop) {
                     node.pose.setPosition(prop.position.vector())
                     node.pose.setEulerAngles(prop.rotation.angles())
                     node.pose.setScaleVector(Vector3(prop.scale))
@@ -632,6 +643,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     }
 
     private fun instantiate(prop: Prop): Entity {
+        propModels[prop.id] = prop.model
         val node = Entity()
         stageSet.addChild(node)
         val name = "prop-${prop.id}"
@@ -639,6 +651,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         val model = when (val spec = prop.model) {
             is Model.Stock -> Entity.load("asset://models/${spec.asset.name.lowercase()}.glb")
             is Model.Blueprint -> primitive(spec.root)
+            is Model.CodeMesh -> codeMeshEntity(prop.id, spec)
         }
         node.addChild(model)
         fun prepare(entity: Entity) {
@@ -664,18 +677,69 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         return node
     }
 
+    private fun codeMeshEntity(propId: Int, spec: Model.CodeMesh): Entity {
+        val rootNode = Entity()
+        val allocated = propMeshes.getOrPut(propId) { mutableListOf() }
+        spec.parts.forEachIndexed { partIdx, part ->
+            val vCount = part.positions.size / 3
+            var minX = Float.POSITIVE_INFINITY
+            var minY = Float.POSITIVE_INFINITY
+            var minZ = Float.POSITIVE_INFINITY
+            var maxX = Float.NEGATIVE_INFINITY
+            var maxY = Float.NEGATIVE_INFINITY
+            var maxZ = Float.NEGATIVE_INFINITY
+            val positions = List(vCount) { i ->
+                val x = part.positions[i * 3]
+                val y = part.positions[i * 3 + 1]
+                val z = part.positions[i * 3 + 2]
+                if (x < minX) minX = x; if (y < minY) minY = y; if (z < minZ) minZ = z
+                if (x > maxX) maxX = x; if (y > maxY) maxY = y; if (z > maxZ) maxZ = z
+                Vector3(x, y, z)
+            }
+            val normals = List(vCount) { i ->
+                Vector3(part.normals[i * 3], part.normals[i * 3 + 1], part.normals[i * 3 + 2])
+            }
+            val indices = part.indices.toList()
+            val center = Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f)
+            val halfExtent = Vector3(
+                ((maxX - minX) * 0.5f).coerceAtLeast(0.005f),
+                ((maxY - minY) * 0.5f).coerceAtLeast(0.005f),
+                ((maxZ - minZ) * 0.5f).coerceAtLeast(0.005f)
+            )
+            val meshModel = MeshModel(positions, indices, normals)
+            val meshRes = MeshResource.createWithMeshModel(
+                meshModel,
+                BoundingBox(center, halfExtent),
+                "codecad_${propId}_$partIdx"
+            ).also {
+                it.toGlobal()
+                allocated.add(it)
+            }
+            val child = Entity()
+            child.components.set(ModelComponent(meshRes, resolveMaterial(part.shade, part.color, part.emissive)))
+            rootNode.addChild(child)
+        }
+        return rootNode
+    }
+
+    private fun releasePropMeshes(propId: Int) {
+        propMeshes.remove(propId)?.forEach { if (it.valid) it.close() }
+    }
+
     private fun primitive(spec: Primitive): Entity = Entity().apply {
         pose.setPosition(spec.position.vector())
         pose.setEulerAngles(spec.rotation.angles())
         pose.setScaleVector(spec.size.vector())
-        if (spec.shape != Solid.GROUP) components.set(ModelComponent(mesh(spec.shape), primitiveMaterial(spec)))
+        if (spec.shape != Solid.GROUP) {
+            components.set(ModelComponent(mesh(spec.shape), resolveMaterial(spec.shade, spec.color, spec.emissive)))
+        }
         spec.children.forEach { addChild(primitive(it)) }
     }
 
-    private fun primitiveMaterial(spec: Primitive): Material {
-        if (spec.emissive > 0.05f) {
-            val base = spec.color ?: V3(1f, 0.94f, 0.82f)
-            val lift = 0.15f + 0.30f * spec.emissive.coerceIn(0f, 1f)
+    private fun resolveMaterial(shade: Float, color: V3?, emissive: Float): Material {
+        if (emissive > 0.05f) {
+            val base = color ?: V3(1f, 0.94f, 0.82f)
+            val lift = 0.15f + 0.30f * emissive.coerceIn(0f, 1f)
             val r = (base.x + (1f - base.x) * lift).coerceIn(0f, 1f)
             val g = (base.y + (1f - base.y) * lift).coerceIn(0f, 1f)
             val b = (base.z + (1f - base.z) * lift).coerceIn(0f, 1f)
@@ -687,7 +751,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
                 }
             }
         }
-        val base = spec.color ?: V3(spec.shade, spec.shade, spec.shade)
+        val base = color ?: V3(shade, shade, shade)
         return pbrColorMaterial(base.x.coerceIn(0f, 1f), base.y.coerceIn(0f, 1f), base.z.coerceIn(0f, 1f))
     }
 
@@ -729,6 +793,9 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     override fun close() {
         finder?.close()
         if (root.valid) root.destroy()
+        propMeshes.values.flatten().forEach { if (it.valid) it.close() }
+        propMeshes.clear()
+        propModels.clear()
         lampGuides.values.forEach { guide ->
             if (guide.discMat.valid) guide.discMat.close()
             if (guide.beamMat.valid) guide.beamMat.close()

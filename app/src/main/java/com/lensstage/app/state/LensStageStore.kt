@@ -48,6 +48,8 @@ object LensStageStore {
     fun offset(id: Int, delta: V3) = edit(id) { it.copy(position = it.position + delta) }
     fun add(asset: Asset) = append { id -> stock(id, asset, V3(.24f, if (asset.family == Family.LIGHT) 2f else 0f, .65f)) }
     fun add(model: Model.Blueprint) = append { id -> Prop(id, model, V3(-1.32f,0f,.42f)) }
+    fun add(model: Model.CodeMesh) = append { id -> Prop(id, model, V3(0f,0f,.35f)) }
+    fun replaceModel(id: Int, model: Model.CodeMesh) = edit(id) { it.copy(model = model) }
     private fun append(make: (Int) -> Prop) = mutable.update { s ->
         val prop = make(s.props.maxOf { it.id } + 1)
         s.copy(props = s.props + prop, selected = prop.id)

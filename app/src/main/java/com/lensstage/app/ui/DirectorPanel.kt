@@ -94,6 +94,8 @@ private fun Line(content: @Composable RowScope.() -> Unit) {
         content = content)
 }
 
+private enum class DeskTab { ASSETS, BLUEPRINT, CODECAD }
+
 @Composable
 fun DirectorPanel() {
     val store = LensStageStore
@@ -102,15 +104,17 @@ fun DirectorPanel() {
     val assets = LocalContext.current.assets
     val nav = LocalSpatialNavigator.current
     var family by rememberSaveable { mutableStateOf(Family.ACTOR) }
-    var blueprint by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(DeskTab.ASSETS) }
     Column(Modifier.fillMaxSize().glassPanel(22.dp).verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Text("造景台  /  布景", color = Paper, fontWeight = FontWeight.Bold, fontSize = 32.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Control(if (blueprint) "资产台" else "AI 布景",blueprint) { blueprint = !blueprint }
-                if (state.board.isNotEmpty()) Control("分镜墙") {
+            Text("造景台", color = Paper, fontWeight = FontWeight.Bold, fontSize = 30.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Control("资产台", tab == DeskTab.ASSETS, fontSize = 17.sp, horizontalPadding = 10.dp) { tab = DeskTab.ASSETS }
+                Control("AI 布景", tab == DeskTab.BLUEPRINT, fontSize = 17.sp, horizontalPadding = 10.dp) { tab = DeskTab.BLUEPRINT }
+                Control("AI 造物", tab == DeskTab.CODECAD, fontSize = 17.sp, horizontalPadding = 10.dp) { tab = DeskTab.CODECAD }
+                if (state.board.isNotEmpty()) Control("分镜墙", fontSize = 17.sp, horizontalPadding = 10.dp) {
                     state.board.map { (it.number-1)%3 }.distinct().forEach {
                         nav.openWindowContainer(com.lensstage.app.boardId(it),tag="wall")
                     }
@@ -118,11 +122,18 @@ fun DirectorPanel() {
                 DropIn()
             }
         }
-        if (blueprint) {
-            Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                BlueprintPanel()
+        when (tab) {
+            DeskTab.BLUEPRINT -> {
+                Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BlueprintPanel()
+                }
+                return@Column
             }
-            return@Column
+            DeskTab.CODECAD -> {
+                CodeCadPanel()
+                return@Column
+            }
+            DeskTab.ASSETS -> Unit
         }
         Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Line {
