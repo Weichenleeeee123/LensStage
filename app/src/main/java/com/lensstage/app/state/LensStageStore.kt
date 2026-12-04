@@ -34,6 +34,13 @@ object LensStageStore {
         SetState(onlineReady = initialConfig.key.isNotBlank() || initialConfig.llmKey.isNotBlank())
     )
     val state = mutable.asStateFlow()
+    // Transient and independent of SetState so ECS sampling never invalidates Compose.
+    var tableAnchor: TableAnchor? = null
+        private set
+
+    internal fun rememberTableAnchor(anchor: TableAnchor?) {
+        tableAnchor = anchor?.takeIf { it.valid }
+    }
     private var shotStart = Camera()
     private var shotTime = 0f
     @Volatile
@@ -149,7 +156,9 @@ object LensStageStore {
     fun stage(entered: Boolean) = mutable.update { s ->
         s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null, construction = null, adjustment = null)
     }
-    fun transition(t: Float) = mutable.update { it.copy(progress = t.coerceIn(0f,1f)) }
+    internal fun markStudioReady(ready: Boolean) = mutable.update {
+        it.copy(progress = if (ready) 1f else 0f)
+    }
     fun move(right: Float, up: Float, forward: Float) = mutable.update {
         it.copy(camera = it.camera.translate(right,up,forward).bounded(), shot = null)
     }

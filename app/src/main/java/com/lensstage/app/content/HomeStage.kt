@@ -13,6 +13,9 @@ import com.lensstage.app.TABLE_ID
 import com.lensstage.app.audio.SoundCue
 import com.lensstage.app.audio.StudioAudio
 import com.lensstage.app.domain.GestureDeltaFilter
+import com.lensstage.app.domain.STAGE_HUD_START
+import com.lensstage.app.domain.STAGE_TRAVEL_NANOS
+import com.lensstage.app.domain.stageTravelProgress
 import com.lensstage.app.domain.V3
 import com.lensstage.app.domain.gestureYawDelta
 import com.lensstage.app.ui.HapticStep
@@ -24,6 +27,7 @@ import com.lensstage.app.ui.Control
 import com.lensstage.app.ui.DropIn
 import com.lensstage.app.ui.StudioBar
 import com.lensstage.app.ui.glassPanel
+import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.content.SpatialView
@@ -63,7 +67,17 @@ fun HomeStage(studio: Boolean) {
         runCatching { haptic.feedback(HapticStep, HandController.Right) }
     }
     var renderer by remember { mutableStateOf<FilmSetRenderer?>(null) }
-    var osdEntity by remember { mutableStateOf<com.pico.spatial.core.ecs.Entity?>(null) }
+    var osdEntity by remember { mutableStateOf<Entity?>(null) }
+    var barEntity by remember { mutableStateOf<Entity?>(null) }
+    var studioHud by remember { mutableStateOf(false) }
+
+    fun showStudioHud(visible: Boolean) {
+        studioHud = visible
+        val snapshot = store.state.value
+        barEntity?.enabled = visible
+        osdEntity?.enabled = visible && snapshot.viewfinderVisible
+        renderer?.showHud(visible, snapshot)
+    }
     var returning by remember { mutableStateOf(false) }
     var studioReady by remember { mutableStateOf(false) }
     var cueGeneration by remember { mutableStateOf<Int?>(null) }
@@ -153,28 +167,52 @@ fun HomeStage(studio: Boolean) {
         }
     }
     LaunchedEffect(renderer, returning) {
-        if (renderer == null) return@LaunchedEffect
+        val scene = renderer ?: return@LaunchedEffect
         if (!studio) {
-            navigator.openWindowContainer(com.lensstage.app.boardId(0),tag="wall")
+            navigator.openWindowContainer(com.lensstage.app.boardId(0), tag = "wall")
             navigator.openWindowContainer(DESK_ID, tag = "controls")
             return@LaunchedEffect
         }
-        if (!returning) {
-            StudioAudio.warmup(context)
+
+        store.finishConstruction()
+        store.finishSceneAdjustment()
+        showStudioHud(false)
+        if (returning) {
+            scene.showTravelFrame(store.state.value, 1f)
+        } else {
             store.stage(true)
+            StudioAudio.warmup(context)
+            // The table stays visible while the Stage commits its matching first pose.
+            withFrameNanos { }
+            scene.alignToTable(store.state.value)
+            withFrameNanos { }
             navigator.minimizeWindowContainer(TABLE_ID)
             navigator.minimizeWindowContainer(DESK_ID)
-            // Keep the first wall panel anchored beside the table while moving into Full Space.
         }
-        StudioAudio.play(context, SoundCue.DROP_IN, renderer?.root)
-        renderer?.transition(returning)
+        StudioAudio.play(context, SoundCue.DROP_IN, scene.root)
+        val start = withFrameNanos { it }
+        Log.i("LensStageTravel", "Started returning=$returning frameNanos=$start")
+        var tick = start
+        var frames = 0
+        while (isActive) {
+            frames++
+            val elapsed = tick - start
+            val progress = stageTravelProgress(elapsed, returning)
+            scene.showTravelFrame(store.state.value, progress)
+            if (!returning && !studioHud && progress >= STAGE_HUD_START) showStudioHud(true)
+            if (elapsed >= STAGE_TRAVEL_NANOS) break
+            tick = withFrameNanos { it }
+        }
+        Log.i("LensStageTravel", "Settled returning=$returning elapsedMs=${(tick - start) / 1_000_000}")
         if (returning) {
             navigator.restoreWindowContainer(TABLE_ID)
             navigator.restoreWindowContainer(DESK_ID)
+            withFrameNanos { }
             navigator.closeStage()
         } else {
+            store.markStudioReady(true)
             studioReady = true
-            var frame = withFrameNanos { it }
+            var frame = tick
             while (isActive) {
                 val now = withFrameNanos { it }
                 val dt = (now-frame)*1e-9f
@@ -274,6 +312,8 @@ fun HomeStage(studio: Boolean) {
                 if (studioReady) {
                     store.finishConstruction()
                     com.lensstage.app.state.MotionRecorder.cancel()
+                    showStudioHud(false)
+                    store.markStudioReady(false)
                     studioReady = false
                     returning = true
                 }
@@ -293,12 +333,12 @@ fun HomeStage(studio: Boolean) {
         content.addEntity(scene.root)
         scene.initialize(store.state.value)
         if (studio) {
-            val monitor = com.pico.spatial.core.ecs.Entity()
+            val monitor = Entity()
             content.addEntity(monitor)
             scene.attachMonitor(monitor)
             attachments.entity("osd")?.let { osd ->
                 osd.components.get<TransformComponent>()?.setPosition(Vector3(0f, 1.965f, -1.545f))
-                osd.enabled = store.state.value.viewfinderVisible
+                osd.enabled = false
                 content.addEntity(osd)
                 osdEntity = osd
             }
@@ -307,10 +347,14 @@ fun HomeStage(studio: Boolean) {
         bar.components.get<TransformComponent>()?.apply {
             setPosition(if (studio) Vector3(0f,1.12f,-1.48f) else Vector3(0f,-.257f,.268f))
         }
+        if (studio) {
+            bar.enabled = false
+            barEntity = bar
+        }
         content.addEntity(bar)
         renderer = scene
     }, update = { _, _ ->
         renderer?.sync(state)
-        osdEntity?.enabled = state.viewfinderVisible
+        osdEntity?.enabled = studioHud && state.viewfinderVisible
     })
 }

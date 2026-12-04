@@ -26,7 +26,7 @@
         <activity android:name=".platform.StudioActivity" android:exported="false"
             android:configChanges="screenLayout|screenSize|smallestScreenSize|orientation">
             <meta-data android:name="pico.spatial.stage.id" android:value="FilmStudio" />
-            <meta-data android:name="pico.spatial.stage.style" android:value="3" />
+            <meta-data android:name="pico.spatial.stage.style" android:value="1" />
         </activity>
         <meta-data android:name="icon.3d.list" android:resource="@array/icon_3d_list" />
         <meta-data android:name="icon.sdf.list" android:resource="@array/icon_sdf_list" />

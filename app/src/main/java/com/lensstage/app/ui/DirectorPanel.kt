@@ -129,9 +129,10 @@ internal fun DropIn() {
         if (!opening) scope.launch {
             LensStageStore.finishConstruction()
             LensStageStore.finishSceneAdjustment()
+            com.lensstage.app.render.FilmSetRenderer.captureLiveTable()
             opening = true
             try {
-                error = nav.openStage(STUDIO_ID, style = StageStyle.Full) != OpenStageResult.Allowed
+                error = nav.openStage(STUDIO_ID, style = StageStyle.Mixed) != OpenStageResult.Allowed
             } finally {
                 opening = false
             }

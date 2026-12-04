@@ -9,25 +9,34 @@ import android.util.Log
 import com.lensstage.app.domain.*
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.SetState
+import com.lensstage.app.state.Space
 import com.pico.spatial.core.ecs.*
 import com.pico.spatial.core.ecs.light.ShadowClippingPlaneType
-import com.pico.spatial.core.ecs.animation.AnimationBindTarget
-import com.pico.spatial.core.ecs.animation.EaseType
-import com.pico.spatial.core.ecs.animation.TweenAnimation
 import com.pico.spatial.core.ecs.resource.*
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
-import com.pico.spatial.core.math.Transform
+import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
-import kotlinx.coroutines.delay
 
 private val Entity.pose get() = checkNotNull(components.get<TransformComponent>())
 private fun V3.vector() = Vector3(x, y, z)
+private fun Vector3.point() = V3(x, y, z)
 private fun V3.angles() = EulerAngles(x, y, z)
 
 /** Each container owns its ECS resources; stageSet is isolated from stageGuides for Viewfinder capture. */
 internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
+    companion object {
+        // Both containers run on the spatial UI thread in the same process.
+        private var liveTable: FilmSetRenderer? = null
+
+        fun captureLiveTable() {
+            if (LensStageStore.state.value.space == Space.TABLE) {
+                liveTable?.captureTable()
+            }
+        }
+    }
+
     val root = Entity()
     private val viewYaw = Entity().also { root.addChild(it) }
     private val world = Entity().also { viewYaw.addChild(it) }
@@ -57,6 +66,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     private lateinit var deckTopMesh: MeshResource
     private lateinit var fillLight: DirectionalLightComponent
     private var appliedDeckStyle: Style? = null
+    private var skyDome: Entity? = null
     private var skyMaterial: UnlitMaterial? = null
     private var appliedSkyStyle: Style? = null
     private var appliedSkyFade: Float = -1f
@@ -74,15 +84,17 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
 
     private var previous: SetState? = null
     private var lastScale = -1f
-    private var fittedDeck = openingDeck
-    private var fittedScale = .135f
     private lateinit var deckNode: Entity
     private lateinit var openingMarks: Entity
     private val gridX = mutableMapOf<Int, Entity>()
     private val gridZ = mutableMapOf<Int, Entity>()
     private val borderNodes = mutableListOf<Entity>()
     private var visibleDeck: SetSurface? = null
-    private var animating = false
+    private var underlay: Entity? = null
+    private var lastTravelFrame: StageTransitionFrame? = null
+    private var travelProgress = 0f
+    private var handoffAnchor: TableAnchor? = null
+    private var hudVisible = false
     private var finder: Viewfinder? = null
 
     private class BuildNode(val entity: Entity, val pivotY: Float, val tier: Int) {
@@ -100,6 +112,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
         finder = Viewfinder(entity, stageSet).also {
             it.initialize()
             it.pose(LensStageStore.state.value.camera)
+            it.setVisible(false)
         }
     }
 
@@ -114,45 +127,95 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
         return V3(local.x, local.y, local.z)
     }
 
-    suspend fun transition(returning: Boolean) {
-        LensStageStore.finishConstruction()
-        LensStageStore.finishSceneAdjustment()
-        val snapshot = LensStageStore.state.value
-        sync(snapshot)
-        val camera = snapshot.camera
-        val table = Transform(Vector3(0f, -.38f, -1.35f), EulerAngles(15f, -9f, 0f), Vector3(snapshot.miniatureScale))
-        val stage = Transform((camera.position * -1f).vector(), EulerAngles(0f, 0f, 0f), Vector3(1f))
-        val tween = TweenAnimation.createTweenAnimation(
-            bindTarget = AnimationBindTarget.bindTransform(),
-            from = if (returning) stage else table, to = if (returning) table else stage,
-            duration = .8f, easeType = EaseType.EASE_INOUT
-        )
-        animating = true
-        try {
-            AnimationResource.generateWithTweenAnimation(tween).use { animation ->
-                animation.toGlobal()
-                world.playAnimation(animation).use { playback ->
-                    val duration = playback.getDuration()
-                    while (playback.valid && !playback.isComplete()) {
-                        val t = (playback.getTime() / duration).coerceIn(0f, 1f)
-                        LensStageStore.transition(if (returning) 1f - t else t)
-                        delay(24)
-                    }
-                    Log.i("LensStage", "Completed native transform duration=$duration returning=$returning")
-                }
-            }
-        } finally {
-            animating = false
+    private fun tablePose(destination: Entity? = null): TableAnchor? = runCatching {
+        val localPosition = world.convertPositionTo(Vector3(0f), destination)
+        val localRotation = world.convertRotationTo(Quat.identity(), destination)
+        val localScale = world.convertScaleTo(Vector3(1f), destination)
+        // With a null target PICO reports the current container, not a shared origin.
+        // Cross into the Stage first so the handoff includes window placement and orientation.
+        val position = destination?.convertPositionTo(localPosition, null) ?: localPosition
+        val rotation = (destination?.convertRotationTo(localRotation, null) ?: localRotation).toEulerAngles()
+        val scale = destination?.convertScaleTo(localScale, null) ?: localScale
+        TableAnchor(position.point(), V3(rotation.pitch, rotation.yaw, rotation.roll), scale.x)
+            .takeIf { it.valid && scale.y.isFinite() && scale.z.isFinite() && scale.y > 0f && scale.z > 0f }
+    }.getOrNull()
+
+    private fun captureTable() {
+        val local = tablePose()
+        val fallback = TableAnchor.calibrated(LensStageStore.state.value.miniatureScale)
+        LensStageStore.rememberTableAnchor(local?.let {
+            it.copy(position = fallback.position + it.position + V3(0f, .14f, 0f))
+        } ?: fallback)
+    }
+
+    fun alignToTable(state: SetState) {
+        val live = liveTable?.tablePose(root)
+        val anchor = live ?: LensStageStore.tableAnchor ?: TableAnchor.calibrated(state.miniatureScale)
+        handoffAnchor = anchor
+        LensStageStore.rememberTableAnchor(anchor)
+        showTravelFrame(state, 0f)
+        root.enabled = true
+        Log.i("LensStageTravel", "Table anchor=$anchor crossContainer=${live != null}")
+    }
+
+    fun showHud(visible: Boolean, state: SetState) {
+        hudVisible = visible
+        finder?.setVisible(visible && state.viewfinderVisible)
+    }
+
+    fun showTravelFrame(state: SetState, progress: Float) {
+        travelProgress = progress
+        val frame = stageTransitionFrame(progress,
+            handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.camera, state.miniatureDeck)
+        applyStageFrame(state, frame)
+        if (lastScale != frame.scale) {
+            if (previous?.props === state.props) refreshLightScale(state, frame.scale)
+            syncConstruction(state, frame.scale)
+            applySceneAdjustment(state, frame.scale)
+            lastScale = frame.scale
         }
-        LensStageStore.transition(if (returning) 0f else 1f)
-        lastScale = -1f
-        sync(LensStageStore.state.value)
+    }
+
+    private fun applyStageFrame(state: SetState, frame: StageTransitionFrame) {
+        applySky(state.style, frame.skyAlpha)
+        if (frame == lastTravelFrame) return
+        lastTravelFrame = frame
+        root.pose.setEulerAngles(EulerAngles(frame.pitch, 0f, 0f))
+        viewYaw.pose.setEulerAngles(EulerAngles(0f, frame.yaw, 0f))
+        world.pose.setPosition(frame.worldPosition.vector())
+        world.pose.setEulerAngles(frame.worldRotation.angles())
+        world.pose.setScaleVector(Vector3(frame.scale))
+        syncDeck(frame.deck)
+        val miniatureGuide = 1f - (frame.skyAlpha * 5f).coerceAtMost(1f)
+        miniCamRoot?.let {
+            it.enabled = miniatureGuide > 0f
+            it.pose.setScaleVector(Vector3(miniatureGuide.coerceAtLeast(.01f)))
+        }
+        miniCamStem?.enabled = miniatureGuide > .6f
+        underlay?.let { floor ->
+            val surface = studioSurfaces[1]
+            val fade = frame.skyAlpha
+            floor.enabled = fade > 0f
+            if (fade > 0f) {
+                floor.pose.setPosition((frame.deck.center * (1f - fade) + surface.center * fade).vector())
+                floor.pose.setScaleVector((frame.deck.size * (1f - fade) + surface.size * fade).vector())
+            }
+        }
     }
 
     fun initialize(state: SetState) {
         root.setName(if (studio) "LensStage studio" else "LensStage miniature")
         deckNode = box(stageSet, studioDeck.center, studioDeck.size, studioDeck.shade)
-        if (studio) studioSurfaces.drop(1).forEach { box(stageSet, it.center, it.size, it.shade) }
+        if (studio) {
+            // Await the Stage container pose before exposing any duplicate miniature.
+            root.enabled = false
+            root.pose.setPosition(Vector3(0f, STAGE_EYE_HEIGHT, 0f))
+            val surface = studioSurfaces[1]
+            underlay = box(stageSet, surface.center, surface.size, surface.shade).also { it.enabled = false }
+        } else {
+            world.pose.setPosition(Vector3(0f, -.14f, 0f))
+            world.pose.setEulerAngles(EulerAngles(15f, -9f, 0f))
+        }
         deckTop = Entity().also { stageSet.addChild(it); it.setName("LensStage finished deck") }
         deckTopMesh = own(MeshResource.createWithMeshModel(
             MeshModel(
@@ -173,20 +236,22 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             skyDome.setName("LensStage skydome")
             viewYaw.addChild(skyDome)
             val skyMesh = panoramicDome(38f)
-            val skyMat = own(UnlitMaterial.create()).apply {
+            val skyMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+                setDepthWrite(false)
                 setCullingMode(MaterialCullingMode.NONE)
                 setApplyToneMapping(false)
-                setBaseColor(Color4(0f, 0f, 0f, 1f))
+                setBaseColor(Color4(1f, 1f, 1f, 0f))
             }
+            skyDome.enabled = false
             skyDome.components.set(ModelComponent(skyMesh, skyMat))
+            this.skyDome = skyDome
             skyMaterial = skyMat
-            applySky(state.style, state.progress)
-        } else {
-            buildMiniCamera(state)
         }
 
         buildFloorGuides()
         buildSelectionGuide()
+        buildMiniCamera(state)
+        if (!studio) liveTable = this
         sync(state)
         Log.i("LensStage", "Ready ${if (studio) "studio" else "table"} with ${objects.size} props")
     }
@@ -567,7 +632,6 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
 
     private fun applySky(style: Style, fade: Float) {
         val mat = skyMaterial ?: return
-        val clamped = fade.coerceIn(0f, 1f)
         if (appliedSkyStyle != style) {
             val tex = skyTextures.getOrPut(style) {
                 texture(StudioTextures.sky(style), StudioTextures.SKY_WIDTH, StudioTextures.SKY_HEIGHT, "${style.folder}_panorama")
@@ -580,53 +644,33 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             appliedSkyStyle = style
             appliedSkyFade = -1f
         }
-        if (kotlin.math.abs(appliedSkyFade - clamped) > 0.01f) {
-            mat.setBaseColor(Color4(clamped, clamped, clamped, 1f))
-            appliedSkyFade = clamped
+        if (appliedSkyFade != fade) {
+            mat.setBaseColor(Color4(1f, 1f, 1f, fade))
+            skyDome?.enabled = fade > 0f
+            appliedSkyFade = fade
         }
     }
 
     fun sync(state: SetState) {
         finder?.lens(state.focal)
         finder?.pose(state.camera)
-        finder?.setVisible(state.viewfinderVisible)
+        finder?.setVisible(hudVisible && state.viewfinderVisible)
         finder?.setAspectScope(state.aspectScope)
 
-        val t = if (studio) state.progress else 0f
         applyStudioFinish(state.style)
-        if (studio) applySky(state.style, t)
-        if (previous?.props !== state.props || previous?.fullSet != state.fullSet) {
-            fittedDeck = state.miniatureDeck
-            fittedScale = state.miniatureScale
-            openingMarks.enabled = !state.fullSet
+        if (previous?.fullSet != state.fullSet) openingMarks.enabled = !state.fullSet
+        val scale = if (studio) {
+            val frame = stageTransitionFrame(travelProgress,
+                handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.camera, state.miniatureDeck)
+            applyStageFrame(state, frame)
+            frame.scale
+        } else {
+            val scale = state.miniatureScale
+            syncDeck(state.miniatureDeck)
+            if (lastScale != scale) world.pose.setScaleVector(Vector3(scale))
+            scale
         }
-        val scale = fittedScale + (1f - fittedScale) * t
-        syncDeck(if (!studio || t == 0f) fittedDeck else if (t == 1f || fittedDeck == studioDeck) studioDeck else {
-            studioDeck.copy(center = fittedDeck.center * (1f - t) + studioDeck.center * t,
-                size = fittedDeck.size * (1f - t) + studioDeck.size * t)
-        })
-        val camera = state.camera
-        if (!animating && (lastScale != scale || (studio && previous?.camera != camera))) {
-            if (studio) {
-                // Inverse view transform around eye level; headset tracking stays additive.
-                root.pose.setPosition(Vector3(0f, 1.43f, 0f))
-                root.pose.setEulerAngles(EulerAngles(-camera.pitch * t, 0f, 0f))
-                viewYaw.pose.setEulerAngles(EulerAngles(0f, -camera.yaw * t, 0f))
-                world.pose.setPosition(
-                    Vector3(
-                        -camera.position.x * t,
-                        -.38f * (1f - t) - camera.position.y * t,
-                        -1.35f * (1f - t) - camera.position.z * t
-                    )
-                )
-                world.pose.setEulerAngles(EulerAngles(15f * (1f - t), -9f * (1f - t), 0f))
-            } else {
-                world.pose.setPosition(Vector3(0f, -.14f, 0f))
-                world.pose.setEulerAngles(EulerAngles(15f, -9f, 0f))
-            }
-            world.pose.setScaleVector(Vector3(scale))
-        }
-        if (!studio) syncMiniCamera(state)
+        if (previous?.camera != state.camera || previous?.focal != state.focal) syncMiniCamera(state)
 
         if (previous?.props !== state.props) {
             val live = state.props.mapTo(mutableSetOf()) { it.id }
@@ -662,14 +706,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
                 }
             }
         }
-        if (lastScale != scale && previous?.props === state.props) {
-            for ((id, light) in lights) {
-                val lamp = state.props.first { it.id == id }.lamp ?: continue
-                light.intensity = lamp.intensity * scale * scale
-                light.attenuationRadius = SPOT_RANGE * scale
-                light.shadowClippingPlaneType = ShadowClippingPlaneType.Fixed(SPOT_NEAR * scale, SPOT_RANGE * scale)
-            }
-        }
+        if (lastScale != scale && previous?.props === state.props) refreshLightScale(state, scale)
         syncConstruction(state, scale)
         applySceneAdjustment(state, scale)
         if (previous?.selected != state.selected || previous?.props !== state.props) {
@@ -677,6 +714,17 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
         }
         previous = state
         lastScale = scale
+        if (!studio) captureLiveTable()
+    }
+
+    private fun refreshLightScale(state: SetState, scale: Float) {
+        for (prop in state.props) {
+            val lamp = prop.lamp ?: continue
+            val light = lights[prop.id] ?: continue
+            light.intensity = lamp.intensity * scale * scale
+            light.attenuationRadius = SPOT_RANGE * scale
+            light.shadowClippingPlaneType = ShadowClippingPlaneType.Fixed(SPOT_NEAR * scale, SPOT_RANGE * scale)
+        }
     }
 
     fun advanceSceneAdjustment(state: SetState, progress: Float) {
@@ -1053,6 +1101,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     private fun <T : Resource> own(value: T): T = value.also { resources.add(it); it.toGlobal() }
 
     override fun close() {
+        if (liveTable === this) liveTable = null
         finder?.close()
         if (root.valid) root.destroy()
         propMeshes.values.flatten().forEach { if (it.valid) it.close() }
