@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 enum class Space { TABLE, STUDIO }
+data class ShotArrival(val id: String, val atNanos: Long)
 data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
                     val space: Space = Space.TABLE, val camera: Camera = Camera(),
                     val progress: Float = 0f, val shot: Shot? = null, val focal: Int = 24,
@@ -16,7 +17,8 @@ data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
                     val viewfinderVisible: Boolean = true, val aspectScope: Boolean = false,
                     val onlineReady: Boolean = false, val fullSet: Boolean = false,
                     val buildGeneration: Int = 0, val construction: BuildPlayback? = null,
-                    val buildSoundEnabled: Boolean = true) {
+                    val buildSoundEnabled: Boolean = true, val adjustment: SceneAdjustment? = null,
+                    val shotArrivals: Map<Int, ShotArrival> = emptyMap()) {
     val subject get() = props.first { it.id == selected }
     val miniatureDeck by lazy { tableDeck(props, fullSet) }
     val miniatureScale by lazy { tableScale(props, miniatureDeck) }
@@ -42,8 +44,12 @@ object LensStageStore {
         mutable.update { it.copy(onlineReady = value.key.isNotBlank() || value.llmKey.isNotBlank()) }
     }
     fun style(value: Style) = mutable.update { it.copy(style=value) }
-    fun publish(frame: Still) = mutable.update { s ->
-        s.copy(board=(s.board.filterNot { it.id==frame.id }+frame).sortedBy { it.number })
+    fun publish(frame: Still, notify: Boolean = true) = mutable.update { s ->
+        val old = s.board.firstOrNull { it.id == frame.id }
+        val arrived = notify && (old == null || (old.image == null && frame.image != null))
+        s.copy(board = (s.board.filterNot { it.id == frame.id } + frame).sortedBy { it.number },
+            shotArrivals = if (arrived) s.shotArrivals + ((frame.number - 1) % 3 to ShotArrival(frame.id, System.nanoTime()))
+                else s.shotArrivals)
     }
     fun applyBlueprint(props: List<Prop>, script: String, style: Style? = null, setup: CameraSetup? = null) = mutable.update { s ->
         val start = s.props.maxOf { it.id }+1
@@ -51,9 +57,37 @@ object LensStageStore {
         val camera = setup ?: CameraPreset.WIDE.setup(next)
         s.copy(props = next, selected = (next.firstOrNull { it.buildRole == BuildRole.HERO } ?: next.first()).id,
             script = script, style = style ?: s.style, fullSet = true,
-            camera = camera.camera, focal = camera.focal, shot = null)
+            camera = camera.camera, focal = camera.focal, shot = null, adjustment = null)
             .startConstruction(next.mapTo(mutableSetOf()) { it.id }, fullSet = true)
     }
+    internal fun applyScenePatch(expected: SetState, patch: ScenePatch, refined: Pair<Int, Model.CodeMesh>? = null): Boolean {
+        while (true) {
+            val current = mutable.value
+            if (current.props !== expected.props || current.style != expected.style) return false
+            val revision = refined?.takeIf { (id, model) -> current.props.any { it.id == id && it.model != model } }
+            val next = patch.apply(current.props, revision)
+            val oldById = current.props.associateBy(Prop::id)
+            val animated = next.mapNotNull { after ->
+                val before = oldById[after.id] ?: return@mapNotNull null
+                if (before.position != after.position || before.rotation != after.rotation ||
+                    before.scale != after.scale || before.lamp != after.lamp) after.id to before else null
+            }.toMap()
+            val selected = current.selected.takeIf { id -> next.any { it.id == id } }
+                ?: (sceneHero(next) ?: next.first()).id
+            var updated = current.copy(
+                props = if (next == current.props) current.props else next,
+                selected = selected, style = patch.style ?: current.style, construction = null,
+                adjustment = animated.takeIf { it.isNotEmpty() }?.let(::SceneAdjustment)
+            )
+            if (revision != null && next.any { it.id == revision.first }) updated = updated.startConstruction(setOf(revision.first))
+            if (mutable.compareAndSet(current, updated)) return true
+        }
+    }
+
+    fun finishSceneAdjustment(expected: SceneAdjustment? = null) = mutable.update {
+        if (expected != null && it.adjustment !== expected) it else it.copy(adjustment = null)
+    }
+
     fun lens(mm: Int) {
         require(mm in listOf(24,50,85))
         mutable.update { it.copy(focal = mm) }
@@ -62,9 +96,12 @@ object LensStageStore {
     fun select(id: Int) = mutable.update { s -> if (s.props.any { it.id == id }) s.copy(selected = id) else s }
     fun edit(id: Int, change: (Prop) -> Prop) = mutable.update { s ->
         if (s.props.none { it.id == id }) return@update s
-        s.copy(props = s.props.map { if (it.id == id) change(it) else it }, selected = id)
+        s.copy(props = s.props.map { if (it.id == id) change(it) else it }, selected = id, adjustment = null)
     }
     fun offset(id: Int, delta: V3) = edit(id) { it.copy(position = it.position + delta) }
+    fun dragInStudio(id: Int, delta: V3) = edit(id) {
+        boundStageProp(it.copy(position = it.position + delta), ground = true)
+    }
     fun scaleBy(id: Int, factor: Float) {
         if (!factor.isFinite() || factor <= 0f) return
         edit(id) {
@@ -110,7 +147,7 @@ object LensStageStore {
         s.copy(props = s.props + prop, selected = prop.id)
     }
     fun stage(entered: Boolean) = mutable.update { s ->
-        s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null, construction = null)
+        s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null, construction = null, adjustment = null)
     }
     fun transition(t: Float) = mutable.update { it.copy(progress = t.coerceIn(0f,1f)) }
     fun move(right: Float, up: Float, forward: Float) = mutable.update {
@@ -136,7 +173,7 @@ object LensStageStore {
     fun resetCamera() = mutable.update {
         it.copy(camera = if (it.fullSet) CameraPreset.WIDE.setup(it.props).camera else Camera(), shot = null)
     }
-    fun triggerFlash() = mutable.update { it.copy(flashSeq = it.flashSeq + 1L, construction = null) }
+    fun triggerFlash() = mutable.update { it.copy(flashSeq = it.flashSeq + 1L, construction = null, adjustment = null) }
     fun setRecording(active: Boolean, elapsedMs: Long = 0L, count: Int = 0) = mutable.update {
         it.copy(recording = active, recordingElapsedMs = elapsedMs, recordingCount = count)
     }
@@ -151,6 +188,6 @@ object LensStageStore {
         s.copy(props = next, selected = next[idx.coerceAtMost(next.lastIndex)].id)
     }
     fun resetSet() = mutable.update { s ->
-        s.copy(props = openingSet, selected = 2, fullSet = false, camera = Camera(), focal = 24, shot = null, construction = null)
+        s.copy(props = openingSet, selected = 2, fullSet = false, camera = Camera(), focal = 24, shot = null, construction = null, adjustment = null)
     }
 }

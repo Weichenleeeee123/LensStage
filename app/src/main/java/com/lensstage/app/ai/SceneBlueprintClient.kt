@@ -81,6 +81,77 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             else assemble(JSONObject(), chosenStyle, script, AiSettings(), {}, "离线预设 · $reason")
         }
 
+    internal suspend fun planPatch(
+        config: AiSettings, script: String, style: Style, props: List<Prop>
+    ): SceneIntent = withContext(Dispatchers.Default) {
+        val llm = config.forLlm()
+        require(llm.key.isNotBlank()) { "此项微调需要在线模型" }
+        val scene = JSONObject().put("style", style.name).put("hero_id", sceneHero(props)?.id ?: JSONObject.NULL)
+        val contents = JSONArray()
+        val lights = JSONArray()
+        fun vector(p: V3) = JSONArray().put(p.x.toDouble()).put(p.y.toDouble()).put(p.z.toDouble())
+        for (prop in props) {
+            val entry = JSONObject().put("id", prop.id).put("name", prop.label).put("position", vector(prop.position))
+                .put("scale", prop.scale.toDouble()).put("yaw", prop.rotation.y.toDouble())
+                .put("role", prop.buildRole.name)
+            val asset = (prop.model as? Model.Stock)?.asset
+            if (asset != null) entry.put("asset", asset.name)
+            val lamp = prop.lamp
+            if (lamp == null) contents.put(entry) else {
+                lights.put(entry.put("gel", lamp.gel.name).put("intensity", lamp.intensity.toDouble()))
+            }
+        }
+        scene.put("props", contents).put("lights", lights)
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", PATCH_PROMPT))
+            .put(JSONObject().put("role", "user").put("content",
+                JSONObject().put("scene", scene).put("instruction", script).toString()))
+        val request = JSONObject().put("model", llm.vision).put("messages", messages).put("max_tokens", 1300)
+            .put("response_format", JSONObject().put("type", "json_object"))
+        val result = withTimeoutOrNull(20_000L) {
+            transport.post(llm, "chat/completions", request).getJSONArray("choices")
+                .getJSONObject(0).getJSONObject("message").getString("content")
+        } ?: error("在线微调超时")
+        decodeScenePatch(result)
+    }
+
+    internal fun decodeScenePatch(raw: String): SceneIntent {
+        val root = JSONObject(stripCodeFence(raw))
+        val patch = root.optJSONObject("scene_patch") ?: root
+        if (patch.optString("action").equals("rebuild", ignoreCase = true)) return SceneIntent.Rebuild
+        require(patch.optString("action").equals("patch", ignoreCase = true)) { "在线模型未返回可用的微调方案" }
+
+        fun entries(key: String, limit: Int): List<JSONObject> {
+            val array = patch.optJSONArray(key) ?: return emptyList()
+            return (0 until minOf(array.length(), limit)).mapNotNull { array.optJSONObject(it) }
+        }
+        val updates = entries("prop_updates", 32).mapNotNull { item ->
+            val id = item.optInt("id", -1)
+            if (id < 0) return@mapNotNull null
+            val delta = runCatching { item.vector("delta_pos") }.getOrDefault(V3())
+            PropUpdate(id, V3(delta.x.coerceIn(-4f, 4f), delta.y.coerceIn(-4f, 4f), delta.z.coerceIn(-4f, 4f)),
+                item.number("scale_mul", 1f, .5f..2f), item.number("delta_yaw", 0f, -180f..180f))
+        }
+        val removeList = patch.optJSONArray("remove_ids") ?: JSONArray()
+        val removals = (0 until minOf(removeList.length(), 32)).map { removeList.optInt(it, -1) }.filter { it >= 0 }.toSet()
+        val additions = entries("add_props", 8).mapNotNull { item ->
+            val asset = enumValue<Asset>(item.optString("asset")) ?: return@mapNotNull null
+            val position = runCatching { item.vector("position") }.getOrNull() ?: return@mapNotNull null
+            stock(0, asset, position, item.number("yaw", 0f, -360f..360f))
+        }
+        val refinement = patch.optString("refine_hero").trim().takeUnless { it.isBlank() || it == "null" }?.take(420)
+        val summary = patch.optString("summary").trim().take(44)
+        return SceneIntent.Patch(ScenePatch(
+            enumValue<Style>(patch.optString("style")), patch.number("light_scale", 1f, .1f..4f),
+            enumValue<Gel>(patch.optString("light_gel")), updates, removals, additions, refinement,
+            if (summary.isBlank()) "已微调片场" else "已微调片场 · $summary"
+        ))
+    }
+
+    private val PATCH_PROMPT = """你是 LensStage 微调导演。输入 JSON 包含当前场景、合法 ID 和用户指令。以当前物件为基础做最小改动。仅当用户明确要换整套布景时返回 {"action":"rebuild"}。
+否则仅输出 {"action":"patch","style":"RAIN|NEON|SUN","light_scale":0.75,"light_gel":"WARM|COOL|WHITE","prop_updates":[{"id":1,"delta_pos":[0,0,-0.8],"scale_mul":1.15,"delta_yaw":15}],"remove_ids":[],"add_props":[{"asset":"GLANCE","position":[1.0,0,1.2],"yaw":-30}],"refine_hero":"可选：仅刻画当前主体的自然语言指令","summary":"一句话概括变更"}。
+只填写需要修改的字段，保留其他物件与既有布景。X 向右，Y 向上，Z 正值向镜头。单位为米及度。演员可用 STANDOFF、GLANCE、REACH、SEATED、KNEEL，道具可用 STREETLAMP、TABLE、ARCH，灯可用 AMBER、CYAN、SOFT。建筑细节变化归入 refine_hero。"""
+
     private fun styleFor(script: String, style: Style) = when {
         listOf("霓虹", "赛博", "餐厅", "百叶").any(script::contains) -> Style.NEON
         listOf("暖阳", "信使", "山城", "落日", "咖啡").any(script::contains) -> Style.SUN

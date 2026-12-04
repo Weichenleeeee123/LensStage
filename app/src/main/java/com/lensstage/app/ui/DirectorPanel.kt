@@ -128,6 +128,7 @@ internal fun DropIn() {
     ) {
         if (!opening) scope.launch {
             LensStageStore.finishConstruction()
+            LensStageStore.finishSceneAdjustment()
             opening = true
             try {
                 error = nav.openStage(STUDIO_ID, style = StageStyle.Full) != OpenStageResult.Allowed
@@ -553,6 +554,7 @@ internal fun StudioBar(onReturn: () -> Unit) {
                     ) {
                         val pressed = android.os.SystemClock.elapsedRealtimeNanos()
                         store.finishConstruction()
+                        store.finishSceneAdjustment()
                         val snap = store.state.value
                         busy = true
                         com.lensstage.app.state.FilmProduction.expose(ctx, snap, pressed) { result ->

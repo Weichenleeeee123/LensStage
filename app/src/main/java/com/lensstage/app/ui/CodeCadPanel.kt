@@ -34,6 +34,9 @@ import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CompileReport
 import com.lensstage.app.domain.Model
+import com.lensstage.app.domain.SceneEdit
+import com.lensstage.app.domain.SceneIntent
+import com.lensstage.app.domain.sceneHero
 import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.VoiceStatus
 import com.lensstage.app.platform.rememberVoiceInputController
@@ -87,21 +90,56 @@ internal fun AiDirectorPanel() {
     fun executeScene(text: String, preset: Style? = null) {
         if (busy || (preset == null && text.isBlank() && refBytes == null)) return
         busy = true
-        scenePhase = if (preset == null) ScenePhase.PLAN else ScenePhase.BUILD
         val trimmed = text.trim()
         val image = refBytes
-        val style = state.style
+        val baseline = store.state.value
+        val config = store.config
         scope.launch {
             try {
-                val res = if (preset == null) {
-                    SceneBlueprintClient().build(ctx, store.config, trimmed, image, style) { phase ->
-                        withContext(Dispatchers.Main.immediate) { scenePhase = phase }
+                val client = SceneBlueprintClient()
+                val intent = if (preset != null || trimmed.isEmpty()) SceneIntent.Rebuild
+                    else SceneEdit.intent(trimmed, baseline.props, baseline.selected)
+                val action = if (intent == SceneIntent.AskOnline) {
+                    statusMsg = "正在规划片场微调…"
+                    client.planPatch(config, trimmed, baseline.style, baseline.props)
+                } else intent
+                when (action) {
+                    SceneIntent.Rebuild -> {
+                        scenePhase = if (preset == null) ScenePhase.PLAN else ScenePhase.BUILD
+                        val res = if (preset == null) {
+                            client.build(ctx, config, trimmed, image, baseline.style) { phase ->
+                                withContext(Dispatchers.Main.immediate) { scenePhase = phase }
+                            }
+                        } else withContext(Dispatchers.Default) { OfflineFilmSets.build(preset) }
+                        store.applyBlueprint(res.props, trimmed, res.style, res.camera)
+                        statusMsg = "${res.source} · ${res.props.size} 件道具已布景"
                     }
-                } else withContext(Dispatchers.Default) { OfflineFilmSets.build(preset) }
-                store.applyBlueprint(res.props, trimmed, res.style, res.camera)
-                statusMsg = "${res.source} · ${res.props.size} 件道具已布景"
+                    is SceneIntent.Patch -> {
+                        val patch = action.value
+                        var refineNote: String? = null
+                        val refinement = patch.refineHero?.let { instruction ->
+                            val hero = sceneHero(baseline.props)
+                            val mesh = hero?.model as? Model.CodeMesh
+                            if (hero == null || mesh == null) {
+                                refineNote = "当前片场缺少可改模主体"
+                                null
+                            } else {
+                                statusMsg = "正在雕琢主体细节…"
+                                val result = CodeCadClient().refine(config, mesh.title, mesh.code, instruction)
+                                if (result.model == mesh) refineNote = result.source
+                                hero.id to result.model
+                            }
+                        }
+                        statusMsg = if (store.applyScenePatch(baseline, patch, refinement)) {
+                            listOfNotNull(patch.summary, refineNote).joinToString(" · ")
+                        } else "片场已更新，请重新提交微调"
+                    }
+                    SceneIntent.AskOnline -> error("微调方案缺失")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                statusMsg = "布景失败: ${e.message ?: "未知错误"}"
+                statusMsg = "片场操作失败 · ${e.message ?: "未知错误"}"
             } finally {
                 scenePhase = null
                 busy = false

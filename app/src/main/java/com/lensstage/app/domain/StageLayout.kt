@@ -22,6 +22,43 @@ internal fun insideStageDeck(prop: Prop): Boolean {
         bounds.min.y >= -.05f && bounds.max.y <= 8f
 }
 
+/** Transforms are constrained by the rotated object's footprint, including offsets from its origin. */
+internal fun boundStageProp(prop: Prop, ground: Boolean = false): Prop {
+    val half = studioDeck.size * .5f
+    val floorMinZ = studioDeck.center.z - half.z
+    val floorMaxZ = studioDeck.center.z + half.z
+    val atOrigin = prop.copy(position = V3())
+    val footprint = propCollisionBounds(atOrigin).reduce(Bounds3::union)
+    val span = footprint.max + footprint.min * -1f
+    val inset = .002f
+    val fit = minOf(1f, (studioDeck.size.x - 4f * inset) / span.x.coerceAtLeast(.001f),
+        (studioDeck.size.z - 4f * inset) / span.z.coerceAtLeast(.001f))
+    val y = when {
+        prop.lamp != null -> prop.position.y.coerceIn(1.8f, 6f)
+        ground -> 0f
+        else -> prop.position.y.coerceIn(0f, 4f)
+    }
+    return prop.copy(scale = prop.scale * fit, position = V3(
+        prop.position.x.coerceIn(-half.x + inset - footprint.min.x * fit, half.x - inset - footprint.max.x * fit),
+        y,
+        prop.position.z.coerceIn(floorMinZ + inset - footprint.min.z * fit, floorMaxZ - inset - footprint.max.z * fit)
+    ))
+}
+
+/** Filters input deltas while retaining the last fraction for release. */
+internal class GestureDeltaFilter(private val response: Float = .66f) {
+    private var remaining = V3()
+
+    fun push(delta: V3): V3 {
+        remaining += delta
+        val applied = remaining * response
+        remaining = remaining * (1f - response)
+        return applied
+    }
+
+    fun drain(): V3 = remaining.also { remaining = V3() }
+}
+
 internal fun fitHero(model: Model.CodeMesh, requested: V3, yaw: Float, maxWidth: Float, maxDepth: Float, slot: HeroSlot): Prop {
     val hero = Prop(0, model, V3(), V3(y = yaw), buildRole = BuildRole.HERO)
     val b = propBounds(hero)

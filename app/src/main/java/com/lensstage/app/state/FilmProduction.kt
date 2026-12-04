@@ -252,7 +252,7 @@ internal object FilmProduction {
                         guide,d.getDouble("millis"),still,d.getString("source"),motion,
                         d.optBoolean("aspectScope", false), vp, vs)
                     shotSeq.accumulateAndGet(restored.number, ::maxOf)
-                    LensStageStore.publish(restored)
+                    LensStageStore.publish(restored, notify = false)
                 }
             }.onFailure { Log.w("LensStageBoard","Unreadable shot metadata: ${file.name}") }
         }

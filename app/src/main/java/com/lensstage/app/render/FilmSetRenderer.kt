@@ -1,8 +1,6 @@
 package com.lensstage.app.render
 
-import android.content.res.AssetManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RadialGradient
@@ -20,6 +18,7 @@ import com.pico.spatial.core.ecs.resource.*
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Transform
+import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import kotlinx.coroutines.delay
 
@@ -28,7 +27,7 @@ private fun V3.vector() = Vector3(x, y, z)
 private fun V3.angles() = EulerAngles(x, y, z)
 
 /** Each container owns its ECS resources; stageSet is isolated from stageGuides for Viewfinder capture. */
-internal class FilmSetRenderer(private val studio: Boolean, private val assets: AssetManager) : AutoCloseable {
+internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     val root = Entity()
     private val viewYaw = Entity().also { root.addChild(it) }
     private val world = Entity().also { viewYaw.addChild(it) }
@@ -47,10 +46,17 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     private val propMeshes = mutableMapOf<Int, MutableList<MeshResource>>()
     private val buildNodes = mutableMapOf<Int, List<BuildNode>>()
     private var renderedConstruction: BuildPlayback? = null
+    private var renderedAdjustment: SceneAdjustment? = null
+    private var adjustmentProgress = 0f
     private val lights = mutableMapOf<Int, SpotLightComponent>()
     private val lampGuides = mutableMapOf<Int, LampGuide>()
 
     private val skyTextures = mutableMapOf<Style, TextureResource>()
+    private val deckMaterials = mutableMapOf<Style, PhysicallyBasedMaterial>()
+    private lateinit var deckTop: Entity
+    private lateinit var deckTopMesh: MeshResource
+    private lateinit var fillLight: DirectionalLightComponent
+    private var appliedDeckStyle: Style? = null
     private var skyMaterial: UnlitMaterial? = null
     private var appliedSkyStyle: Style? = null
     private var appliedSkyFade: Float = -1f
@@ -101,14 +107,16 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         finder?.setFlash(alpha)
     }
 
-    fun tableDelta(delta: Vector3): V3 {
+    fun stageDelta(delta: Vector3): V3 {
         // Subtraction removes the window origin; inverse scale and tabletop tilt both apply.
-        val local = world.convertPositionFrom(delta, root) - world.convertPositionFrom(Vector3(0f), root)
+        val base = if (studio) null else root
+        val local = world.convertPositionFrom(delta, base) - world.convertPositionFrom(Vector3(0f), base)
         return V3(local.x, local.y, local.z)
     }
 
     suspend fun transition(returning: Boolean) {
         LensStageStore.finishConstruction()
+        LensStageStore.finishSceneAdjustment()
         val snapshot = LensStageStore.state.value
         sync(snapshot)
         val camera = snapshot.camera
@@ -145,16 +153,26 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         root.setName(if (studio) "LensStage studio" else "LensStage miniature")
         deckNode = box(stageSet, studioDeck.center, studioDeck.size, studioDeck.shade)
         if (studio) studioSurfaces.drop(1).forEach { box(stageSet, it.center, it.size, it.shade) }
+        deckTop = Entity().also { stageSet.addChild(it); it.setName("LensStage finished deck") }
+        deckTopMesh = own(MeshResource.createWithMeshModel(
+            MeshModel(
+                listOf(Vector3(-.5f, 0f, -.5f), Vector3(-.5f, 0f, .5f), Vector3(.5f, 0f, .5f), Vector3(.5f, 0f, -.5f)),
+                listOf(0, 1, 2, 0, 2, 3), List(4) { Vector3(0f, 1f, 0f) },
+                uv0 = listOf(Vector2(0f, 0f), Vector2(0f, 3f), Vector2(3.5f, 3f), Vector2(3.5f, 0f))
+            ), BoundingBox(Vector3(0f), Vector3(.5f, .001f, .5f)), "lensstage_deck_top"
+        ))
+        deckTop.components.set(DynamicShadowComponent(false, true))
         val fill = Entity()
         stageSet.addChild(fill)
         fill.pose.setEulerAngles(EulerAngles(-48f, -28f, 0f))
-        fill.components.set(DirectionalLightComponent(Color4(.93f, .95f, 1f, 1f), 550f, false))
+        fillLight = DirectionalLightComponent(Color4.WHITE, 550f, false)
+        fill.components.set(fillLight)
 
         if (studio) {
             val skyDome = Entity()
             skyDome.setName("LensStage skydome")
             viewYaw.addChild(skyDome)
-            val skyMesh = own(MeshResource.createSphere(38f))
+            val skyMesh = panoramicDome(38f)
             val skyMat = own(UnlitMaterial.create()).apply {
                 setCullingMode(MaterialCullingMode.NONE)
                 setApplyToneMapping(false)
@@ -232,6 +250,8 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         visibleDeck = deck
         deckNode.pose.setPosition(deck.center.vector())
         deckNode.pose.setScaleVector(deck.size.vector())
+        deckTop.pose.setPosition(Vector3(deck.center.x, .0008f, deck.center.z))
+        deckTop.pose.setScaleVector(Vector3(deck.size.x, 1f, deck.size.z))
         val left = deck.center.x - deck.size.x / 2f
         val right = deck.center.x + deck.size.x / 2f
         val back = deck.center.z - deck.size.z / 2f
@@ -472,20 +492,91 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         selectionCenterDot?.enabled = elevated
     }
 
+    private fun panoramicDome(radius: Float): MeshResource {
+        // Lay out longitude on U and zenith-to-nadir latitude on V, independently of SPR's stock primitive UVs.
+        val rings = 32
+        val meridians = 64
+        val vertices = ArrayList<Vector3>((rings + 1) * (meridians + 1))
+        val uv = ArrayList<Vector2>((rings + 1) * (meridians + 1))
+        val indices = ArrayList<Int>(rings * meridians * 6)
+        for (row in 0..rings) {
+            val v = row.toFloat() / rings
+            val latitude = (.5 - v) * kotlin.math.PI
+            val ringRadius = radius * kotlin.math.cos(latitude).toFloat()
+            val y = radius * kotlin.math.sin(latitude).toFloat()
+            for (column in 0..meridians) {
+                val u = column.toFloat() / meridians
+                val longitude = u * (2 * kotlin.math.PI)
+                vertices += Vector3(
+                    ringRadius * kotlin.math.sin(longitude).toFloat(),
+                    y,
+                    -ringRadius * kotlin.math.cos(longitude).toFloat()
+                )
+                uv += Vector2(u, v)
+                if (row == rings || column == meridians) continue
+                val i = row * (meridians + 1) + column
+                val next = i + meridians + 1
+                if (row != 0) indices.addAll(listOf(i, next, i + 1))
+                if (row != rings - 1) indices.addAll(listOf(i + 1, next, next + 1))
+            }
+        }
+        return own(MeshResource.createWithMeshModel(
+            MeshModel(vertices, indices, uv0 = uv),
+            BoundingBox(Vector3(0f), Vector3(radius)), "lensstage_equirectangular_dome"
+        ))
+    }
+
+    private fun texture(pixels: IntArray, width: Int, height: Int, name: String, linear: Boolean = false): TextureResource {
+        val bmp = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+        return try {
+            own(TextureResource.create(bmp, TextureCreateOption().apply {
+                this.name = name
+                colorSpace = if (linear) TextureColorSpace.RAW else TextureColorSpace.SRGB
+            }))
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private fun applyStudioFinish(style: Style) {
+        if (style == appliedDeckStyle) return
+        val mat = deckMaterials.getOrPut(style) {
+            val pixels = StudioTextures.floor(style)
+            val size = StudioTextures.FLOOR_SIZE
+            val tint = texture(pixels.color, size, size, "${style.folder}_deck_albedo")
+            val roughness = texture(pixels.roughness, size, size, "${style.folder}_deck_roughness", linear = true)
+            val sampler = MaterialTextureSampler().apply {
+                sWrapMode = SamplerWrapMode.REPEAT
+                tWrapMode = SamplerWrapMode.REPEAT
+            }
+            own(PhysicallyBasedMaterial.create()).apply {
+                setBaseColor(Color4.WHITE)
+                setRoughness(1f)
+                setMetallic(if (style == Style.SUN) 0f else .04f)
+                setBaseColorTextureParameter(MaterialTextureParameter(tint, sampler))
+                setRoughnessTextureParameter(MaterialTextureParameter(roughness, sampler))
+                stabilizeHighlights()
+            }
+        }
+        deckTop.components.set(ModelComponent(deckTopMesh, mat))
+        val fill = studioFill(style)
+        fillLight.color = Color4(fill.rgb.x, fill.rgb.y, fill.rgb.z, 1f)
+        fillLight.intensity = fill.lux
+        appliedDeckStyle = style
+    }
+
     private fun applySky(style: Style, fade: Float) {
         val mat = skyMaterial ?: return
         val clamped = fade.coerceIn(0f, 1f)
         if (appliedSkyStyle != style) {
             val tex = skyTextures.getOrPut(style) {
-                val bmp = assets.open("sky/${style.folder}.jpg").use(BitmapFactory::decodeStream)
-                checkNotNull(bmp) { "Missing skydome asset for ${style.folder}" }
-                try {
-                    own(TextureResource.create(bmp))
-                } finally {
-                    bmp.recycle()
-                }
+                texture(StudioTextures.sky(style), StudioTextures.SKY_WIDTH, StudioTextures.SKY_HEIGHT, "${style.folder}_panorama")
             }
-            mat.setBaseColorTextureParameter(MaterialTextureParameter(tex))
+            val sampler = MaterialTextureSampler().apply {
+                sWrapMode = SamplerWrapMode.REPEAT
+                tWrapMode = SamplerWrapMode.CLAMP_TO_EDGE
+            }
+            mat.setBaseColorTextureParameter(MaterialTextureParameter(tex, sampler))
             appliedSkyStyle = style
             appliedSkyFade = -1f
         }
@@ -502,6 +593,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         finder?.setAspectScope(state.aspectScope)
 
         val t = if (studio) state.progress else 0f
+        applyStudioFinish(state.style)
         if (studio) applySky(state.style, t)
         if (previous?.props !== state.props || previous?.fullSet != state.fullSet) {
             fittedDeck = state.miniatureDeck
@@ -579,11 +671,60 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
             }
         }
         syncConstruction(state, scale)
+        applySceneAdjustment(state, scale)
         if (previous?.selected != state.selected || previous?.props !== state.props) {
             syncSelectionGuide(state)
         }
         previous = state
         lastScale = scale
+    }
+
+    fun advanceSceneAdjustment(state: SetState, progress: Float) {
+        applySceneAdjustment(state, lastScale, progress)
+    }
+
+    private fun applySceneAdjustment(state: SetState, scale: Float, progress: Float? = null) {
+        val active = state.adjustment
+        val stale = renderedAdjustment
+        if (active == null && stale == null) return
+        val changed = active !== stale
+        if (changed) adjustmentProgress = 0f
+        if (progress != null) adjustmentProgress = progress
+        if (!changed && progress == null && previous?.props === state.props && lastScale == scale) return
+
+        val touched = active?.before.orEmpty().keys + stale?.before.orEmpty().keys
+        val eased = easeBuild(adjustmentProgress)
+        for (prop in state.props) {
+            if (prop.id !in touched) continue
+            val node = objects[prop.id] ?: continue
+            val old = active?.before?.get(prop.id)
+            val rp = if (old == null || eased >= 1f) prop else {
+                val shortYaw = SliderMath.normalizeYaw(prop.rotation.y - old.rotation.y)
+                prop.copy(
+                    position = old.position * (1f - eased) + prop.position * eased,
+                    rotation = (old.rotation * (1f - eased) + prop.rotation * eased).copy(y = old.rotation.y + shortYaw * eased),
+                    scale = old.scale + (prop.scale - old.scale) * eased,
+                    lamp = prop.lamp?.let { lamp ->
+                        val intensity = old.lamp?.intensity ?: lamp.intensity
+                        lamp.copy(intensity = intensity + (lamp.intensity - intensity) * eased)
+                    }
+                )
+            }
+            node.pose.setPosition(rp.position.vector())
+            node.pose.setEulerAngles(rp.rotation.angles())
+            node.pose.setScaleVector(Vector3(rp.scale))
+            val lamp = rp.lamp
+            if (lamp != null) {
+                val rgb = old?.lamp?.gel?.rgb?.let { it * (1f - eased) + lamp.gel.rgb * eased } ?: lamp.gel.rgb
+                lights[prop.id]?.let {
+                    it.color = Color4(rgb.x, rgb.y, rgb.z, 1f)
+                    it.intensity = lamp.intensity * scale * scale
+                }
+                syncLampGuide(rp, tint = rgb)
+            }
+            if (rp.id == state.selected) selectionRoot?.pose?.setPosition(Vector3(rp.position.x, 0f, rp.position.z))
+        }
+        renderedAdjustment = active
     }
 
     fun advanceConstruction(state: SetState, elapsed: Float) {
@@ -705,14 +846,14 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         return LampGuide(guideRoot, discMat, beam, beamMat)
     }
 
-    private fun syncLampGuide(prop: Prop, gain: Float = 1f) {
+    private fun syncLampGuide(prop: Prop, gain: Float = 1f, tint: V3? = null) {
         val settings = prop.lamp ?: return
         val guide = lampGuides.getOrPut(prop.id) { createLampGuide(prop) }
         guide.root.pose.setPosition(prop.position.vector())
         guide.root.pose.setEulerAngles(prop.rotation.angles())
         guide.root.pose.setScaleVector(Vector3(prop.scale))
 
-        val rgb = settings.gel.rgb
+        val rgb = tint ?: settings.gel.rgb
         val intensity = settings.intensity * gain
         val power = (intensity / 15000f).coerceIn(0f, 1f)
         val discGain = if (intensity <= 10f) 0.22f else 0.62f + 0.38f * power
@@ -756,9 +897,15 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
             buildNodes[prop.id] = listOf(BuildNode(growingRoot, pivot, 0))
         }
         fun prepare(entity: Entity) {
-            if (entity.components.get<ModelComponent>() != null) {
+            entity.components.get<ModelComponent>()?.let { component ->
+                if ((prop.model as? Model.Stock)?.asset?.family == Family.ACTOR) {
+                    component.materials.filterIsInstance<PhysicallyBasedMaterial>().forEach {
+                        it.setRoughness(.62f)
+                        it.stabilizeHighlights()
+                    }
+                }
                 entity.components.set(DynamicShadowComponent(true, true))
-                if (!studio) {
+                if (!studio || prop.buildRole != BuildRole.SHELL) {
                     entity.setName(name)
                     entity.createCollisionShapes(false)
                     entity.components.set(InteractableComponent())
@@ -890,9 +1037,17 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         return materials.getOrPut(key) {
             own(PhysicallyBasedMaterial.create()).apply {
                 setBaseColor(Color4(r, g, b, 1f))
-                setRoughness(.84f)
+                val finish = surfaceFinish(r, g, b)
+                setRoughness(finish.roughness)
+                setMetallic(finish.metallic)
+                stabilizeHighlights()
             }
         }
+    }
+
+    private fun PhysicallyBasedMaterial.stabilizeHighlights() {
+        setSpecularAntiAliasingThreshold(.15f)
+        setSpecularAntiAliasingVariance(.18f)
     }
 
     private fun <T : Resource> own(value: T): T = value.also { resources.add(it); it.toGlobal() }

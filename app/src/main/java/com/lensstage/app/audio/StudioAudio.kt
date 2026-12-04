@@ -21,7 +21,8 @@ enum class SoundCue(val fileName: String) {
     REC_START("rec_start.wav"),
     REC_STOP("rec_stop.wav"),
     BUILD_RISE("build_rise.wav"),
-    BUILD_LAND("build_land.wav")
+    BUILD_LAND("build_land.wav"),
+    PROP_SETTLE("prop_settle.wav")
 }
 
 /** Pure-Kotlin zero-dependency DSP synthesizer generating 16-bit mono 22050 Hz RIFF WAV clips. */
@@ -36,6 +37,7 @@ internal object SoundSynth {
             SoundCue.REC_STOP -> synthPip(1174.66, 659.25)
             SoundCue.BUILD_RISE -> synthBuild(rising = true)
             SoundCue.BUILD_LAND -> synthBuild(rising = false)
+            SoundCue.PROP_SETTLE -> synthBuild(rising = false, level = .38)
         }
         return encodeWav(pcm, SAMPLE_RATE)
     }
@@ -95,7 +97,7 @@ internal object SoundSynth {
         return out
     }
 
-    private fun synthBuild(rising: Boolean): ShortArray {
+    private fun synthBuild(rising: Boolean, level: Double = 1.0): ShortArray {
         val seconds = if (rising) .32 else .16
         val duration = (SAMPLE_RATE * seconds).toInt()
         return ShortArray(duration) { i ->
@@ -105,7 +107,7 @@ internal object SoundSynth {
             val body = sin(2 * PI * sweep) * .32 + sin(2 * PI * sweep * 2.71) * .12
             val envelope = if (rising) sin(PI * fraction) * exp(-fraction * .6) else
                 (1 - exp(-fraction * 40)) * exp(-fraction * 5.5)
-            (body * envelope * 32767).toInt().toShort()
+            (body * envelope * level * 32767).toInt().toShort()
         }
     }
 
@@ -191,7 +193,7 @@ object StudioAudio {
 
     fun play(ctx: Context, cue: SoundCue, anchor: Entity? = null) {
         val appCtx = ctx.applicationContext
-        if (cue == SoundCue.BUILD_RISE || cue == SoundCue.BUILD_LAND) {
+        if (cue == SoundCue.BUILD_RISE || cue == SoundCue.BUILD_LAND || cue == SoundCue.PROP_SETTLE) {
             val audio = appCtx.getSystemService(AudioManager::class.java)
             if (audio != null && (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
                     audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0)) return

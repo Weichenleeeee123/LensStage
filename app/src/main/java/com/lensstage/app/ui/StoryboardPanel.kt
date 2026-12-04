@@ -12,6 +12,7 @@ import android.view.TextureView
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -35,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -57,6 +60,7 @@ import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.graphics.SpatialHoverStyle
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -436,8 +440,31 @@ fun StoryboardPanel(slot: Int) {
         }
     }
 
+    val arrival = state.shotArrivals[slot]
+    var lastPulsed by remember(slot) { mutableStateOf<String?>(null) }
+    var pulseTarget by remember(slot) { mutableFloatStateOf(0f) }
+    val pulse by animateFloatAsState(pulseTarget, tween(if (pulseTarget > 0f) 75 else 525), label = "shot-arrival")
+    LaunchedEffect(arrival?.id) {
+        if (arrival == null || lastPulsed == arrival.id || System.nanoTime() - arrival.atNanos > 2_000_000_000L) {
+            pulseTarget = 0f
+            return@LaunchedEffect
+        }
+        lastPulsed = arrival.id
+        pulseTarget = 1f
+        delay(75)
+        pulseTarget = 0f
+    }
+
     Column(
-        Modifier.fillMaxSize().glassPanel(22.dp).padding(16.dp),
+        Modifier.fillMaxSize().glassPanel(22.dp).drawWithContent {
+            drawContent()
+            if (pulse > .01f) {
+                drawRoundRect(GlassMint.copy(alpha = pulse * .13f), cornerRadius = CornerRadius(22.dp.toPx()),
+                    style = Stroke(5.dp.toPx()))
+                drawRoundRect(GlassMint.copy(alpha = pulse * .72f), cornerRadius = CornerRadius(22.dp.toPx()),
+                    style = Stroke(1.5.dp.toPx()))
+            }
+        }.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (frame == null) {
