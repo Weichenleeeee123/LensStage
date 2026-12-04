@@ -493,7 +493,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     }
 
     private fun panoramicDome(radius: Float): MeshResource {
-        // Lay out longitude on U and zenith-to-nadir latitude on V, independently of SPR's stock primitive UVs.
+        // The bitmap starts at the zenith; SPR samples the bitmap from the bottom at V = 0.
         val rings = 32
         val meridians = 64
         val vertices = ArrayList<Vector3>((rings + 1) * (meridians + 1))
@@ -512,7 +512,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
                     y,
                     -ringRadius * kotlin.math.cos(longitude).toFloat()
                 )
-                uv += Vector2(u, v)
+                uv += Vector2(u, 1f - v)
                 if (row == rings || column == meridians) continue
                 val i = row * (meridians + 1) + column
                 val next = i + meridians + 1
