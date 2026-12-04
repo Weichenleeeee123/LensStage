@@ -42,7 +42,9 @@ class MeshPart(
     val indices: IntArray,
     val shade: Float = .82f,
     val color: V3? = null,
-    val emissive: Float = 0f
+    val emissive: Float = 0f,
+    val buildTier: Int = if (emissive > .5f) BUILD_LAST_TIER else 0,
+    val pivotY: Float = (1 until positions.size step 3).minOfOrNull { positions[it] } ?: 0f
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -50,6 +52,7 @@ class MeshPart(
         return shade == other.shade &&
             color == other.color &&
             emissive == other.emissive &&
+            buildTier == other.buildTier && pivotY == other.pivotY &&
             positions.contentEquals(other.positions) &&
             normals.contentEquals(other.normals) &&
             indices.contentEquals(other.indices)
@@ -62,6 +65,8 @@ class MeshPart(
         result = 31 * result + shade.hashCode()
         result = 31 * result + (color?.hashCode() ?: 0)
         result = 31 * result + emissive.hashCode()
+        result = 31 * result + buildTier
+        result = 31 * result + pivotY.hashCode()
         return result
     }
 }

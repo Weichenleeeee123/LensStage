@@ -14,7 +14,9 @@ data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
                     val recording: Boolean = false, val recordingElapsedMs: Long = 0L,
                     val recordingCount: Int = 0, val flashSeq: Long = 0L,
                     val viewfinderVisible: Boolean = true, val aspectScope: Boolean = false,
-                    val onlineReady: Boolean = false, val fullSet: Boolean = false) {
+                    val onlineReady: Boolean = false, val fullSet: Boolean = false,
+                    val buildGeneration: Int = 0, val construction: BuildPlayback? = null,
+                    val buildSoundEnabled: Boolean = true) {
     val subject get() = props.first { it.id == selected }
     val miniatureDeck by lazy { tableDeck(props, fullSet) }
     val miniatureScale by lazy { tableScale(props, miniatureDeck) }
@@ -47,8 +49,10 @@ object LensStageStore {
         val start = s.props.maxOf { it.id }+1
         val next = props.mapIndexed { i,p -> p.copy(id=start+i) }
         val camera = setup ?: CameraPreset.WIDE.setup(next)
-        s.copy(props = next, selected = next.first().id, script = script, style = style ?: s.style, fullSet = true,
+        s.copy(props = next, selected = (next.firstOrNull { it.buildRole == BuildRole.HERO } ?: next.first()).id,
+            script = script, style = style ?: s.style, fullSet = true,
             camera = camera.camera, focal = camera.focal, shot = null)
+            .startConstruction(next.mapTo(mutableSetOf()) { it.id }, fullSet = true)
     }
     fun lens(mm: Int) {
         require(mm in listOf(24,50,85))
@@ -79,15 +83,34 @@ object LensStageStore {
         val position = freePropPosition(model, s.props)
             ?: throw IllegalStateException("当前片场没有足够空位放置「${model.title}」")
         val prop = Prop(s.props.maxOf { it.id } + 1, model, position)
-        s.copy(props = s.props + prop, selected = prop.id)
+        s.copy(props = s.props + prop, selected = prop.id).startConstruction(setOf(prop.id))
     }
-    fun replaceModel(id: Int, model: Model.CodeMesh) = edit(id) { it.copy(model = model) }
+    fun replaceModel(id: Int, model: Model.CodeMesh) = mutable.update { s ->
+        val original = s.props.firstOrNull { it.id == id } ?: return@update s
+        if (original.model == model) return@update s
+        s.copy(props = s.props.map { if (it.id == id) it.copy(model = model) else it }, selected = id)
+            .startConstruction(setOf(id))
+    }
+
+    private fun SetState.startConstruction(ids: Set<Int>, fullSet: Boolean = false): SetState {
+        val generation = buildGeneration + 1
+        return copy(buildGeneration = generation, construction = BuildPlayback(generation, ids, fullSet))
+    }
+
+    fun advanceConstruction(generation: Int, elapsed: Float) = mutable.update { s ->
+        val build = s.construction?.takeIf { it.generation == generation } ?: return@update s
+        if (!elapsed.isFinite() || elapsed <= build.elapsed) return@update s
+        s.copy(construction = build.copy(elapsed = elapsed).takeIf { elapsed < it.duration })
+    }
+
+    fun finishConstruction() = mutable.update { if (it.construction == null) it else it.copy(construction = null) }
+    fun buildSound(enabled: Boolean) = mutable.update { it.copy(buildSoundEnabled = enabled) }
     private fun append(make: (Int) -> Prop) = mutable.update { s ->
         val prop = make(s.props.maxOf { it.id } + 1)
         s.copy(props = s.props + prop, selected = prop.id)
     }
     fun stage(entered: Boolean) = mutable.update { s ->
-        s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null)
+        s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null, construction = null)
     }
     fun transition(t: Float) = mutable.update { it.copy(progress = t.coerceIn(0f,1f)) }
     fun move(right: Float, up: Float, forward: Float) = mutable.update {
@@ -113,7 +136,7 @@ object LensStageStore {
     fun resetCamera() = mutable.update {
         it.copy(camera = if (it.fullSet) CameraPreset.WIDE.setup(it.props).camera else Camera(), shot = null)
     }
-    fun triggerFlash() = mutable.update { it.copy(flashSeq = it.flashSeq + 1L) }
+    fun triggerFlash() = mutable.update { it.copy(flashSeq = it.flashSeq + 1L, construction = null) }
     fun setRecording(active: Boolean, elapsedMs: Long = 0L, count: Int = 0) = mutable.update {
         it.copy(recording = active, recordingElapsedMs = elapsedMs, recordingCount = count)
     }
@@ -128,6 +151,6 @@ object LensStageStore {
         s.copy(props = next, selected = next[idx.coerceAtMost(next.lastIndex)].id)
     }
     fun resetSet() = mutable.update { s ->
-        s.copy(props = openingSet, selected = 2, fullSet = false, camera = Camera(), focal = 24, shot = null)
+        s.copy(props = openingSet, selected = 2, fullSet = false, camera = Camera(), focal = 24, shot = null, construction = null)
     }
 }

@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 internal class RawGeometry(
@@ -772,7 +773,44 @@ internal class MeshCollector(
         val idx = mutableListOf<Int>()
     }
 
-    private data class Emission(val batch: Batch, val start: Int, val end: Int, var part: MeshIntegrityValidator.Part)
+    private data class Emission(
+        val batch: Batch,
+        val start: Int,
+        val end: Int,
+        val firstIndex: Int,
+        val lastIndex: Int,
+        var part: MeshIntegrityValidator.Part
+    )
+
+    private class BuildBatch(val material: Batch, var tier: Int) {
+        val pieces = mutableListOf<Emission>()
+        var vertices = 0
+            private set
+
+        fun add(piece: Emission) {
+            pieces += piece
+            vertices += (piece.end - piece.start) / 3
+        }
+
+        fun makePart(): MeshPart {
+            val positions = FloatArray(vertices * 3)
+            val normals = FloatArray(positions.size)
+            val indices = IntArray(pieces.sumOf { it.lastIndex - it.firstIndex })
+            var nextVertex = 0
+            var nextIndex = 0
+            for (piece in pieces) {
+                val source = piece.batch
+                val base = nextVertex / 3 - piece.start / 3
+                for (i in piece.start until piece.end) {
+                    positions[nextVertex] = source.pos[i]
+                    normals[nextVertex++] = source.norm[i]
+                }
+                for (i in piece.firstIndex until piece.lastIndex) indices[nextIndex++] = source.idx[i] + base
+            }
+            return MeshPart(positions, normals, indices, material.shade, material.color, material.emissive, tier,
+                pieces.minOf { it.part.bounds.min.y })
+        }
+    }
 
     private val batches = linkedMapOf<MatKey, Batch>()
     private val emissions = mutableListOf<Emission>()
@@ -843,6 +881,7 @@ internal class MeshCollector(
             i += 3
         }
 
+        val firstIndex = batch.idx.size
         var t = 0
         while (t < geo.indices.size) {
             val a = base + geo.indices[t]
@@ -857,7 +896,7 @@ internal class MeshCollector(
         }
 
         val part = MeshIntegrityValidator.Part(bounds.build(), floating, line)
-        emissions += Emission(batch, base * 3, batch.pos.size, part)
+        emissions += Emission(batch, base * 3, batch.pos.size, firstIndex, batch.idx.size, part)
         totalVertices += vCount
         totalTriangles += tCount
     }
@@ -870,17 +909,42 @@ internal class MeshCollector(
             ?: emissions.minOf { it.part.bounds.min.y }
         moveY(0, -minY)
         MeshIntegrityValidator.validate(emissions.map { it.part })
-        val parts = batches.values.map { batch ->
-            MeshPart(
-                positions = batch.pos.toFloatArray(),
-                normals = batch.norm.toFloatArray(),
-                indices = batch.idx.toIntArray(),
-                shade = batch.shade,
-                color = batch.color,
-                emissive = batch.emissive
-            )
+        val bottom = emissions.minOf { it.part.bounds.min.y }
+        val highestBase = emissions.filter { it.batch.emissive <= .5f }.maxOfOrNull { it.part.bounds.min.y } ?: bottom
+        val span = (highestBase - bottom).coerceAtLeast(.001f)
+        val grouped = linkedMapOf<Pair<Batch, Int>, BuildBatch>()
+        for (piece in emissions) {
+            val tier = if (piece.batch.emissive > .5f) BUILD_LAST_TIER else {
+                (((piece.part.bounds.min.y - bottom) / span) * (BUILD_LAST_TIER - 1)).roundToInt().coerceIn(0, BUILD_LAST_TIER - 1)
+            }
+            grouped.getOrPut(piece.batch to tier) { BuildBatch(piece.batch, tier) }.add(piece)
         }
+        val buildBatches = grouped.values.toMutableList()
+        while (buildBatches.size > MAX_BUILD_BATCHES) {
+            // Preserve the largest surfaces. Small accents share the closest existing material and reveal tier.
+            val emissiveCount = buildBatches.count { it.tier == BUILD_LAST_TIER }
+            val regularCount = buildBatches.size - emissiveCount
+            val spare = buildBatches.asSequence()
+                .filter { if (it.tier == BUILD_LAST_TIER) emissiveCount > 1 else regularCount > 1 }
+                .minBy { it.vertices }
+            buildBatches.remove(spare)
+            val neighbor = buildBatches.asSequence()
+                .filter { (it.tier == BUILD_LAST_TIER) == (spare.tier == BUILD_LAST_TIER) }
+                .minBy { groupingCost(spare, it) }
+            spare.pieces.forEach(neighbor::add)
+            neighbor.tier = minOf(neighbor.tier, spare.tier)
+        }
+        val parts = buildBatches.map(BuildBatch::makePart)
         val millis = (System.nanoTime() - startNanos) / 1_000_000.0
         return CompileReport(parts, totalVertices, totalTriangles, millis, emissions.map { it.part.bounds })
     }
+
+    private fun groupingCost(a: BuildBatch, b: BuildBatch): Float {
+        val first = a.material.color ?: V3(a.material.shade, a.material.shade, a.material.shade)
+        val second = b.material.color ?: V3(b.material.shade, b.material.shade, b.material.shade)
+        val delta = first + second * -1f
+        return abs(a.tier - b.tier) * .42f + delta.x * delta.x + delta.y * delta.y + delta.z * delta.z +
+            abs(a.material.emissive - b.material.emissive)
+    }
+
 }

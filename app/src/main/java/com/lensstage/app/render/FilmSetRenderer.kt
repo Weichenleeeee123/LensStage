@@ -45,6 +45,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     private val objects = mutableMapOf<Int, Entity>()
     private val propModels = mutableMapOf<Int, Model>()
     private val propMeshes = mutableMapOf<Int, MutableList<MeshResource>>()
+    private val buildNodes = mutableMapOf<Int, List<BuildNode>>()
     private val lights = mutableMapOf<Int, SpotLightComponent>()
     private val lampGuides = mutableMapOf<Int, LampGuide>()
 
@@ -77,6 +78,8 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     private var animating = false
     private var finder: Viewfinder? = null
 
+    private data class BuildNode(val entity: Entity, val pivotY: Float, val tier: Int)
+
     private data class LampGuide(
         val root: Entity,
         val discMat: UnlitMaterial,
@@ -102,7 +105,9 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     }
 
     suspend fun transition(returning: Boolean) {
+        LensStageStore.finishConstruction()
         val snapshot = LensStageStore.state.value
+        sync(snapshot)
         val camera = snapshot.camera
         val table = Transform(Vector3(0f, -.38f, -1.35f), EulerAngles(15f, -9f, 0f), Vector3(snapshot.miniatureScale))
         val stage = Transform((camera.position * -1f).vector(), EulerAngles(0f, 0f, 0f), Vector3(1f))
@@ -570,11 +575,37 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
                 light.shadowClippingPlaneType = ShadowClippingPlaneType.Fixed(SPOT_NEAR * scale, SPOT_RANGE * scale)
             }
         }
+        syncConstruction(state, scale)
         if (previous?.selected != state.selected || previous?.props !== state.props) {
             syncSelectionGuide(state)
         }
         previous = state
         lastScale = scale
+    }
+
+    private fun syncConstruction(state: SetState, worldScale: Float) {
+        val active = state.construction
+        val last = previous?.construction
+        if (active == null && last == null) return
+        if (active == last && previous?.props === state.props && lastScale == worldScale) return
+        val touched = active?.ids.orEmpty() + last?.ids.orEmpty()
+        for (prop in state.props) {
+            if (prop.id !in touched) continue
+            val playback = active?.takeIf { prop.id in it.ids }
+            val lamp = prop.lamp
+            if (lamp != null) {
+                val gain = playback?.let(::buildLightGain) ?: 1f
+                lights[prop.id]?.intensity = lamp.intensity * worldScale * worldScale * gain
+                syncLampGuide(prop, gain)
+            } else {
+                for ((entity, pivot, tier) in buildNodes[prop.id].orEmpty()) {
+                    val growth = playback?.let { buildGrowth(it, prop.buildRole, tier) } ?: BuildGrowth(1f, 1f, true)
+                    entity.pose.setPosition(Vector3(0f, growth.offsetY(pivot), 0f))
+                    entity.pose.setScaleVector(Vector3(growth.scaleXZ, growth.scaleY, growth.scaleXZ))
+                    entity.enabled = growth.visible
+                }
+            }
+        }
     }
 
     private fun ensureBeamTexture(): TextureResource {
@@ -657,7 +688,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         return LampGuide(guideRoot, discMat, beam, beamMat)
     }
 
-    private fun syncLampGuide(prop: Prop) {
+    private fun syncLampGuide(prop: Prop, gain: Float = 1f) {
         val settings = prop.lamp ?: return
         val guide = lampGuides.getOrPut(prop.id) { createLampGuide(prop) }
         guide.root.pose.setPosition(prop.position.vector())
@@ -665,17 +696,18 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         guide.root.pose.setScaleVector(Vector3(prop.scale))
 
         val rgb = settings.gel.rgb
-        val power = (settings.intensity / 15000f).coerceIn(0f, 1f)
-        val discGain = if (settings.intensity <= 10f) 0.22f else 0.62f + 0.38f * power
+        val intensity = settings.intensity * gain
+        val power = (intensity / 15000f).coerceIn(0f, 1f)
+        val discGain = if (intensity <= 10f) 0.22f else 0.62f + 0.38f * power
         val dr = (rgb.x + (1f - rgb.x) * 0.35f) * discGain
         val dg = (rgb.y + (1f - rgb.y) * 0.35f) * discGain
         val db = (rgb.z + (1f - rgb.z) * 0.35f) * discGain
         guide.discMat.setBaseColor(Color4(dr, dg, db, 1f))
 
-        val lit = settings.intensity > 10f
+        val lit = intensity > 10f
         guide.beamEntity.enabled = lit
         if (lit) {
-            val alpha = 0.20f + 0.12f * power
+            val alpha = (0.20f + 0.12f * power) * gain
             guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, alpha))
         }
     }
@@ -697,7 +729,15 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
             is Model.Blueprint -> primitive(spec.root)
             is Model.CodeMesh -> codeMeshEntity(prop.id, spec)
         }
-        node.addChild(model)
+        if (prop.model is Model.CodeMesh || prop.lamp != null) {
+            node.addChild(model)
+        } else {
+            val growingRoot = Entity()
+            node.addChild(growingRoot)
+            growingRoot.addChild(model)
+            val pivot = propBounds(Prop(prop.id, prop.model, V3())).min.y
+            buildNodes[prop.id] = listOf(BuildNode(growingRoot, pivot, 0))
+        }
         fun prepare(entity: Entity) {
             if (entity.components.get<ModelComponent>() != null) {
                 entity.components.set(DynamicShadowComponent(true, true))
@@ -725,6 +765,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     private fun codeMeshEntity(propId: Int, spec: Model.CodeMesh): Entity {
         val rootNode = Entity()
         val allocated = propMeshes.getOrPut(propId) { mutableListOf() }
+        val pieces = mutableListOf<BuildNode>()
         spec.parts.forEachIndexed { partIdx, part ->
             val vCount = part.positions.size / 3
             var minX = Float.POSITIVE_INFINITY
@@ -763,11 +804,14 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
             val child = Entity()
             child.components.set(ModelComponent(meshRes, resolveMaterial(part.shade, part.color, part.emissive)))
             rootNode.addChild(child)
+            pieces += BuildNode(child, part.pivotY, part.buildTier)
         }
+        buildNodes[propId] = pieces
         return rootNode
     }
 
     private fun releasePropMeshes(propId: Int) {
+        buildNodes.remove(propId)
         propMeshes.remove(propId)?.forEach { if (it.valid) it.close() }
     }
 
@@ -841,6 +885,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         if (root.valid) root.destroy()
         propMeshes.values.flatten().forEach { if (it.valid) it.close() }
         propMeshes.clear()
+        buildNodes.clear()
         propModels.clear()
         lampGuides.values.forEach { guide ->
             if (guide.discMat.valid) guide.discMat.close()

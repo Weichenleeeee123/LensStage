@@ -2,6 +2,7 @@ package com.lensstage.app.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.SoundPool
 import android.net.Uri
 import android.util.Log
@@ -18,7 +19,9 @@ enum class SoundCue(val fileName: String) {
     SHUTTER("shutter.wav"),
     DROP_IN("drop_in.wav"),
     REC_START("rec_start.wav"),
-    REC_STOP("rec_stop.wav")
+    REC_STOP("rec_stop.wav"),
+    BUILD_RISE("build_rise.wav"),
+    BUILD_LAND("build_land.wav")
 }
 
 /** Pure-Kotlin zero-dependency DSP synthesizer generating 16-bit mono 22050 Hz RIFF WAV clips. */
@@ -31,6 +34,8 @@ internal object SoundSynth {
             SoundCue.DROP_IN -> synthDropIn()
             SoundCue.REC_START -> synthPip(880.0, 1174.66)
             SoundCue.REC_STOP -> synthPip(1174.66, 659.25)
+            SoundCue.BUILD_RISE -> synthBuild(rising = true)
+            SoundCue.BUILD_LAND -> synthBuild(rising = false)
         }
         return encodeWav(pcm, SAMPLE_RATE)
     }
@@ -88,6 +93,20 @@ internal object SoundSynth {
             out[i] = (sample * 32767.0).toInt().toShort()
         }
         return out
+    }
+
+    private fun synthBuild(rising: Boolean): ShortArray {
+        val seconds = if (rising) .32 else .16
+        val duration = (SAMPLE_RATE * seconds).toInt()
+        return ShortArray(duration) { i ->
+            val t = i.toDouble() / SAMPLE_RATE
+            val fraction = t / seconds
+            val sweep = if (rising) 85 * t + 111 * t * t else 96 * t - 130 * t * t
+            val body = sin(2 * PI * sweep) * .32 + sin(2 * PI * sweep * 2.71) * .12
+            val envelope = if (rising) sin(PI * fraction) * exp(-fraction * .6) else
+                (1 - exp(-fraction * 40)) * exp(-fraction * 5.5)
+            (body * envelope * 32767).toInt().toShort()
+        }
     }
 
     private fun encodeWav(samples: ShortArray, sampleRate: Int): ByteArray {
@@ -172,6 +191,11 @@ object StudioAudio {
 
     fun play(ctx: Context, cue: SoundCue, anchor: Entity? = null) {
         val appCtx = ctx.applicationContext
+        if (cue == SoundCue.BUILD_RISE || cue == SoundCue.BUILD_LAND) {
+            val audio = appCtx.getSystemService(AudioManager::class.java)
+            if (audio != null && (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+                    audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0)) return
+        }
         ensureFiles(appCtx)
         if (anchor != null && anchor.valid) {
             val playedSpatial = runCatching {

@@ -271,8 +271,9 @@ internal fun AiDirectorPanel() {
         }
 
         // Fixed status pill (prevents layout jitter)
+        val progressLabel = scenePhase?.label ?: ScenePhase.BUILD.label.takeIf { state.construction?.fullSet == true }
         val pillText = when {
-            scenePhase != null -> scenePhase!!.label
+            progressLabel != null -> progressLabel
             voiceState.message.isNotBlank() &&
                 (voiceState.status != VoiceStatus.IDLE || statusMsg.startsWith("支持语音")) -> voiceState.message
             else -> statusMsg
@@ -285,7 +286,7 @@ internal fun AiDirectorPanel() {
         StatusPill(
             text = pillText,
             accent = pillAccent,
-            pulsing = listening || busy,
+            pulsing = listening || busy || state.construction != null,
             modifier = Modifier.fillMaxWidth()
         )
 

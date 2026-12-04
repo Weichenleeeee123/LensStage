@@ -127,6 +127,7 @@ internal fun DropIn() {
         hapticType = HapticStrong
     ) {
         if (!opening) scope.launch {
+            LensStageStore.finishConstruction()
             opening = true
             try {
                 error = nav.openStage(STUDIO_ID, style = StageStyle.Full) != OpenStageResult.Allowed
@@ -551,6 +552,7 @@ internal fun StudioBar(onReturn: () -> Unit) {
                         enabled = shutterEnabled
                     ) {
                         val pressed = android.os.SystemClock.elapsedRealtimeNanos()
+                        store.finishConstruction()
                         val snap = store.state.value
                         busy = true
                         com.lensstage.app.state.FilmProduction.expose(ctx, snap, pressed) { result ->

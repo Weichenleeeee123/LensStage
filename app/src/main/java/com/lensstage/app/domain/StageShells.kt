@@ -220,7 +220,7 @@ internal object StageShells {
         material(%STONE%); translate(0,0,-5.77) { arch(2.47,2.99,.39,.36) }
         mirror("x") {
           translate(4.54,0,.18) { rotate(0,90,0) { arch(2.39,2.84,.40,.32) } }
-          translate(2.48,0,-1.8) { rotate(0,90,0) { stairs(1.20,.20,.93,3) } }
+          translate(2.48,0,-1.8) { rotate(0,-90,0) { stairs(1.20,.20,.93,3) } }
         }
         translate(0,.10,-1.8) { cylinder(2.21,2.17,.20,40) }
         material(%TRIM%)

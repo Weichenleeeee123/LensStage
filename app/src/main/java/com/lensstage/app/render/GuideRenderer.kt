@@ -92,6 +92,7 @@ internal class GuideRenderer(assets: AssetManager) {
     }
 
     fun png(state: SetState): ByteArray {
+        // The archived mesh and light settings are the final scene; growth is confined to ECS transforms.
         if (source !== state.props) rebuild(state.props)
         val c = state.camera
         val view = inverse(transform(c.position,V3(c.pitch,c.yaw,0f)))

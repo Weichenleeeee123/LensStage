@@ -119,6 +119,7 @@ internal fun SettingsPanel(done: () -> Unit) {
     var image by remember { mutableStateOf(store.config.image) }
     var video by remember { mutableStateOf(store.config.video) }
     var edits by remember { mutableStateOf(store.config.edits) }
+    var buildSound by remember { mutableStateOf(store.state.value.buildSoundEnabled) }
     var error by remember { mutableStateOf(false) }
 
     Column(
@@ -157,6 +158,7 @@ internal fun SettingsPanel(done: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Control("方舟多图", chosen = !edits, fontSize = 16.sp) { edits = false }
             Control("兼容 images/edits", chosen = edits, fontSize = 16.sp) { edits = true }
+            Control("建造音效", chosen = buildSound, fontSize = 16.sp) { buildSound = !buildSound }
             Spacer(Modifier.weight(1f))
             Control("返回", fontSize = 16.sp, onClick = done)
             Control("保存", chosen = true, fontSize = 16.sp, hapticType = HapticStrong) {
@@ -173,6 +175,7 @@ internal fun SettingsPanel(done: () -> Unit) {
                             llmKey.trim()
                         )
                     )
+                    store.buildSound(buildSound)
                     done()
                 } catch (_: Exception) {
                     error = true

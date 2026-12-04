@@ -15,6 +15,7 @@ import com.lensstage.app.audio.StudioAudio
 import com.lensstage.app.render.FilmSetRenderer
 import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.state.LensStageStore
+import com.lensstage.app.state.Space
 import com.lensstage.app.ui.Control
 import com.lensstage.app.ui.DropIn
 import com.lensstage.app.ui.StudioBar
@@ -46,6 +47,34 @@ fun HomeStage(studio: Boolean) {
     var osdEntity by remember { mutableStateOf<com.pico.spatial.core.ecs.Entity?>(null) }
     var returning by remember { mutableStateOf(false) }
     var studioReady by remember { mutableStateOf(false) }
+    var cueGeneration by remember { mutableStateOf<Int?>(null) }
+    val ownsBuild = (state.space == Space.STUDIO) == studio
+    LaunchedEffect(renderer, state.construction?.generation, ownsBuild) {
+        val scene = renderer ?: return@LaunchedEffect
+        val current = store.state.value
+        val build = current.construction
+        if (build == null) {
+            if (cueGeneration != null) {
+                scene.sync(current)
+                if (current.buildSoundEnabled) StudioAudio.play(context, SoundCue.BUILD_LAND, scene.root)
+                Log.i("LensStageBuild", "Finished generation=$cueGeneration")
+                cueGeneration = null
+            }
+            return@LaunchedEffect
+        }
+        if (!ownsBuild) return@LaunchedEffect
+        scene.sync(current)
+        if (cueGeneration != build.generation) {
+            cueGeneration = build.generation
+            if (current.buildSoundEnabled) StudioAudio.play(context, SoundCue.BUILD_RISE, scene.root)
+        }
+        val origin = withFrameNanos { it } - (build.elapsed * 1e9).toLong()
+        Log.i("LensStageBuild", "Start generation=${build.generation} fullSet=${build.fullSet} duration=${build.duration}")
+        while (isActive && store.state.value.construction?.generation == build.generation) {
+            val now = withFrameNanos { it }
+            store.advanceConstruction(build.generation, (now - origin) * 1e-9f)
+        }
+    }
     LaunchedEffect(studio) {
         if (!studio) return@LaunchedEffect
         val displayed=store.state.value.board.filter { it.image!=null }.mapTo(mutableSetOf()) { it.id }
@@ -133,6 +162,7 @@ fun HomeStage(studio: Boolean) {
         }, onDrag = { drag ->
             val id = drag.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
             if (id != null) {
+                store.finishConstruction()
                 val d = drag.dragAmount
                 renderer?.tableDelta(Vector3(meters(d.x),meters(-d.y),meters(d.z)))?.let { store.offset(id,it) }
             }
@@ -177,6 +207,7 @@ fun HomeStage(studio: Boolean) {
         AttachmentPanel("director") {
             if (studio) StudioBar {
                 if (studioReady) {
+                    store.finishConstruction()
                     com.lensstage.app.state.MotionRecorder.cancel()
                     studioReady = false
                     returning = true
