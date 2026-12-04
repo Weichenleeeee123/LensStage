@@ -163,8 +163,8 @@ fun DirectorPanel() {
             .fillMaxSize()
             .glassPanel(22.dp)
             .verticalScroll(rememberScrollState())
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Minimal 3-item top bar: [Left: Title + Count] ... [Right: Settings Gear + Primary DropIn]
         Row(
@@ -249,7 +249,7 @@ fun DirectorPanel() {
         }
 
         // STAGE Tab — Card 1: Minimal category + quick add
-        Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().glassCard().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -257,30 +257,30 @@ fun DirectorPanel() {
             ) {
                 Line {
                     Family.entries.forEach {
-                        Control(it.label, it == family, fontSize = 16.sp, horizontalPadding = 12.dp) { family = it }
+                        Control(it.label, it == family, fontSize = 16.sp, horizontalPadding = 12.dp, minHeight = 38.dp) { family = it }
                     }
                 }
-                Control("重置", fontSize = 15.sp, horizontalPadding = 11.dp) { store.resetSet() }
+                Control("重置", fontSize = 15.sp, horizontalPadding = 11.dp, minHeight = 36.dp) { store.resetSet() }
             }
             Asset.entries.filter { it.family == family }.chunked(5).forEach { row ->
                 Line {
                     row.forEach { asset ->
-                        Control("＋ ${asset.label}", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(asset) }
+                        Control("＋ ${asset.label}", fontSize = 15.sp, horizontalPadding = 10.dp, minHeight = 36.dp) { store.add(asset) }
                     }
                 }
             }
             if (family == Family.SET) {
                 Line {
-                    Control("＋ 阶梯台", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(loadSteps(assets)) }
-                    Control("＋ 霓虹牌", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(presetNeonSign()) }
-                    Control("＋ 护栏", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(presetRailing()) }
-                    Control("＋ 卡座", fontSize = 15.sp, horizontalPadding = 10.dp) { store.add(presetBooth()) }
+                    Control("＋ 阶梯台", fontSize = 15.sp, horizontalPadding = 10.dp, minHeight = 36.dp) { store.add(loadSteps(assets)) }
+                    Control("＋ 霓虹牌", fontSize = 15.sp, horizontalPadding = 10.dp, minHeight = 36.dp) { store.add(presetNeonSign()) }
+                    Control("＋ 护栏", fontSize = 15.sp, horizontalPadding = 10.dp, minHeight = 36.dp) { store.add(presetRailing()) }
+                    Control("＋ 卡座", fontSize = 15.sp, horizontalPadding = 10.dp, minHeight = 36.dp) { store.add(presetBooth()) }
                 }
             }
         }
 
         // STAGE Tab — Card 2: Selected entity continuous SpatialSliders (no cluttered discrete step buttons)
-        Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().glassCard().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -291,15 +291,15 @@ fun DirectorPanel() {
                     store.select(state.props[Math.floorMod(index + step, state.props.size)].id)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Control("‹", fontSize = 18.sp, horizontalPadding = 12.dp) { selectRelative(-1) }
+                    Control("‹", fontSize = 18.sp, horizontalPadding = 12.dp, minHeight = 36.dp) { selectRelative(-1) }
                     Text(
                         prop.label,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
+                        fontSize = 19.sp,
                         color = Mint,
                         maxLines = 1
                     )
-                    Control("›", fontSize = 18.sp, horizontalPadding = 12.dp) { selectRelative(1) }
+                    Control("›", fontSize = 18.sp, horizontalPadding = 12.dp, minHeight = 36.dp) { selectRelative(1) }
                     val p = prop.position
                     Text(
                         String.format(Locale.ROOT, "%.2f, %.2f, %.2f m", p.x, p.y, p.z),
@@ -313,6 +313,7 @@ fun DirectorPanel() {
                     enabled = state.props.size > 1,
                     fontSize = 15.sp,
                     horizontalPadding = 12.dp,
+                    minHeight = 36.dp,
                     accentFill = Color(0x706B2228),
                     accentText = Paper
                 ) { store.deleteSelected() }

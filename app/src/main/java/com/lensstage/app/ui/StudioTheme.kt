@@ -197,7 +197,7 @@ internal fun SpatialSlider(
     Row(
         modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0x52213035))
             .border(1.dp, GlassTileBorder, RoundedCornerShape(12.dp))
