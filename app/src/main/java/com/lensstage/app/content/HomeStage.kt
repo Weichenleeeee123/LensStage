@@ -203,7 +203,7 @@ fun HomeStage(studio: Boolean) {
             if (elapsed >= STAGE_TRAVEL_NANOS) break
             tick = withFrameNanos { it }
         }
-        Log.i("LensStageTravel", "Settled returning=$returning elapsedMs=${(tick - start) / 1_000_000}")
+        Log.i("LensStageTravel", "Settled returning=$returning elapsedMs=${(tick - start) / 1_000_000} frames=$frames")
         if (returning) {
             navigator.restoreWindowContainer(TABLE_ID)
             navigator.restoreWindowContainer(DESK_ID)
