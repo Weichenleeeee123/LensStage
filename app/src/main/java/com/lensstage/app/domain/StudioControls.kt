@@ -1,6 +1,13 @@
 package com.lensstage.app.domain
 
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** Maps a 3D two-handed spatial rotation delta into horizontal turntable yaw degrees. */
+fun gestureYawDelta(degree: Float, axisY: Float, axisZ: Float): Float {
+    if (!degree.isFinite() || !axisY.isFinite() || !axisZ.isFinite()) return 0f
+    return if (abs(axisY) >= abs(axisZ)) degree * axisY else -degree * axisZ
+}
 
 /** Continuous slider range & step mapping utilities for MR spatial controls. */
 object SliderMath {

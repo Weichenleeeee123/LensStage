@@ -50,6 +50,18 @@ object LensStageStore {
         s.copy(props = s.props.map { if (it.id == id) change(it) else it }, selected = id)
     }
     fun offset(id: Int, delta: V3) = edit(id) { it.copy(position = it.position + delta) }
+    fun scaleBy(id: Int, factor: Float) {
+        if (!factor.isFinite() || factor <= 0f) return
+        edit(id) {
+            if (it.lamp != null) it else it.copy(scale = SliderMath.clampScale(it.scale * factor))
+        }
+    }
+    fun rotateYawBy(id: Int, deltaDegrees: Float) {
+        if (!deltaDegrees.isFinite()) return
+        edit(id) {
+            it.copy(rotation = it.rotation.copy(y = SliderMath.normalizeYaw(it.rotation.y + deltaDegrees)))
+        }
+    }
     fun add(asset: Asset) = append { id -> stock(id, asset, V3(.24f, if (asset.family == Family.LIGHT) 2f else 0f, .65f)) }
     fun add(model: Model.Blueprint) = append { id -> Prop(id, model, V3(-1.32f,0f,.42f)) }
     fun add(model: Model.CodeMesh) = append { id -> Prop(id, model, V3(0f,0f,.35f)) }

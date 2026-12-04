@@ -3,6 +3,8 @@ package com.lensstage.app
 import com.lensstage.app.domain.SliderMath
 import com.lensstage.app.domain.VoiceStateMachine
 import com.lensstage.app.domain.VoiceStatus
+import com.lensstage.app.domain.gestureYawDelta
+import com.lensstage.app.state.LensStageStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,5 +96,44 @@ class M6UiControlsUnitTest {
         // Can start again after error
         val restarted = sm.onStartRequested(serviceAvailable = true, hasPermission = true)
         assertEquals(VoiceStatus.LISTENING, restarted.status)
+    }
+
+    @Test
+    fun gestureYawDelta_mapsYDominantZFallbackAndGuardsNonFinite() {
+        assertEquals(18f, gestureYawDelta(20f, 0.9f, 0.1f), 1e-4f)
+        assertEquals(-18f, gestureYawDelta(20f, 0.1f, 0.9f), 1e-4f)
+        assertEquals(0f, gestureYawDelta(Float.NaN, 1f, 0f), 1e-4f)
+        assertEquals(0f, gestureYawDelta(15f, Float.POSITIVE_INFINITY, 0f), 1e-4f)
+        assertEquals(0f, gestureYawDelta(15f, 0f, Float.NEGATIVE_INFINITY), 1e-4f)
+    }
+
+    @Test
+    fun storeScaleAndRotate_clampNormalizeAndPreserveLampScale() {
+        LensStageStore.resetSet()
+        val actor = LensStageStore.state.value.props.first { it.lamp == null }
+        val lamp = LensStageStore.state.value.props.first { it.lamp != null }
+
+        LensStageStore.scaleBy(actor.id, 100f)
+        assertEquals(2.5f, LensStageStore.state.value.props.first { it.id == actor.id }.scale, 1e-4f)
+
+        LensStageStore.scaleBy(actor.id, 0.01f)
+        assertEquals(0.3f, LensStageStore.state.value.props.first { it.id == actor.id }.scale, 1e-4f)
+
+        LensStageStore.scaleBy(actor.id, Float.NaN)
+        LensStageStore.scaleBy(actor.id, -2f)
+        assertEquals(0.3f, LensStageStore.state.value.props.first { it.id == actor.id }.scale, 1e-4f)
+
+        val lampBeforeScale = lamp.scale
+        LensStageStore.scaleBy(lamp.id, 2f)
+        assertEquals(lampBeforeScale, LensStageStore.state.value.props.first { it.id == lamp.id }.scale, 1e-4f)
+
+        LensStageStore.rotateYawBy(actor.id, 200f)
+        val expectedYaw = SliderMath.normalizeYaw(actor.rotation.y + 200f)
+        assertEquals(expectedYaw, LensStageStore.state.value.props.first { it.id == actor.id }.rotation.y, 1e-4f)
+
+        LensStageStore.rotateYawBy(actor.id, Float.NaN)
+        assertEquals(expectedYaw, LensStageStore.state.value.props.first { it.id == actor.id }.rotation.y, 1e-4f)
+
+        LensStageStore.resetSet()
     }
 }

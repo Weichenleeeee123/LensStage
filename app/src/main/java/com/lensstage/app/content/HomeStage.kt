@@ -24,6 +24,8 @@ import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
+import com.pico.spatial.ui.foundation.gesture.detectSpatialRotateGesture
+import com.pico.spatial.ui.foundation.gesture.detectSpatialScaleGesture
 import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
@@ -136,7 +138,42 @@ fun HomeStage(studio: Boolean) {
             }
         })
     }
-    SpatialView(modifier = Modifier.fillMaxSize().then(tap).then(drag), attachments = {
+    val scale = if (studio) Modifier else Modifier.pointerInput(context) {
+        detectSpatialScaleGesture(
+            context = context,
+            targetedToEntity = TargetEntity.any { it.getName().startsWith("prop-") },
+            onScaleEnd = {
+                Log.i("LensStage", "Table scale ended at ${store.state.value.subject.scale}")
+            }
+        ) { value ->
+            val id = value.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
+            if (id != null && value.scaleValue != 1f) {
+                store.scaleBy(id, value.scaleValue)
+            }
+        }
+    }
+    val rotate = if (studio) Modifier else Modifier.pointerInput(context) {
+        detectSpatialRotateGesture(
+            context = context,
+            targetedToEntity = TargetEntity.any { it.getName().startsWith("prop-") },
+            onRotateEnd = {
+                Log.i("LensStage", "Table rotate ended at yaw=${store.state.value.subject.rotation.y}")
+            }
+        ) { value ->
+            val id = value.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
+            if (id != null) {
+                val delta = com.lensstage.app.domain.gestureYawDelta(
+                    value.rotation.degree,
+                    value.rotation.axis.y,
+                    value.rotation.axis.z
+                )
+                if (kotlin.math.abs(delta) > 0.01f) {
+                    store.rotateYawBy(id, delta)
+                }
+            }
+        }
+    }
+    SpatialView(modifier = Modifier.fillMaxSize().then(tap).then(drag).then(scale).then(rotate), attachments = {
         AttachmentPanel("director") {
             if (studio) StudioBar {
                 if (studioReady) {
