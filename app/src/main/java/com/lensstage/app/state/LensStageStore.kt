@@ -20,12 +20,18 @@ data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
 
 /** All window instances and the Stage use the same application-process store. */
 object LensStageStore {
-    private val mutable = MutableStateFlow(SetState())
+    private val initialConfig = com.lensstage.app.ai.AiSettings(
+        key = com.lensstage.app.BuildConfig.DEFAULT_ARK_KEY,
+        llmKey = com.lensstage.app.BuildConfig.DEFAULT_LLM_KEY
+    )
+    private val mutable = MutableStateFlow(
+        SetState(onlineReady = initialConfig.key.isNotBlank() || initialConfig.llmKey.isNotBlank())
+    )
     val state = mutable.asStateFlow()
     private var shotStart = Camera()
     private var shotTime = 0f
     @Volatile
-    var config = com.lensstage.app.ai.AiSettings()
+    var config = initialConfig
         private set
     fun configure(value: com.lensstage.app.ai.AiSettings) {
         config = value
