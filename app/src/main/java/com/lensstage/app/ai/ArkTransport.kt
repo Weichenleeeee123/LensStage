@@ -65,7 +65,8 @@ internal object ArkTransport : AiTransport {
             URL(settings.base.trimEnd('/') + "/" + route),
             settings.key,
             body.toString().toByteArray(),
-            "application/json"
+            "application/json",
+            readTimeout = if (route == "chat/completions") 40_000 else 25_000
         )
         return JSONObject(bytes.toString(Charsets.UTF_8))
     }
@@ -95,13 +96,15 @@ internal object ArkTransport : AiTransport {
 
     override suspend fun download(url: String) = request(URL(url), null, null, null)
 
-    private suspend fun request(url: URL, token: String?, data: ByteArray?, contentType: String?): ByteArray =
+    private suspend fun request(
+        url: URL, token: String?, data: ByteArray?, contentType: String?, readTimeout: Int = 25_000
+    ): ByteArray =
         suspendCancellableCoroutine { continuation ->
             require(url.protocol == "https")
             val conn = url.openConnection() as HttpsURLConnection
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 4000
-            conn.readTimeout = 25_000
+            conn.readTimeout = readTimeout
             continuation.invokeOnCancellation { workers.execute { conn.disconnect() } }
             workers.execute {
                 try {

@@ -570,6 +570,191 @@ internal object MeshPrimitives {
         return b.build()
     }
 
+    private fun RawGeometry.placed(transform: Mat4): RawGeometry {
+        val positions = positions.copyOf()
+        val normals = normals.copyOf()
+        for (i in positions.indices step 3) {
+            val (x, y, z) = V3(positions[i], positions[i + 1], positions[i + 2])
+            positions[i] = transform.transformX(x, y, z)
+            positions[i + 1] = transform.transformY(x, y, z)
+            positions[i + 2] = transform.transformZ(x, y, z)
+            val (nx, ny, nz) = V3(normals[i], normals[i + 1], normals[i + 2])
+            normals[i] = transform.transformX(nx, ny, nz) - transform.m[12]
+            normals[i + 1] = transform.transformY(nx, ny, nz) - transform.m[13]
+            normals[i + 2] = transform.transformZ(nx, ny, nz) - transform.m[14]
+        }
+        return RawGeometry(positions, normals, indices)
+    }
+
+    private fun combine(parts: List<RawGeometry>): RawGeometry {
+        val positions = FloatArray(parts.sumOf { it.positions.size })
+        val normals = FloatArray(positions.size)
+        val indices = IntArray(parts.sumOf { it.indices.size })
+        var vertexOffset = 0
+        var indexOffset = 0
+        for (part in parts) {
+            part.positions.copyInto(positions, vertexOffset)
+            part.normals.copyInto(normals, vertexOffset)
+            for (index in part.indices) indices[indexOffset++] = vertexOffset / 3 + index
+            vertexOffset += part.positions.size
+        }
+        return RawGeometry(positions, normals, indices)
+    }
+
+    private fun centeredBox(w: Float, h: Float, d: Float, x: Float, y: Float, z: Float = 0f) =
+        box(w, h, d).placed(Mat4.translate(x, y, z))
+
+    fun roof(sides: Int, radius: Float, height: Float, flare: Float, overhang: Float): RawGeometry {
+        val edgeSamples = 8
+        val rings = 10
+        val samples = sides * edgeSamples
+        val eaveRadius = radius + overhang
+        val vertices = mutableListOf<V3>()
+        val triangles = mutableListOf<Int>()
+        val corners = List(sides) { side ->
+            val angle = 2.0 * PI * side / sides
+            V3(cos(angle).toFloat(), 0f, sin(angle).toFloat())
+        }
+        for (ring in 0 until rings) {
+            val t = ring.toFloat() / rings
+            for (i in 0 until samples) {
+                val side = i / edgeSamples
+                val along = (i % edgeSamples).toFloat() / edgeSamples
+                val edge = corners[side] * (1f - along) + corners[(side + 1) % sides] * along
+                val upturn = (2f * along - 1f) * (2f * along - 1f)
+                val y = height * (t * t + flare * upturn * (1f - t) * (1f - t))
+                vertices += V3(edge.x * eaveRadius * (1f - t), y, edge.z * eaveRadius * (1f - t))
+            }
+        }
+        val peak = vertices.size
+        vertices += V3(0f, height, 0f)
+        fun face(a: Int, b: Int, c: Int) { triangles.addAll(listOf(a, b, c)) }
+        for (ring in 0 until rings) {
+            for (i in 0 until samples) {
+                val next = (i + 1) % samples
+                val a = ring * samples + i
+                val b = ring * samples + next
+                if (ring == rings - 1) face(a, peak, b)
+                else {
+                    val c = (ring + 1) * samples + i
+                    val d = (ring + 1) * samples + next
+                    face(a, c, b)
+                    face(b, c, d)
+                }
+            }
+        }
+        val underside = vertices.size
+        vertices += vertices.take(samples)
+        val center = vertices.size
+        vertices += V3()
+        for (i in 0 until samples) face(center, underside + i, underside + (i + 1) % samples)
+
+        val normals = Array(vertices.size) { V3() }
+        for (i in triangles.indices step 3) {
+            val a = triangles[i]
+            val b = triangles[i + 1]
+            val c = triangles[i + 2]
+            val u = vertices[b] + vertices[a] * -1f
+            val v = vertices[c] + vertices[a] * -1f
+            val normal = V3(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x)
+            normals[a] += normal
+            normals[b] += normal
+            normals[c] += normal
+        }
+        val builder = Builder()
+        for ((i, vertex) in vertices.withIndex()) {
+            val n = normals[i]
+            val length = sqrt(n.x * n.x + n.y * n.y + n.z * n.z)
+            val unit = if (length > 0f) n * (1f / length) else V3(0f, 1f, 0f)
+            builder.vertex(vertex.x, vertex.y, vertex.z, unit.x, unit.y, unit.z)
+        }
+        for (i in triangles.indices step 3) builder.tri(triangles[i], triangles[i + 1], triangles[i + 2])
+        return builder.build()
+    }
+
+    fun pillar(radius: Float, height: Float) = lathe(listOf(
+        1.45f * radius to 0f, 1.45f * radius to .06f * height,
+        1.15f * radius to .10f * height, radius to .13f * height,
+        .87f * radius to .86f * height, 1.12f * radius to .90f * height,
+        1.38f * radius to .94f * height, 1.38f * radius to height
+    ), 20)
+
+    fun arch(width: Float, height: Float, depth: Float, thickness: Float): RawGeometry {
+        val outer = width / 2f
+        val inner = outer - thickness
+        val spring = height - outer
+        val profile = buildList {
+            if (spring > 1e-5f) add(outer to 0f)
+            for (i in 0..24) {
+                val angle = PI * i / 24
+                add((outer * cos(angle)).toFloat() to spring + (outer * sin(angle)).toFloat())
+            }
+            if (spring > 1e-5f) {
+                add(-outer to 0f)
+                add(-inner to 0f)
+            }
+            for (i in 24 downTo 0) {
+                val angle = PI * i / 24
+                add((inner * cos(angle)).toFloat() to spring + (inner * sin(angle)).toFloat())
+            }
+            if (spring > 1e-5f) add(inner to 0f)
+        }
+        return extrude(profile, depth)
+    }
+
+    fun stairs(width: Float, height: Float, depth: Float, steps: Int): RawGeometry {
+        val profile = buildList {
+            add(-depth / 2f to 0f)
+            for (i in 0 until steps) {
+                val y = height * (i + 1) / steps
+                add(-depth / 2f + depth * i / steps to y)
+                add(-depth / 2f + depth * (i + 1) / steps to y)
+            }
+            add(depth / 2f to 0f)
+        }
+        return extrude(profile, width).placed(Mat4.rotateEulerDeg(0f, -90f, 0f))
+    }
+
+    fun wall(width: Float, height: Float, depth: Float, columns: Int, door: Boolean): RawGeometry {
+        val bays = columns + if (door) 1 else 0
+        if (bays == 0) return centeredBox(width, height, depth, 0f, height / 2f)
+        val bay = width / bays
+        val opening = bay * .64f
+        val pier = (bay - opening) / 2f
+        return combine(buildList {
+            for (i in 0 until bays) {
+                val left = -width / 2f + i * bay
+                val isDoor = door && i == bays / 2
+                val bottom = if (isDoor) 0f else height * .35f
+                val top = height * if (isDoor) .78f else .75f
+                add(centeredBox(pier, height, depth, left + pier / 2f, height / 2f))
+                add(centeredBox(pier, height, depth, left + bay - pier / 2f, height / 2f))
+                if (bottom > 0f) add(centeredBox(opening, bottom, depth, left + bay / 2f, bottom / 2f))
+                add(centeredBox(opening, height - top, depth, left + bay / 2f, (height + top) / 2f))
+            }
+        })
+    }
+
+    fun lantern(radius: Float, height: Float, cord: Float): Pair<RawGeometry, RawGeometry> {
+        val cap = .12f * height
+        val frame = combine(buildList {
+            if (cord > 0f) add(cylinder(.09f * radius, .09f * radius, cord, 12).placed(Mat4.translate(0f, -cord / 2f, 0f)))
+            add(cylinder(.59f * radius, .49f * radius, cap, 20).placed(Mat4.translate(0f, -cord - cap / 2f, 0f)))
+            add(cylinder(.49f * radius, .59f * radius, cap, 20).placed(Mat4.translate(0f, -cord - height + cap / 2f, 0f)))
+        })
+        val body = lathe(listOf(
+            .52f * radius to -cord - height + cap, .87f * radius to -cord - .76f * height,
+            radius to -cord - .53f * height, .91f * radius to -cord - .29f * height,
+            .52f * radius to -cord - cap
+        ), 24)
+        return frame to body
+    }
+
+    fun gableRoof(width: Float, height: Float, depth: Float, overhang: Float): RawGeometry {
+        val edge = width / 2f + overhang
+        return extrude(listOf(-edge to 0f, edge to 0f, 0f to height), depth + 2f * overhang)
+    }
+
     private fun dist(a: V3, b: V3): Float {
         val dx = a.x - b.x; val dy = a.y - b.y; val dz = a.z - b.z
         return sqrt(dx * dx + dy * dy + dz * dz)
@@ -587,13 +772,31 @@ internal class MeshCollector(
         val idx = mutableListOf<Int>()
     }
 
+    private data class Emission(val batch: Batch, val start: Int, val end: Int, var part: MeshIntegrityValidator.Part)
+
     private val batches = linkedMapOf<MatKey, Batch>()
+    private val emissions = mutableListOf<Emission>()
+    val partCount get() = emissions.size
+
+    fun boundsFrom(start: Int): Bounds3? = emissions.subList(start, emissions.size)
+        .map { it.part.bounds }.reduceOrNull(Bounds3::union)
+
+    fun moveY(start: Int, delta: Float) {
+        if (delta == 0f) return
+        for (emission in emissions.subList(start, emissions.size)) {
+            for (i in emission.start + 1 until emission.end step 3) {
+                emission.batch.pos[i] += delta
+            }
+            val part = emission.part
+            emission.part = part.copy(bounds = part.bounds.translated(V3(y = delta)))
+        }
+    }
     var totalVertices = 0
         private set
     var totalTriangles = 0
         private set
 
-    fun emit(geo: RawGeometry, mat: Mat4, shade: Float, color: V3?, emissive: Float, line: Int) {
+    fun emit(geo: RawGeometry, mat: Mat4, shade: Float, color: V3?, emissive: Float, line: Int, floating: Boolean) {
         val vCount = geo.positions.size / 3
         val tCount = geo.indices.size / 3
         if (totalVertices + vCount > maxVertices) {
@@ -614,6 +817,7 @@ internal class MeshCollector(
         val nMat = mat.inverseTranspose3x3()
         val flipWinding = mat.det3x3() < 0f
 
+        val bounds = Bounds3.Builder()
         var i = 0
         while (i < geo.positions.size) {
             val px = geo.positions[i]
@@ -625,6 +829,7 @@ internal class MeshCollector(
             if (!wx.isFinite() || !wy.isFinite() || !wz.isFinite()) {
                 throw CodeCadException("产生非有限坐标", line)
             }
+            bounds.include(wx, wy, wz)
             batch.pos.add(wx); batch.pos.add(wy); batch.pos.add(wz)
 
             val nx = geo.normals[i]
@@ -651,6 +856,8 @@ internal class MeshCollector(
             t += 3
         }
 
+        val part = MeshIntegrityValidator.Part(bounds.build(), floating, line)
+        emissions += Emission(batch, base * 3, batch.pos.size, part)
         totalVertices += vCount
         totalTriangles += tCount
     }
@@ -659,26 +866,13 @@ internal class MeshCollector(
         if (batches.isEmpty() || totalTriangles == 0) {
             throw CodeCadException("建模代码未输出任何几何体")
         }
-        var minY = Float.POSITIVE_INFINITY
-        for (batch in batches.values) {
-            var idx = 1
-            while (idx < batch.pos.size) {
-                val y = batch.pos[idx]
-                if (y < minY) minY = y
-                idx += 3
-            }
-        }
+        val minY = emissions.filterNot { it.part.floating }.minOfOrNull { it.part.bounds.min.y }
+            ?: emissions.minOf { it.part.bounds.min.y }
+        moveY(0, -minY)
+        MeshIntegrityValidator.validate(emissions.map { it.part })
         val parts = batches.values.map { batch ->
-            val posArr = batch.pos.toFloatArray()
-            if (minY.isFinite() && abs(minY) > 1e-4f) {
-                var idx = 1
-                while (idx < posArr.size) {
-                    posArr[idx] -= minY
-                    idx += 3
-                }
-            }
             MeshPart(
-                positions = posArr,
+                positions = batch.pos.toFloatArray(),
                 normals = batch.norm.toFloatArray(),
                 indices = batch.idx.toIntArray(),
                 shade = batch.shade,

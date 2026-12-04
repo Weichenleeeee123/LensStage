@@ -15,10 +15,21 @@ import kotlin.math.tan
 
 /** Pure-Kotlin zero-dependency sandboxed lexer, recursive-descent parser and evaluator for Code-to-Mesh. */
 object CodeCadEngine {
-    const val MAX_STEPS = 20_000
+    const val MAX_STEPS = 40_000
     const val MAX_DEPTH = 24
-    const val MAX_VERTICES = 18_000
-    const val MAX_TRIANGLES = 32_000
+    const val MAX_VERTICES = 36_000
+    const val MAX_TRIANGLES = 64_000
+
+    private val commandParameters = mapOf(
+        "stack" to listOf("overlap"),
+        "roof" to listOf("sides", "radius", "height", "flare", "overhang"),
+        "pillar" to listOf("radius", "height"),
+        "arch" to listOf("width", "height", "depth", "thickness"),
+        "stairs" to listOf("width", "height", "depth", "steps"),
+        "wall" to listOf("width", "height", "depth", "windowCols", "door"),
+        "lantern" to listOf("radius", "height", "cordLen"),
+        "gable_roof" to listOf("width", "height", "depth", "overhang")
+    )
 
     private enum class TokType {
         IDENT, NUMBER, STRING,
@@ -182,7 +193,7 @@ object CodeCadEngine {
         ) : Stmt
         data class Command(
             val name: String,
-            val args: List<Expr>,
+            val args: List<Pair<String?, Expr>>,
             val body: List<Stmt>?,
             override val line: Int
         ) : Stmt
@@ -247,16 +258,24 @@ object CodeCadEngine {
                     match(TokType.SEMI)
                     Stmt.Assign(name, expr, t.line)
                 }
-                t.type == TokType.IDENT && peekNext().type == TokType.LPAREN -> {
+                t.type == TokType.IDENT && peekNext().type in listOf(TokType.LPAREN, TokType.LBRACE) -> {
                     val name = advance().text
-                    advance()
-                    val args = mutableListOf<Expr>()
-                    if (peek().type != TokType.RPAREN) {
-                        do {
-                            args.add(parseExpr())
-                        } while (match(TokType.COMMA))
+                    val args = mutableListOf<Pair<String?, Expr>>()
+                    if (match(TokType.LPAREN)) {
+                        if (peek().type != TokType.RPAREN) {
+                            do {
+                                val parameter = if (peek().type == TokType.IDENT && peekNext().type == TokType.ASSIGN) {
+                                    val key = advance().text
+                                    advance()
+                                    key
+                                } else null
+                                args.add(parameter to parseExpr())
+                            } while (match(TokType.COMMA))
+                        }
+                        expect(TokType.RPAREN, "函数调用需要 ')'")
+                    } else if (name !in setOf("grounded", "stack", "floating")) {
+                        throw CodeCadException("'$name' 需要参数括号", t.line)
                     }
-                    expect(TokType.RPAREN, "函数调用需要 ')'")
                     val body = if (peek().type == TokType.LBRACE) parseBlock() else null
                     match(TokType.SEMI)
                     Stmt.Command(name, args, body, t.line)
@@ -434,6 +453,7 @@ object CodeCadEngine {
         private val matStack = mutableListOf(Mat4.identity())
         private val brushStack = mutableListOf(MaterialBrush())
         private var steps = 0
+        private var floatingDepth = 0
 
         private fun step(line: Int) {
             if (++steps > MAX_STEPS) {
@@ -482,7 +502,24 @@ object CodeCadEngine {
 
         private fun execCommand(cmd: Stmt.Command, scope: Scope, depth: Int) {
             val line = cmd.line
-            val args = cmd.args.map { evalExpr(it, scope) }
+            val parameters = commandParameters[cmd.name].orEmpty()
+            val values = mutableMapOf<String, Any>()
+            val args = cmd.args.mapIndexed { index, (name, expr) ->
+                val value = evalExpr(expr, scope)
+                if (name != null || parameters.isNotEmpty()) {
+                    val key = name ?: parameters.getOrNull(index)
+                    if (key == null || key !in parameters || values.put(key, value) != null) {
+                        throw CodeCadException("'${cmd.name}' 参数无效或重复：${key ?: index + 1}", line)
+                    }
+                }
+                value
+            }
+            fun param(name: String): Any = values[name] ?: throw CodeCadException("'${cmd.name}' 缺少参数 $name", line)
+            fun dim(name: String) = posDim(param(name), line)
+            fun optional(name: String, default: Any) = values[name] ?: default
+            fun amount(name: String, range: IntRange) = asDouble(param(name), line).roundToInt().also {
+                if (it !in range) throw CodeCadException("$name 必须在 $range 范围内", line)
+            }
             fun bodyOrThrow(): List<Stmt> = cmd.body ?: throw CodeCadException("'${cmd.name}' 需要 '{ ... }' 代码块", line)
             fun pushTransform(m: Mat4, body: List<Stmt>) {
                 matStack.add(currentMat() * m)
@@ -496,6 +533,79 @@ object CodeCadEngine {
             }
 
             when (cmd.name) {
+                "grounded", "floating", "stack" -> {
+                    if (cmd.name != "stack") requireArgs(cmd.name, args, 0, 0, line)
+                    val body = bodyOrThrow()
+                    when (cmd.name) {
+                        "stack" -> {
+                            val overlap = nonNegDim(optional("overlap", 0.02), line)
+                            val child = Scope(scope)
+                            brushStack.add(currentBrush())
+                            try {
+                                var top: Float? = null
+                                for (statement in body) {
+                                    val start = collector.partCount
+                                    execBlock(listOf(statement), child, depth + 1)
+                                    val bounds = collector.boundsFrom(start) ?: continue
+                                    val delta = (top?.minus(overlap) ?: currentMat().transformY(0f, 0f, 0f)) - bounds.min.y
+                                    collector.moveY(start, delta)
+                                    top = bounds.max.y + delta
+                                }
+                            } finally {
+                                brushStack.removeAt(brushStack.lastIndex)
+                            }
+                        }
+                        "grounded" -> {
+                            val start = collector.partCount
+                            pushTransform(Mat4.identity(), body)
+                            collector.boundsFrom(start)?.let { collector.moveY(start, currentMat().transformY(0f, 0f, 0f) - it.min.y) }
+                        }
+                        else -> {
+                            floatingDepth++
+                            try {
+                                pushTransform(Mat4.identity(), body)
+                            } finally {
+                                floatingDepth--
+                            }
+                        }
+                    }
+                }
+                "roof" -> emitShape(MeshPrimitives.roof(
+                    amount("sides", 3..16), dim("radius"), dim("height"),
+                    asUnitFloat(optional("flare", 0.25), line, "flare"),
+                    nonNegDim(optional("overhang", 0.2), line)
+                ), line)
+                "pillar" -> emitShape(MeshPrimitives.pillar(dim("radius"), dim("height")), line)
+                "arch" -> {
+                    val width = dim("width")
+                    val height = dim("height")
+                    val thickness = dim("thickness")
+                    if (height < width / 2 || thickness >= width / 2) {
+                        throw CodeCadException("arch 需要 height >= width / 2 且 thickness < width / 2", line)
+                    }
+                    emitShape(MeshPrimitives.arch(width, height, dim("depth"), thickness), line)
+                }
+                "stairs" -> emitShape(MeshPrimitives.stairs(
+                    dim("width"), dim("height"), dim("depth"), amount("steps", 1..32)
+                ), line)
+                "wall" -> {
+                    val columns = asDouble(optional("windowCols", 0.0), line).roundToInt()
+                    if (columns !in 0..16) throw CodeCadException("windowCols 必须在 0..16 范围内", line)
+                    emitShape(MeshPrimitives.wall(
+                        dim("width"), dim("height"), dim("depth"), columns, asBool(optional("door", false), line)
+                    ), line)
+                }
+                "lantern" -> {
+                    val (frame, body) = MeshPrimitives.lantern(
+                        dim("radius"), dim("height"), nonNegDim(optional("cordLen", 0.15), line)
+                    )
+                    val brush = currentBrush()
+                    emitShape(frame, line, MaterialBrush(color = V3(.25f, .13f, .07f)))
+                    emitShape(body, line, brush.copy(color = brush.color ?: V3(1f, .28f, .12f), emissive = max(.86f, brush.emissive)))
+                }
+                "gable_roof" -> emitShape(MeshPrimitives.gableRoof(
+                    dim("width"), dim("height"), dim("depth"), nonNegDim(optional("overhang", 0.15), line)
+                ), line)
                 "translate" -> {
                     requireArgs(cmd.name, args, 3, 3, line)
                     val m = Mat4.translate(asPosFloat(args[0], line), asPosFloat(args[1], line), asPosFloat(args[2], line))
@@ -624,9 +734,8 @@ object CodeCadEngine {
             }
         }
 
-        private fun emitShape(raw: RawGeometry, line: Int) {
-            val brush = currentBrush()
-            collector.emit(raw, currentMat(), brush.shade, brush.color, brush.emissive, line)
+        private fun emitShape(raw: RawGeometry, line: Int, brush: MaterialBrush = currentBrush()) {
+            collector.emit(raw, currentMat(), brush.shade, brush.color, brush.emissive, line, floatingDepth > 0)
         }
 
         private fun evalExpr(expr: Expr, scope: Scope): Any = when (expr) {
@@ -778,6 +887,7 @@ object CodeCadEngine {
     }
 
     fun compile(code: String): CompileReport {
+        if (code.length > 64_000) throw CodeCadException("建模代码长度超限")
         val startNanos = System.nanoTime()
         val tokens = tokenize(code)
         val stmts = Parser(tokens).parseProgram()

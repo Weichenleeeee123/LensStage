@@ -3,12 +3,14 @@ package com.lensstage.app.ai
 import android.content.Context
 import android.util.Log
 import com.lensstage.app.domain.CodeCadEngine
+import com.lensstage.app.domain.CodeCadException
 import com.lensstage.app.domain.CompileReport
 import com.lensstage.app.domain.Model
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,42 +30,16 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         var reason = "无 Key"
         if (llm.key.isNotBlank()) {
             try {
-                val res = withTimeoutOrNull(24_000L) {
-                    val supportsVision = !llm.base.contains("deepseek.com", ignoreCase = true)
-                    val userContent: Any = if (reference != null && supportsVision) {
-                        JSONArray()
-                            .put(JSONObject().put("type", "text").put("text", cleanPrompt))
-                            .put(
-                                JSONObject().put("type", "image_url")
-                                    .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference)))
-                            )
-                    } else {
-                        cleanPrompt
-                    }
-                    val firstRaw = callLlm(llm, SYSTEM_PROMPT, userContent)
-                    val firstCode = stripCodeFence(firstRaw)
-                    try {
-                        val (model, report) = CodeCadEngine.compileToModel(derivedTitle, firstCode)
-                        return@withTimeoutOrNull CodeCadResult(model, report, "在线代码建模")
-                    } catch (compileErr: Exception) {
-                        Log.w("LensStageCodeCad", "Compile failed on 1st attempt, requesting self-repair: ${compileErr.message}")
-                        val repairMessages = JSONArray()
-                            .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
-                            .put(JSONObject().put("role", "user").put("content", userContent))
-                            .put(JSONObject().put("role", "assistant").put("content", firstCode))
-                            .put(
-                                JSONObject().put("role", "user").put(
-                                    "content",
-                                    "你的建模代码编译失败：${compileErr.message}。请修复并仅输出完整可执行建模代码。"
-                                )
-                            )
-                        val repairedCode = stripCodeFence(callLlmMessages(llm, repairMessages))
-                        val (model, report) = CodeCadEngine.compileToModel(derivedTitle, repairedCode)
-                        return@withTimeoutOrNull CodeCadResult(model, report, "在线自修复成模")
-                    }
-                }
-                if (res != null) return@withContext res
-                reason = "24 秒超时"
+                val supportsVision = !llm.base.contains("deepseek.com", ignoreCase = true)
+                val userContent: Any = if (reference != null && supportsVision) {
+                    JSONArray()
+                        .put(JSONObject().put("type", "text").put("text", cleanPrompt))
+                        .put(JSONObject().put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference))))
+                } else cleanPrompt
+                return@withContext compileWithRepair(llm, derivedTitle, messages(userContent), "在线代码建模")
+            } catch (e: TimeoutCancellationException) {
+                reason = "40 秒超时"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -87,38 +63,15 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         var reason = "无 Key"
         if (llm.key.isNotBlank()) {
             try {
-                val res = withTimeoutOrNull(24_000L) {
-                    val reqText = """当前模型名：$title
+                val request = """当前模型名：$title
 当前源码：
 ```
 $currentCode
 ```
-请按导演指令增量修改上面代码并输出修改后的完整可执行脚本（不要解释）：$cleanInst"""
-                    val messages = JSONArray()
-                        .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
-                        .put(JSONObject().put("role", "user").put("content", reqText))
-                    val firstCode = stripCodeFence(callLlmMessages(llm, messages))
-                    try {
-                        val (model, report) = CodeCadEngine.compileToModel(title, firstCode)
-                        return@withTimeoutOrNull CodeCadResult(model, report, "在线对话改模")
-                    } catch (compileErr: Exception) {
-                        val repair = JSONArray()
-                            .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
-                            .put(JSONObject().put("role", "user").put("content", reqText))
-                            .put(JSONObject().put("role", "assistant").put("content", firstCode))
-                            .put(
-                                JSONObject().put("role", "user").put(
-                                    "content",
-                                    "修改后代码编译失败：${compileErr.message}。请修复并仅输出完整可执行建模代码。"
-                                )
-                            )
-                        val repairedCode = stripCodeFence(callLlmMessages(llm, repair))
-                        val (model, report) = CodeCadEngine.compileToModel(title, repairedCode)
-                        return@withTimeoutOrNull CodeCadResult(model, report, "在线自修复改模")
-                    }
-                }
-                if (res != null) return@withContext res
-                reason = "24 秒超时"
+请按导演指令增量修改上面代码并输出修改后的完整可执行脚本：$cleanInst"""
+                return@withContext compileWithRepair(llm, title, messages(request), "在线对话改模")
+            } catch (e: TimeoutCancellationException) {
+                reason = "40 秒超时"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -130,23 +83,45 @@ $currentCode
         CodeCadResult(model, report, "改模需有效 Key（当前：$reason，已保留原模型）")
     }
 
-    private suspend fun callLlm(config: AiSettings, systemPrompt: String, userContent: Any): String {
-        val messages = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", systemPrompt))
-            .put(JSONObject().put("role", "user").put("content", userContent))
-        return callLlmMessages(config, messages)
+    private fun messages(userContent: Any) = JSONArray()
+        .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+        .put(JSONObject().put("role", "user").put("content", userContent))
+
+    internal suspend fun repairSet(config: AiSettings, title: String, code: String, error: CodeCadException): Model.CodeMesh {
+        val conversation = messages("修复整景建筑 $title，保留建筑的尺寸、布局、风格与挂点。")
+        appendRepair(conversation, code, error)
+        return compileWithRepair(config, title, conversation, "在线建筑自修复", repairs = 1).model
     }
 
-    private suspend fun callLlmMessages(config: AiSettings, messages: JSONArray): String {
-        val body = JSONObject()
-            .put("model", config.vision)
-            .put("messages", messages)
-            .put("max_tokens", 2048)
-        if (config.base.startsWith("https://ark.cn-beijing.volces.com/")) {
-            body.put("thinking", JSONObject().put("type", "disabled"))
+    private fun appendRepair(messages: JSONArray, code: String, error: CodeCadException) {
+        messages.put(JSONObject().put("role", "assistant").put("content", code))
+        messages.put(JSONObject().put("role", "user").put(
+            "content", "建模代码编译失败：${error.message}。请修复并仅输出完整可执行建模代码。"
+        ))
+    }
+
+    private suspend fun compileWithRepair(
+        config: AiSettings,
+        title: String,
+        messages: JSONArray,
+        source: String,
+        repairs: Int = 2
+    ): CodeCadResult {
+        for (attempt in 0..repairs) {
+            val code = stripCodeFence(withTimeout(40_000L) {
+                val body = JSONObject().put("model", config.vision).put("messages", messages).put("max_tokens", 4096)
+                val reply = transport.post(config, "chat/completions", body)
+                reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+            })
+            try {
+                val (model, report) = CodeCadEngine.compileToModel(title, code)
+                return CodeCadResult(model, report, if (attempt == 0) source else "$source · 自修复")
+            } catch (error: CodeCadException) {
+                if (attempt == repairs) throw error
+                appendRepair(messages, code, error)
+            }
         }
-        val reply = transport.post(config, "chat/completions", body)
-        return reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+        error("建模请求未执行")
     }
 
     internal fun stripCodeFence(raw: String): String {
@@ -172,24 +147,56 @@ $currentCode
     }
 
     companion object {
-        internal const val SYSTEM_PROMPT = """你是 LensStage 3D 参数化建模代码生成器，直接输出可在沙盒编译的建模脚本（仅输出代码，不要解释或多余文字）。
-坐标系：米(m)，+Y 向上，模型自动底面落地 y=0。尺寸通常在 0.8~2.6m 范围。
-可用语法：
-- 变量/数学：let x = 1.2; sin, cos, tan, abs, sqrt, min, max, floor, ceil, pow, clamp, rad, deg, PI, append(arr, val)
-- 控制流：for (i in 0..15) { ... } / for (i in 0..<n) { ... }, if (cond) { ... } else { ... }
-- 变换块：translate(x,y,z){...}, rotate(rx,ry,rz){...}(角度), scale(sx,sy,sz){...}, mirror("x"|"z"){...}, radial(count,radius){...}(可用索引 idx)
-- 材质：material(r,g,b) 或 material(r,g,b,emissive)（0..1；自发光用 emissive 0.85~0.98）
-- 造型：
-  box(w, h, d)
-  cylinder(r, h) / cylinder(rBot, rTop, h, segs)
-  sphere(r, segs) / cone(r, h, segs) / torus(majorR, minorR, segs)
-  extrude([[x,y], ...], depth)
-  lathe([[r,y], ...], segs)
-  tube([[x,y,z], ...], radius, segs)
-示例（带底座的复古灯柱）：
-material(0.26,0.28,0.30)
-translate(0,0.9,0){ cylinder(0.05,1.8) }
-translate(0,1.9,0){ material(1.0,0.78,0.40,0.9); lathe([[0.01,-0.16],[0.16,-0.08],[0.18,0.08],[0.01,0.16]],20) }"""
+        internal const val SYSTEM_PROMPT = """你是 LensStage 参数化建模师。只输出可执行 DSL，不要解释。单位为米，Y 向上。
+先用 let 定义尺寸、跨距、层高、挂点等布局参数，再用变量和表达式布局，禁止手算并散布魔法数字。
+优先用 stack { ... } 自底向上装配。每条直接子语句是一层，同层多件用 for/radial 或 translate(0,0,0) { ... } 分组。
+stack(overlap = 0.02) 自动让下一层底部咬入上一层顶部。grounded { ... } 将一组部件共同落地。floating { ... } 仅用于有意悬浮的装饰。
+建筑原语底部 y=0：pillar(radius,height)，arch(width,height,depth,thickness)，stairs(width,height,depth,steps)，wall(width,height,depth,windowCols=0,door=false)，roof(sides,radius,height,flare=0.25,overhang=0.2)，gable_roof(width,height,depth,overhang=0.15)。
+屋顶用一件 roof，不用散落的锥体。lantern(radius,height,cordLen=0.15) 例外，原点在顶部挂点，整个灯笼向下，灯身自发光。挂点应穿入檐梁。
+变换：translate(x,y,z)，rotate(rx,ry,rz)（度），scale(s) 或 scale(sx,sy,sz)，mirror("x" 或 "z")，radial(count,radius) 内可用 idx。
+材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型以中心为原点：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
+支持 for (i in 0..<n) { ... }、if/else 和 sin/cos/abs/sqrt/min/max/rad/PI。脚本编译后检查是否有悬空碎片。
+简例：
+let r = 1.2; let h = 1.8; let beam = 0.14; let n = 8; let join = 0.02
+stack(overlap = join) {
+  material(0.65,0.22,0.15)
+  radial(n,r * 0.74) { pillar(r * 0.08,h) }
+  material(0.25,0.16,0.10)
+  cylinder(r,r,beam,n)
+  material(0.14,0.24,0.28)
+  roof(n,r,r * 0.48)
+}
+radial(n,r * 0.88) { translate(0,h + beam - 2 * join,0) { lantern(r * 0.10,h * 0.16) } }
+"""
+
+        internal val PAVILION = """// 八角台基、朱柱与双层攒尖飞檐
+let n = 8; let radius = 1.25; let base = 0.26; let column = 1.62; let beam = 0.14; let join = 0.02
+stack(overlap = join) {
+  material(0.55,0.60,0.61)
+  cylinder(radius * 1.18,radius * 1.12,base,n)
+  material(0.58,0.13,0.10)
+  radial(n,radius * 0.76) { pillar(radius * 0.073,column) }
+  material(0.29,0.15,0.09)
+  cylinder(radius * 1.03,radius,beam,n)
+  material(0.12,0.24,0.28)
+  roof(n,radius,0.42,flare = 0.42)
+}
+let eave = base + column + beam - 3 * join
+// 上层鼓座从下檐面内伸出，托住第二重屋顶
+translate(0,eave + 0.36,0) {
+  stack(overlap = join) {
+    material(0.53,0.18,0.12)
+    cylinder(0.52,0.46,0.26,n)
+    material(0.10,0.21,0.26)
+    roof(n,0.68,0.64,flare = 0.38,overhang = 0.10)
+    material(0.82,0.63,0.25)
+    lathe([[0.06,0],[0.10,0.10],[0.055,0.17],[0.003,0.24]],20)
+  }
+}
+radial(n,radius * 0.92) {
+  translate(0,eave + join,0) { material(0.98,0.19,0.08); lantern(0.12,0.30,cordLen = 0.19) }
+}
+"""
 
         val PRESETS = listOf(
             CodePreset(
@@ -225,46 +232,7 @@ tube(railPts, 0.036, 16)
                 title = "飞檐灯笼古亭",
                 shortLabel = "飞檐古亭",
                 prompt = "建造一座双层翘角飞檐、八角台基、朱红立柱与 6 盏发光红灯笼的东方古亭",
-                code = """// 飞檐灯笼古亭：八角台基 + 6 朱红立柱 + 双层翘角飞檐 + 宝顶 + 发光红灯笼
-material(0.70, 0.68, 0.65)
-translate(0, 0.07, 0) { cylinder(1.38, 1.32, 0.14, 8) }
-translate(0, 0.19, 0) { cylinder(1.22, 1.16, 0.10, 8) }
-// 朱红六柱与下层裙栏
-radial(6, 0.92) {
-  material(0.78, 0.22, 0.18)
-  translate(0, 1.04, 0) { cylinder(0.07, 1.62) }
-  translate(0, 0.42, 0) { rotate(0, 90, 0) { box(0.95, 0.36, 0.05) } }
-}
-// 下层翘角飞檐
-radial(6, 0.0) {
-  material(0.24, 0.26, 0.30)
-  translate(0.78, 1.88, 0) {
-    extrude([[ -0.68, -0.05 ], [ 0.42, -0.02 ], [ 0.72, 0.18 ], [ 0.56, 0.24 ], [ 0.28, 0.09 ], [ -0.68, 0.08 ]], 0.96)
-  }
-}
-// 上层小亭身与二层翘角飞檐 + 宝顶
-material(0.76, 0.24, 0.18)
-translate(0, 2.08, 0) { cylinder(0.56, 0.50, 0.32, 6) }
-radial(6, 0.0) {
-  material(0.22, 0.24, 0.28)
-  translate(0.46, 2.26, 0) {
-    extrude([[ -0.42, -0.04 ], [ 0.28, -0.01 ], [ 0.52, 0.16 ], [ 0.38, 0.21 ], [ 0.18, 0.08 ], [ -0.42, 0.07 ]], 0.58)
-  }
-}
-material(0.84, 0.68, 0.32)
-translate(0, 2.38, 0) {
-  lathe([[0.01, 0.0], [0.56, 0.0], [0.24, 0.26], [0.09, 0.42], [0.13, 0.50], [0.02, 0.64]], 18)
-}
-// 檐下 6 盏自发光红灯笼
-radial(6, 1.08) {
-  material(0.18, 0.18, 0.20)
-  translate(0, 1.78, 0) { cylinder(0.01, 0.14) }
-  material(0.98, 0.32, 0.16, 0.92)
-  translate(0, 1.62, 0) {
-    lathe([[0.04, -0.10], [0.12, -0.06], [0.13, 0.04], [0.05, 0.10]], 16)
-  }
-}
-"""
+                code = PAVILION
             ),
             CodePreset(
                 title = "复古咖啡机车",
@@ -295,7 +263,7 @@ translate(0.18, 0.78, 0) {
   extrude([[ -0.34, -0.04 ], [ -0.22, 0.14 ], [ 0.12, 0.18 ], [ 0.32, 0.07 ], [ 0.30, -0.08 ], [ -0.30, -0.08 ]], 0.34)
 }
 material(0.42, 0.24, 0.14)
-translate(-0.42, 0.72, 0) {
+translate(-0.37, 0.68, 0) {
   extrude([[ -0.32, -0.04 ], [ -0.28, 0.10 ], [ -0.06, 0.06 ], [ 0.28, 0.02 ], [ 0.28, -0.05 ]], 0.28)
 }
 // 咖啡弯把与镜像双排气管
