@@ -46,6 +46,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     private val propModels = mutableMapOf<Int, Model>()
     private val propMeshes = mutableMapOf<Int, MutableList<MeshResource>>()
     private val buildNodes = mutableMapOf<Int, List<BuildNode>>()
+    private var renderedConstruction: BuildPlayback? = null
     private val lights = mutableMapOf<Int, SpotLightComponent>()
     private val lampGuides = mutableMapOf<Int, LampGuide>()
 
@@ -78,7 +79,9 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     private var animating = false
     private var finder: Viewfinder? = null
 
-    private data class BuildNode(val entity: Entity, val pivotY: Float, val tier: Int)
+    private class BuildNode(val entity: Entity, val pivotY: Float, val tier: Int) {
+        var growth = BuildGrowth(1f, 1f, true)
+    }
 
     private data class LampGuide(
         val root: Entity,
@@ -583,11 +586,19 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         lastScale = scale
     }
 
-    private fun syncConstruction(state: SetState, worldScale: Float) {
-        val active = state.construction
-        val last = previous?.construction
+    fun advanceConstruction(state: SetState, elapsed: Float) {
+        val active = state.construction ?: return
+        syncConstruction(state, lastScale, active.copy(elapsed = elapsed.coerceAtMost(active.duration)))
+    }
+
+    private fun syncConstruction(state: SetState, worldScale: Float, frame: BuildPlayback? = null) {
+        val last = renderedConstruction
+        val active = frame ?: state.construction?.let { requested ->
+            last?.takeIf { it.generation == requested.generation && it.elapsed > requested.elapsed } ?: requested
+        }
         if (active == null && last == null) return
-        if (active == last && previous?.props === state.props && lastScale == worldScale) return
+        val propsChanged = previous?.props !== state.props || lastScale != worldScale
+        if (active == last && !propsChanged) return
         val touched = active?.ids.orEmpty() + last?.ids.orEmpty()
         for (prop in state.props) {
             if (prop.id !in touched) continue
@@ -595,17 +606,23 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
             val lamp = prop.lamp
             if (lamp != null) {
                 val gain = playback?.let(::buildLightGain) ?: 1f
-                lights[prop.id]?.intensity = lamp.intensity * worldScale * worldScale * gain
-                syncLampGuide(prop, gain)
+                val oldGain = last?.takeIf { prop.id in it.ids }?.let(::buildLightGain) ?: 1f
+                if (gain != oldGain || propsChanged) {
+                    lights[prop.id]?.intensity = lamp.intensity * worldScale * worldScale * gain
+                    syncLampGuide(prop, gain)
+                }
             } else {
-                for ((entity, pivot, tier) in buildNodes[prop.id].orEmpty()) {
-                    val growth = playback?.let { buildGrowth(it, prop.buildRole, tier) } ?: BuildGrowth(1f, 1f, true)
-                    entity.pose.setPosition(Vector3(0f, growth.offsetY(pivot), 0f))
-                    entity.pose.setScaleVector(Vector3(growth.scaleXZ, growth.scaleY, growth.scaleXZ))
-                    entity.enabled = growth.visible
+                for (node in buildNodes[prop.id].orEmpty()) {
+                    val growth = playback?.let { buildGrowth(it, prop.buildRole, node.tier) } ?: BuildGrowth(1f, 1f, true)
+                    if (growth == node.growth) continue
+                    node.entity.pose.setPosition(Vector3(0f, growth.offsetY(node.pivotY), 0f))
+                    node.entity.pose.setScaleVector(Vector3(growth.scaleXZ, growth.scaleY, growth.scaleXZ))
+                    if (node.growth.visible != growth.visible) node.entity.enabled = growth.visible
+                    node.growth = growth
                 }
             }
         }
+        renderedConstruction = active
     }
 
     private fun ensureBeamTexture(): TextureResource {

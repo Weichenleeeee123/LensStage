@@ -70,10 +70,15 @@ fun HomeStage(studio: Boolean) {
         }
         val origin = withFrameNanos { it } - (build.elapsed * 1e9).toLong()
         Log.i("LensStageBuild", "Start generation=${build.generation} fullSet=${build.fullSet} duration=${build.duration}")
-        while (isActive && store.state.value.construction?.generation == build.generation) {
-            val now = withFrameNanos { it }
-            store.advanceConstruction(build.generation, (now - origin) * 1e-9f)
+        while (isActive) {
+            val elapsed = (withFrameNanos { it } - origin) * 1e-9f
+            val snapshot = store.state.value
+            if (snapshot.construction?.generation != build.generation) break
+            // Drive the ECS graph directly so scale updates do not depend on a Compose recomposition.
+            scene.advanceConstruction(snapshot, elapsed)
+            if (elapsed >= build.duration) break
         }
+        store.advanceConstruction(build.generation, build.duration)
     }
     LaunchedEffect(studio) {
         if (!studio) return@LaunchedEffect
