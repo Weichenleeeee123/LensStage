@@ -39,6 +39,6 @@ fun mrTableCameraPosition(position: V3): V3 = V3(
 
 data class SetSurface(val center: V3, val size: V3, val shade: Float)
 val studioSurfaces = listOf(
-    SetSurface(V3(0f,-.07f,0f),V3(5.15f,.14f,3.55f),.32f),
+    studioDeck,
     SetSurface(V3(0f,-.20f,0f),V3(36f,.1f,36f),.20f)
 )

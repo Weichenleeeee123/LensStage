@@ -112,10 +112,51 @@ val openingSet = listOf(
 fun radians(degrees: Float) = Math.toRadians(degrees.toDouble()).toFloat()
 
 data class Camera(val position: V3 = V3(0f,1.43f,4.2f), val yaw: Float = 0f, val pitch: Float = 0f) {
+    fun bounded() = copy(position = V3(
+        position.x.coerceIn(-7.5f, 7.5f),
+        position.y.coerceIn(.25f, 6f),
+        position.z.coerceIn(-7.5f, 9.5f)
+    ))
+
+    companion object {
+        fun aimed(position: V3, subject: V3): Camera {
+            val direction = subject + position * -1f
+            val angles = frustumRayOrientation(direction.x, direction.y, direction.z)
+            return Camera(position, angles.yawDeg, angles.pitchDeg)
+        }
+    }
+
     fun translate(right: Float, up: Float, forward: Float): Camera {
         val angle = radians(yaw)
         return copy(position = position + V3(right*cos(angle)-forward*sin(angle), up,
             -right*sin(angle)-forward*cos(angle)))
+    }
+}
+
+data class CameraSetup(val camera: Camera, val focal: Int = 24)
+
+enum class CameraPreset(val label: String) {
+    WIDE("大全景"), DIALOGUE("中景对话"), OVER_SHOULDER("过肩特写"), LOW("低机位");
+
+    fun setup(props: List<Prop>): CameraSetup {
+        val actors = props.filter { (it.model as? Model.Stock)?.asset?.family == Family.ACTOR }
+        val first = actors.firstOrNull()?.position ?: V3(-.7f, 0f, -.5f)
+        val second = actors.getOrNull(1)?.position ?: first + V3(1.4f, 0f, 0f)
+        val center = (first + second) * .5f
+        val wide = Camera.aimed(V3(0f, 2.6f, 8.9f), V3(0f, 1.4f, -2f))
+        val setup = when (this) {
+            WIDE -> CameraSetup(wide)
+            DIALOGUE -> CameraSetup(Camera.aimed(center + V3(.25f, 1.55f, 4.5f), center + V3(y = 1.15f)), 50)
+            OVER_SHOULDER -> {
+                val dx = second.x - first.x
+                val dz = second.z - first.z
+                val yaw = frustumRayOrientation(dx, 0f, dz - .001f).yawDeg
+                val behind = Camera(first + V3(y = 1.62f), yaw).translate(.36f, 0f, -1.7f)
+                CameraSetup(Camera.aimed(behind.position, second + V3(y = 1.45f)), 85)
+            }
+            LOW -> CameraSetup(Camera.aimed(center + V3(-2f, .42f, 3.7f), center + V3(0f, 2f, -1.6f)))
+        }
+        return setup.copy(camera = setup.camera.bounded())
     }
 }
 

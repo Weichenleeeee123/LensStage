@@ -145,7 +145,7 @@ internal class GuideGeometry(private val assets: AssetManager) {
 
         return buildList {
             val cube = get("geometry/box.glb")
-            studioSurfaces.take(2).forEach { add(Draw(cube, transform(it.center, s = it.size), it.shade, false)) }
+            studioSurfaces.forEach { add(Draw(cube, transform(it.center, s = it.size), it.shade, false)) }
             fun primitive(spec: Primitive, parent: FloatArray) {
                 val m = times(parent, transform(spec.position, spec.rotation, spec.size))
                 if (spec.shape != Solid.GROUP) {

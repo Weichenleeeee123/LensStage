@@ -15,7 +15,7 @@ import java.nio.ByteOrder
 
 private const val WIDTH = 1024
 private const val HEIGHT = 576
-private const val SHADOW = 512
+private const val SHADOW = 1024
 private const val BATCH = 4
 
 /** This context lives exclusively on the shutter worker. Its Pbuffer is independent of the SDK. */
@@ -56,7 +56,7 @@ internal class GuideRenderer(assets: AssetManager) {
         draws = geometry.compile(props)
         lights = props.filter { it.lamp != null && it.lamp.intensity>0f }.map {
             val m = transform(it.position,it.rotation)
-            Light(it,times(projection(41f,1f,.04f,9f),inverse(m)),V3(-m[8],-m[9],-m[10]))
+            Light(it,times(projection(SPOT_OUTER, 1f, SPOT_NEAR, SPOT_RANGE),inverse(m)),V3(-m[8],-m[9],-m[10]))
         }
         if (shadowTexture != 0) glDeleteTextures(1,intArrayOf(shadowTexture),0)
         val id = IntArray(1)
@@ -95,7 +95,7 @@ internal class GuideRenderer(assets: AssetManager) {
         if (source !== state.props) rebuild(state.props)
         val c = state.camera
         val view = inverse(transform(c.position,V3(c.pitch,c.yaw,0f)))
-        val vp = times(projection(verticalFov(state.focal),16f/9,.05f,60f),view)
+        val vp = times(projection(verticalFov(state.focal),16f/9, CAMERA_NEAR, CAMERA_FAR),view)
         glViewport(0,0,WIDTH,HEIGHT)
         glClearColor(.025f,.03f,.04f,1f)
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
@@ -210,8 +210,8 @@ void main(){
         float dist=length(delta);
         vec3 dir=delta/max(dist,.0001);
         // The SDK exposes full cone angles (19 and 41 degrees).
-        float cone=clamp((dot(-dir,axis[i])-cos(radians(20.5)))/
-                         (cos(radians(9.5))-cos(radians(20.5))),0.,1.);
+        float cone=clamp((dot(-dir,axis[i])-cos(radians(${SPOT_OUTER / 2f})))/
+                         (cos(radians(${SPOT_INNER / 2f}))-cos(radians(${SPOT_OUTER / 2f}))),0.,1.);
         vec4 h=lightVP[i]*vec4(point,1.);
         vec3 uvz=h.xyz/h.w*.5+.5;
         if(h.w<=0. || any(lessThan(uvz,vec3(0.))) || any(greaterThan(uvz,vec3(1.)))) continue;

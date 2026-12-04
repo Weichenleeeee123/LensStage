@@ -670,36 +670,45 @@ internal fun StudioBar(onReturn: () -> Unit) {
             enter = expandVertically(),
             exit = shrinkVertically()
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Control(
-                    text = if (state.aspectScope) "2.39:1" else "16:9",
-                    chosen = state.aspectScope,
-                    fontSize = 16.sp,
-                    horizontalPadding = 10.dp
-                ) { store.toggleAspectScope() }
-                Shot.entries.forEach { shot ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Control(
-                        text = shot.label,
-                        chosen = state.shot == shot,
+                        text = if (state.aspectScope) "2.39:1" else "16:9",
+                        chosen = state.aspectScope,
                         fontSize = 16.sp,
                         horizontalPadding = 10.dp
-                    ) { store.startShot(shot) }
+                    ) { store.toggleAspectScope() }
+                    Shot.entries.forEach { shot ->
+                        Control(
+                            text = shot.label,
+                            chosen = state.shot == shot,
+                            fontSize = 16.sp,
+                            horizontalPadding = 10.dp
+                        ) { store.startShot(shot) }
+                    }
+                    Control(
+                        text = "${state.style.label} ↻",
+                        fontSize = 16.sp,
+                        horizontalPadding = 10.dp
+                    ) {
+                        val all = Style.entries
+                        store.style(all[(state.style.ordinal + 1) % all.size])
+                    }
+                    Control("复位", fontSize = 16.sp, horizontalPadding = 10.dp) { store.resetCamera() }
+                    Spacer(Modifier.weight(1f))
+                    StatusPill(status, pulsing = busy || state.recording)
                 }
-                Control(
-                    text = "${state.style.label} ↻",
-                    fontSize = 16.sp,
-                    horizontalPadding = 10.dp
-                ) {
-                    val all = Style.entries
-                    store.style(all[(state.style.ordinal + 1) % all.size])
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    CameraPreset.entries.forEach { preset ->
+                        Control(preset.label, fontSize = 15.sp, horizontalPadding = 10.dp) {
+                            store.cameraPreset(preset)
+                        }
+                    }
                 }
-                Control("复位", fontSize = 16.sp, horizontalPadding = 10.dp) { store.resetCamera() }
-                Spacer(Modifier.weight(1f))
-                StatusPill(status, pulsing = busy || state.recording)
             }
         }
 

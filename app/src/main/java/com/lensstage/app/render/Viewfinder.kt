@@ -1,5 +1,7 @@
 package com.lensstage.app.render
 
+import com.lensstage.app.domain.CAMERA_FAR
+import com.lensstage.app.domain.CAMERA_NEAR
 import com.lensstage.app.domain.scopeBarHeight
 import com.lensstage.app.domain.verticalFov
 import com.pico.spatial.core.ecs.*
@@ -171,7 +173,7 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
 
     fun lens(mm: Int) {
         if (mm == focal) return
-        camera.setPerspectiveCameraParameters(verticalFov(mm), 16f / 9f, .05f, 60f)
+        camera.setPerspectiveCameraParameters(verticalFov(mm), 16f / 9f, CAMERA_NEAR, CAMERA_FAR)
         focal = mm
     }
 

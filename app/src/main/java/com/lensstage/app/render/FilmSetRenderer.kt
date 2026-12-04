@@ -12,6 +12,7 @@ import com.lensstage.app.domain.*
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.SetState
 import com.pico.spatial.core.ecs.*
+import com.pico.spatial.core.ecs.light.ShadowClippingPlaneType
 import com.pico.spatial.core.ecs.animation.AnimationBindTarget
 import com.pico.spatial.core.ecs.animation.EaseType
 import com.pico.spatial.core.ecs.animation.TweenAnimation
@@ -21,8 +22,6 @@ import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Transform
 import com.pico.spatial.core.math.Vector3
 import kotlinx.coroutines.delay
-
-const val TABLE_SCALE = .135f
 
 private val Entity.pose get() = checkNotNull(components.get<TransformComponent>())
 private fun V3.vector() = Vector3(x, y, z)
@@ -67,6 +66,14 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
 
     private var previous: SetState? = null
     private var lastScale = -1f
+    private var fittedDeck = openingDeck
+    private var fittedScale = .135f
+    private lateinit var deckNode: Entity
+    private lateinit var openingMarks: Entity
+    private val gridX = mutableMapOf<Int, Entity>()
+    private val gridZ = mutableMapOf<Int, Entity>()
+    private val borderNodes = mutableListOf<Entity>()
+    private var visibleDeck: SetSurface? = null
     private var animating = false
     private var finder: Viewfinder? = null
 
@@ -92,8 +99,9 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     }
 
     suspend fun transition(returning: Boolean) {
-        val camera = LensStageStore.state.value.camera
-        val table = Transform(Vector3(0f, -.38f, -1.35f), EulerAngles(15f, -9f, 0f), Vector3(TABLE_SCALE))
+        val snapshot = LensStageStore.state.value
+        val camera = snapshot.camera
+        val table = Transform(Vector3(0f, -.38f, -1.35f), EulerAngles(15f, -9f, 0f), Vector3(snapshot.miniatureScale))
         val stage = Transform((camera.position * -1f).vector(), EulerAngles(0f, 0f, 0f), Vector3(1f))
         val tween = TweenAnimation.createTweenAnimation(
             bindTarget = AnimationBindTarget.bindTransform(),
@@ -124,7 +132,8 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
 
     fun initialize(state: SetState) {
         root.setName(if (studio) "LensStage studio" else "LensStage miniature")
-        studioSurfaces.take(if (studio) 2 else 1).forEach { box(stageSet, it.center, it.size, it.shade) }
+        deckNode = box(stageSet, studioDeck.center, studioDeck.size, studioDeck.shade)
+        if (studio) studioSurfaces.drop(1).forEach { box(stageSet, it.center, it.size, it.shade) }
         val fill = Entity()
         stageSet.addChild(fill)
         fill.pose.setEulerAngles(EulerAngles(-48f, -28f, 0f))
@@ -171,28 +180,19 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
             setBaseColor(Color4(0.50f, 0.84f, 0.74f, 0.72f))
         }
 
-        fun strip(pos: Vector3, scale: Vector3, mat: UnlitMaterial, yaw: Float = 0f, parent: Entity = stageGuides) {
+        fun strip(pos: Vector3, scale: Vector3, mat: UnlitMaterial, parent: Entity = stageGuides): Entity {
             val e = Entity()
             parent.addChild(e)
             e.pose.setPosition(pos)
             e.pose.setScaleVector(scale)
-            if (yaw != 0f) e.pose.setEulerAngles(EulerAngles(0f, yaw, 0f))
             e.components.set(ModelComponent(unitBox, mat))
+            return e
         }
 
-        // Metric stage deck grid (deck spans 5.15m x 3.55m, top at y = 0)
-        for (xi in -2..2) {
-            strip(Vector3(xi.toFloat(), 0.003f, 0f), Vector3(0.012f, 0.001f, 3.52f), if (xi == 0) axisMat else gridMat)
-        }
-        for (zi in -1..1) {
-            strip(Vector3(0f, 0.003f, zi.toFloat()), Vector3(5.12f, 0.001f, 0.012f), if (zi == 0) axisMat else gridMat)
-        }
-
-        // Glowing deck perimeter border
-        strip(Vector3(0f, 0.004f, -1.765f), Vector3(5.15f, 0.0014f, 0.018f), borderMat)
-        strip(Vector3(0f, 0.004f, 1.765f), Vector3(5.15f, 0.0014f, 0.018f), borderMat)
-        strip(Vector3(-2.565f, 0.004f, 0f), Vector3(0.018f, 0.0014f, 3.55f), borderMat)
-        strip(Vector3(2.565f, 0.004f, 0f), Vector3(0.018f, 0.0014f, 3.55f), borderMat)
+        for (x in -7..7) gridX[x] = strip(Vector3(0f), Vector3(1f), if (x == 0) axisMat else gridMat)
+        for (z in -7..6) gridZ[z] = strip(Vector3(0f), Vector3(1f), if (z == 0) axisMat else gridMat)
+        repeat(4) { borderNodes += strip(Vector3(0f), Vector3(1f), borderMat) }
+        openingMarks = Entity().also { stageGuides.addChild(it) }
 
         // Classic cinema T-marks (crimson for key actor, amber for secondary blocking)
         val crimsonTape = own(UnlitMaterial.create()).apply {
@@ -205,7 +205,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         }
         fun tMark(x: Float, z: Float, yaw: Float, mat: UnlitMaterial) {
             val anchor = Entity()
-            stageGuides.addChild(anchor)
+            openingMarks.addChild(anchor)
             anchor.pose.setPosition(Vector3(x, 0.0045f, z))
             anchor.pose.setEulerAngles(EulerAngles(0f, yaw, 0f))
             strip(Vector3(0f, 0f, 0f), Vector3(0.28f, 0.0016f, 0.030f), mat, parent = anchor)
@@ -214,6 +214,35 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         tMark(-0.60f, 0.02f, 34f, crimsonTape)
         tMark(0.66f, 0.38f, -44f, amberTape)
         tMark(0.00f, 1.15f, 0f, amberTape)
+    }
+
+    private fun syncDeck(deck: SetSurface) {
+        if (visibleDeck == deck) return
+        visibleDeck = deck
+        deckNode.pose.setPosition(deck.center.vector())
+        deckNode.pose.setScaleVector(deck.size.vector())
+        val left = deck.center.x - deck.size.x / 2f
+        val right = deck.center.x + deck.size.x / 2f
+        val back = deck.center.z - deck.size.z / 2f
+        val front = deck.center.z + deck.size.z / 2f
+        for ((x, line) in gridX) {
+            line.enabled = x > left + .02f && x < right - .02f
+            line.pose.setPosition(Vector3(x.toFloat(), .003f, deck.center.z))
+            line.pose.setScaleVector(Vector3(.012f, .001f, deck.size.z - .03f))
+        }
+        for ((z, line) in gridZ) {
+            line.enabled = z > back + .02f && z < front - .02f
+            line.pose.setPosition(Vector3(deck.center.x, .003f, z.toFloat()))
+            line.pose.setScaleVector(Vector3(deck.size.x - .03f, .001f, .012f))
+        }
+        for ((i, z) in listOf(back + .01f, front - .01f).withIndex()) {
+            borderNodes[i].pose.setPosition(Vector3(deck.center.x, .004f, z))
+            borderNodes[i].pose.setScaleVector(Vector3(deck.size.x, .0014f, .018f))
+        }
+        for ((i, x) in listOf(left + .01f, right - .01f).withIndex()) {
+            borderNodes[i + 2].pose.setPosition(Vector3(x, .004f, deck.center.z))
+            borderNodes[i + 2].pose.setScaleVector(Vector3(.018f, .0014f, deck.size.z))
+        }
     }
 
     private fun buildSelectionGuide() {
@@ -462,7 +491,16 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
 
         val t = if (studio) state.progress else 0f
         if (studio) applySky(state.style, t)
-        val scale = TABLE_SCALE + (1f - TABLE_SCALE) * t
+        if (previous?.props !== state.props || previous?.fullSet != state.fullSet) {
+            fittedDeck = state.miniatureDeck
+            fittedScale = state.miniatureScale
+            openingMarks.enabled = !state.fullSet
+        }
+        val scale = fittedScale + (1f - fittedScale) * t
+        syncDeck(if (!studio || t == 0f) fittedDeck else if (t == 1f || fittedDeck == studioDeck) studioDeck else {
+            studioDeck.copy(center = fittedDeck.center * (1f - t) + studioDeck.center * t,
+                size = fittedDeck.size * (1f - t) + studioDeck.size * t)
+        })
         val camera = state.camera
         if (!animating && (lastScale != scale || (studio && previous?.camera != camera))) {
             if (studio) {
@@ -515,15 +553,17 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
                     val rgb = settings.gel.rgb
                     light.color = Color4(rgb.x, rgb.y, rgb.z, 1f)
                     light.intensity = settings.intensity * scale * scale
-                    light.attenuationRadius = 9f * scale
+                    light.attenuationRadius = SPOT_RANGE * scale
+                    light.shadowClippingPlaneType = ShadowClippingPlaneType.Fixed(SPOT_NEAR * scale, SPOT_RANGE * scale)
                 }
             }
         }
-        if (studio && lastScale != scale && previous?.props === state.props) {
+        if (lastScale != scale && previous?.props === state.props) {
             for ((id, light) in lights) {
                 val lamp = state.props.first { it.id == id }.lamp ?: continue
                 light.intensity = lamp.intensity * scale * scale
-                light.attenuationRadius = 9f * scale
+                light.attenuationRadius = SPOT_RANGE * scale
+                light.shadowClippingPlaneType = ShadowClippingPlaneType.Fixed(SPOT_NEAR * scale, SPOT_RANGE * scale)
             }
         }
         if (previous?.selected != state.selected || previous?.props !== state.props) {
@@ -669,8 +709,8 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         prepare(model)
         if (prop.lamp != null) {
             val lamp = SpotLightComponent(
-                color = Color4.WHITE, intensity = 1f, attenuationRadius = 9f,
-                innerAngle = 19f, outerAngle = 41f, castsShadowEnabled = true
+                color = Color4.WHITE, intensity = 1f, attenuationRadius = SPOT_RANGE,
+                innerAngle = SPOT_INNER, outerAngle = SPOT_OUTER, castsShadowEnabled = true
             )
             node.components.set(lamp)
             lights[prop.id] = lamp
@@ -756,13 +796,14 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
         return pbrColorMaterial(base.x.coerceIn(0f, 1f), base.y.coerceIn(0f, 1f), base.z.coerceIn(0f, 1f))
     }
 
-    private fun box(parent: Entity, center: V3, size: V3, shade: Float) {
+    private fun box(parent: Entity, center: V3, size: V3, shade: Float): Entity {
         val entity = Entity()
         parent.addChild(entity)
         entity.pose.setPosition(center.vector())
         entity.pose.setScaleVector(size.vector())
         entity.components.set(ModelComponent(mesh(Solid.BOX), material(shade)))
         entity.components.set(DynamicShadowComponent(false, true))
+        return entity
     }
 
     private fun mesh(shape: Solid) = meshes.getOrPut(shape) {
