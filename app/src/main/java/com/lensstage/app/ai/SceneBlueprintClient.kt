@@ -15,15 +15,37 @@ data class BlueprintResult(
     val props: List<Prop>, val source: String, val style: Style, val camera: CameraSetup? = null
 )
 
+internal enum class ScenePhase(val label: String) {
+    PLAN("1/2 规划片场骨架与走位…"),
+    HERO("2/2 代码雕琢主体建筑…"),
+    BUILD("正在搭建片场…")
+}
+
 internal class SceneBlueprintClient(private val transport: AiTransport = ArkTransport) {
-    suspend fun build(ctx: Context,config: AiSettings,script: String,reference: ByteArray?,style: Style): BlueprintResult =
+    suspend fun build(
+        ctx: Context,
+        config: AiSettings,
+        script: String,
+        reference: ByteArray?,
+        style: Style,
+        onProgress: suspend (ScenePhase) -> Unit = {}
+    ): BlueprintResult = build(config, script, reference, style, onProgress)
+
+    internal suspend fun build(
+        config: AiSettings,
+        script: String,
+        reference: ByteArray?,
+        style: Style,
+        onProgress: suspend (ScenePhase) -> Unit = {}
+    ): BlueprintResult =
         withContext(Dispatchers.Default) {
             val llm = config.forLlm()
             val chosenStyle = styleFor(script, style)
             var reason = "无 Key"
             if (llm.key.isNotBlank()) {
                 try {
-                    val raw = withTimeoutOrNull(28_000) {
+                    onProgress(ScenePhase.PLAN)
+                    val raw = withTimeoutOrNull(20_000) {
                         val userText = script.ifBlank { "Reconstruct the reference composition." }
                         val supportsVision = !llm.base.contains("deepseek.com", ignoreCase = true)
                         val userContent: Any = if (reference != null && supportsVision) {
@@ -36,16 +58,27 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                             .put(JSONObject().put("role", "system").put("content", instructions))
                             .put(JSONObject().put("role", "user").put("content", userContent))
                         val body = JSONObject().put("model", llm.vision).put("messages", messages)
-                            .put("max_tokens", 4096).put("response_format", JSONObject().put("type", "json_object"))
+                            .put("max_tokens", 1600).put("response_format", JSONObject().put("type", "json_object"))
                         val reply = transport.post(llm, "chat/completions", body)
                         reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
                     }
-                    if (raw != null) return@withContext decodeFullSet(raw, chosenStyle, llm)
-                    reason = "28 秒超时"
+                    if (raw != null) {
+                        val plan = JSONObject(stripCodeFence(raw))
+                        val result = if (plan.has("stage_shell") || plan.has("hero") || !plan.has("props")) {
+                            assemble(plan, chosenStyle, script, config, onProgress)
+                        } else {
+                            decodeFullSet(raw, chosenStyle, llm)
+                        }
+                        onProgress(ScenePhase.BUILD)
+                        return@withContext result
+                    }
+                    reason = "20 秒超时"
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用" }
             }
-            OfflineFilmSets.build(chosenStyle, "离线预设 · $reason")
+            onProgress(ScenePhase.BUILD)
+            if (llm.key.isBlank()) OfflineFilmSets.build(chosenStyle, "离线预设 · $reason")
+            else assemble(JSONObject(), chosenStyle, script, AiSettings(), {}, "离线预设 · $reason")
         }
 
     private fun styleFor(script: String, style: Style) = when {
@@ -55,15 +88,96 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         else -> style
     }
 
-    private val instructions = """你是电影片场美术指导。只输出一个 JSON 对象，按 14m × 12m 地板设计完整片场。米为单位，Y 向上，镜头通常从 +Z 看向 -Z。
-格式：{"code_sets":[{"name":"建筑群","code":"完整 DSL 脚本","position":[0,0,-2],"rotation":[0,0,0],"scale":1,"footprint":[5,3,3],"fallback":{"name":"备用立面","root":{"type":"archway","size":[4,3,0.5]}}}],"props":[{"asset":"STANDOFF","position":[-1,0,1],"rotation":[0,30,0],"scale":1}],"lights":[{"asset":"AMBER","position":[-3,4,3],"rotation":[-25,-35,0],"gel":"WARM","intensity":22000}],"camera_preset":{"position":[0,2,8],"target":[0,1.5,-2],"focal":24}}
-严格 JSON：小数带前导 0，DSL 字符串转义换行及双引号。code_sets 1–2 件，每件可包括整片建筑群。各建筑分区不要互相穿插。footprint 为可选的 [宽,高,深]，供脚本失败时同区域降级。fallback 可用 group、box、cylinder、stairs、railing、archway、neon_sign、lantern_post。
-props 要同时有前景叙事道具和演员调度，优先使用 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STREETLAMP、TABLE，也支持用 blueprint:{name,root} 指定复合道具。
-道具和建筑的锚点 X ∈ [-6,6]、Z ∈ [-6.5,4.5]，考虑各自尺寸、演员脚点和视线，预留入口及相机视线。
-lights 必须有 2–3 盏，y ∈ [2.5,5.5]，旋转依序为俯仰、偏航、横滚（度），灯指向局部 -Z。做主光、轮廓光和环境填光，可用 WARM、COOL、WHITE，亮度 0–30000 lm。
-camera_preset 可省略，focal 必须是 24、50 或 85。用前景框住中景主体，侧翼/后景是可辨识街道或庭院，避免旧场景假设。
-下面的 DSL 说明适用于每个 code 字段，整个回复仍须遵循上述 JSON 格式。
-${CodeCadClient.SYSTEM_PROMPT}"""
+    private val instructions = """你是 LensStage 电影导演。只输出精简 JSON，确定空间骨架、一个中央主体、演员走位、灯位和初始机位。主体只写自然语言 brief。
+示例：
+{"style":"RAIN","stage_shell":{"type":"courtyard","palette":"rain","options":{"corridor_height":2.2,"lanterns":true,"bridge":true}},"hero":{"title":"双层飞檐古亭","brief":"八角台基、双层飞檐、朱红立柱与红灯笼，宽约 3.2m","position":[0,0,-1.8],"yaw":0,"max_width":4.2,"max_depth":4.2},"props":[{"asset":"STANDOFF","position":[-1.4,0,1.4],"rotation":[0,28,0],"scale":1},{"asset":"GLANCE","position":[1.5,0,1.4]},{"asset":"STREETLAMP","position":[-3,0,3]}],"lights":[{"asset":"AMBER","position":[-3.4,4.2,3.2],"rotation":[-28,-32,0],"gel":"WARM","intensity":22000},{"asset":"CYAN","position":[3.6,3.8,-1.8],"rotation":[-24,130,0],"gel":"COOL","intensity":16000}],"camera_preset":{"position":[0,2,6.9],"target":[0,1.4,-1.8],"focal":24}}
+stage_shell.type 是 courtyard、street、terrace、interior、plaza 之一。courtyard 可用 rain/warm/jade，options 有 corridor_height、lanterns、bridge。street 可用 cyber/rain/warm，options 有 street_width（5.5..8）、skybridge、neon。terrace 有 steps、rail_lamps。interior 有 arches。plaza 有 columns（4..10）。style 是 RAIN、NEON、SUN 之一。骨架自动提供左右空间和后景。
+X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.8] 附近，留出前向视线。props 只用已有素材，比如 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STREETLAMP、TABLE。lights 用 AMBER、CYAN、SOFT，y ∈ [2.5,5.5]，旋转单位为度，依次为俯仰、偏航、横滚。focal 为 24/50/85。"""
+
+    private suspend fun assemble(
+        plan: JSONObject,
+        chosenStyle: Style,
+        script: String,
+        config: AiSettings,
+        onProgress: suspend (ScenePhase) -> Unit,
+        source: String = "在线布景"
+    ): BlueprintResult {
+        val style = enumValue<Style>(plan.optString("style")) ?: chosenStyle
+        val spec = plan.optJSONObject("stage_shell")
+        val type = enumValue<StageShellType>(spec?.optString("type").orEmpty()) ?: defaultShell(script, style)
+        val options = spec?.optJSONObject("options") ?: JSONObject()
+        val defaultPalette = when (style) {
+            Style.RAIN -> StagePalette.RAIN
+            Style.NEON -> if (type == StageShellType.COURTYARD) StagePalette.JADE else StagePalette.CYBER
+            Style.SUN -> StagePalette.WARM
+        }
+        val palette = enumValue<StagePalette>(spec?.optString("palette").orEmpty()) ?: defaultPalette
+        val shell = StageShells.build(StageShellSpec(
+            type, palette,
+            corridorHeight = options.number("corridor_height", 2.2f, 1.8f..3.4f),
+            lanterns = options.optBoolean("lanterns", true),
+            bridge = options.optBoolean("bridge", true),
+            streetWidth = options.number("street_width", 6.4f, 5.5f..8f),
+            skybridge = options.optBoolean("skybridge", true),
+            neon = options.optBoolean("neon", true),
+            steps = options.optInt("steps", 10).coerceIn(5, 18),
+            railLamps = options.optBoolean("rail_lamps", true),
+            arches = options.optBoolean("arches", true),
+            columns = options.optInt("columns", 8).coerceIn(4, 10)
+        ))
+
+        val fallback = heroPreset(type)
+        val request = plan.optJSONObject("hero") ?: JSONObject()
+        val placement = HeroRequest(
+            request.optString("title").trim().take(32).ifBlank { fallback.title },
+            request.optString("brief").trim().take(1600).ifBlank { fallback.prompt },
+            runCatching { request.vector("position", shell.heroSlot.center) }.getOrDefault(shell.heroSlot.center),
+            request.number("yaw", 0f, -360f..360f),
+            request.number("max_width", 4.2f, .45f..4.2f),
+            request.number("max_depth", 4.2f, .45f..4.2f)
+        )
+        onProgress(ScenePhase.HERO)
+        val budget = MeshBudget(
+            CodeCadEngine.MAX_VERTICES - shell.report.vertexCount,
+            CodeCadEngine.MAX_TRIANGLES - shell.report.triangleCount
+        )
+        val sculpture = CodeCadClient(transport).generate(config, placement.brief, title = placement.title, fallback = fallback, budget = budget)
+        val hero = fitHero(sculpture.model, placement.position, placement.yaw, placement.maxWidth, placement.maxDepth, shell.heroSlot)
+        val architecture = listOf(shell.prop, hero)
+        val dressing = arrangeDressing(decodeProps(plan.optJSONArray("props") ?: JSONArray()).filter {
+            it.model is Model.Stock && it.lamp == null && it.position.y in 0f..4f
+        }, architecture)
+        val bounds = propBounds(hero)
+        val heroTarget = bounds.center
+        val lights = stageLighting(decodeProps(plan.optJSONArray("lights") ?: JSONArray()), style, heroTarget)
+        val props = (architecture + dressing + lights).mapIndexed { index, prop -> prop.copy(id = index) }
+        val hint = plan.optJSONObject("camera_preset") ?: JSONObject()
+        val target = runCatching { hint.vector("target", heroTarget) }.getOrDefault(heroTarget).let {
+            V3(it.x.coerceIn(bounds.min.x, bounds.max.x), it.y.coerceIn(bounds.min.y, bounds.max.y),
+                it.z.coerceIn(bounds.min.z, bounds.max.z))
+        }
+        val initial = V3(0f, 2.08f, 7.9f)
+        val start = runCatching { hint.vector("position", initial) }.getOrDefault(initial)
+        val focal = hint.optInt("focal", 24).takeIf { it in listOf(24, 50, 85) } ?: 24
+        val camera = CameraSetup(ensureClearCameraSightline(Camera(start), target, props), focal)
+        val label = if (source == "在线布景" && sculpture.source.startsWith("离线示范代码")) "$source · 主体使用离线模型" else source
+        return BlueprintResult(props, label, style, camera)
+    }
+
+    private fun defaultShell(script: String, style: Style) = when {
+        listOf("室内", "大厅", "酒馆", "interior").any(script::contains) -> StageShellType.INTERIOR
+        listOf("广场", "剧场", "遗迹", "plaza").any(script::contains) -> StageShellType.PLAZA
+        listOf("亭", "庭院", "courtyard").any(script::contains) -> StageShellType.COURTYARD
+        style == Style.NEON -> StageShellType.STREET
+        style == Style.SUN -> StageShellType.TERRACE
+        else -> StageShellType.COURTYARD
+    }
+
+    private inline fun <reified T : Enum<T>> enumValue(value: String): T? =
+        enumValues<T>().firstOrNull { it.name.equals(value, ignoreCase = true) }
+
+    private fun JSONObject.number(key: String, default: Float, range: ClosedFloatingPointRange<Float>): Float =
+        optDouble(key, default.toDouble()).toFloat().takeIf(Float::isFinite)?.coerceIn(range) ?: default
 
     internal fun stripCodeFence(raw: String): String {
         val trimmed = raw.trim()
@@ -121,7 +235,7 @@ ${CodeCadClient.SYSTEM_PROMPT}"""
             val prop = model?.let { Prop(0, it, anchor, rotation, scale) }
             val count = model?.parts?.sumOf { it.positions.size / 3 } ?: 0
             val faces = model?.parts?.sumOf { it.indices.size / 3 } ?: 0
-            if (prop != null && insideDeck(prop) &&
+            if (prop != null && insideStageDeck(prop) &&
                 vertices + count <= CodeCadEngine.MAX_VERTICES && triangles + faces <= CodeCadEngine.MAX_TRIANGLES
             ) {
                 vertices += count
@@ -133,14 +247,14 @@ ${CodeCadClient.SYSTEM_PROMPT}"""
                     runCatching { ProceduralBlueprint.decode(it.toString()) }.getOrNull()
                 }
                 val fallback = custom?.let { Prop(0, it, anchor, rotation, scale) }
-                if (fallback != null && insideDeck(fallback)) fallback else fallbackRegion(name, region, anchor, rotation.y)
+                if (fallback != null && insideStageDeck(fallback)) fallback else fallbackRegion(name, region, anchor, rotation.y)
             }
         }
         if (architecture.isEmpty()) return OfflineFilmSets.build(style, "离线预设 · 缺少建筑方案")
 
         val props = decodeProps(scene.optJSONArray("props") ?: JSONArray()).filter {
             it.lamp == null && it.position.x in -6f..6f && it.position.z in -6.5f..4.5f &&
-                it.position.y in 0f..4f && insideDeck(it)
+                it.position.y in 0f..4f && insideStageDeck(it)
         }
         val plannedLights = decodeProps(scene.optJSONArray("lights") ?: JSONArray()).filter {
             it.lamp != null && it.position.x in -6f..6f && it.position.z in -6.5f..4.5f && it.position.y in 2.5f..5.5f
@@ -150,7 +264,10 @@ ${CodeCadClient.SYSTEM_PROMPT}"""
             runCatching {
                 val position = cameraJson.vector("position")
                 val focal = cameraJson.optInt("focal", 24).also { require(it in listOf(24, 50, 85)) }
-                val camera = if (cameraJson.has("target")) Camera.aimed(position, cameraJson.vector("target")) else {
+                val camera = if (cameraJson.has("target")) {
+                    val target = cameraJson.vector("target")
+                    ensureClearCameraSightline(Camera(position), target, architecture + props + lights)
+                } else {
                     Camera(position, cameraJson.optDouble("yaw", 0.0).toFloat(), cameraJson.optDouble("pitch", 0.0).toFloat())
                 }
                 require(camera.pitch in -80f..80f && camera.yaw in -360f..360f && cameraJson.has("position"))
@@ -192,16 +309,8 @@ ${CodeCadClient.SYSTEM_PROMPT}"""
         ))
     }
 
-    private fun insideDeck(prop: Prop): Boolean {
-        val b = propBounds(prop)
-        val half = studioDeck.size * .5f
-        return b.min.x >= -half.x && b.max.x <= half.x &&
-            b.min.z >= studioDeck.center.z - half.z && b.max.z <= studioDeck.center.z + half.z &&
-            b.min.y >= -.05f && b.max.y <= 8f
-    }
-
-    private fun JSONObject.vector(key: String): V3 {
-        val a = optJSONArray(key) ?: return V3()
+    private fun JSONObject.vector(key: String, default: V3 = V3()): V3 {
+        val a = optJSONArray(key) ?: return default
         require(a.length() == 3)
         fun axis(k: Int) = a.getDouble(k).toFloat().also { require(it.isFinite() && kotlin.math.abs(it) <= 360f) }
         return V3(axis(0), axis(1), axis(2))

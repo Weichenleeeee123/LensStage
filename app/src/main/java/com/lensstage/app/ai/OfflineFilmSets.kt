@@ -46,8 +46,12 @@ internal object OfflineFilmSets {
                 Camera.aimed(V3(-1.9f, 2.4f, 7.6f), V3(.65f, 1.65f, -2.35f))
             )
         }
+        val heroIndex = if (style == Style.RAIN) 0 else 1
+        val arranged = architecture.mapIndexed { index, prop ->
+            prop.copy(buildRole = if (index == heroIndex) BuildRole.HERO else BuildRole.SHELL)
+        }
         return BlueprintResult(
-            (architecture + action + lighting(style)).mapIndexed { i, prop -> prop.copy(id = i) },
+            (arranged + action + lighting(style)).mapIndexed { i, prop -> prop.copy(id = i) },
             "$reason · ${title(style)}", style, CameraSetup(camera)
         )
     }

@@ -8,6 +8,8 @@ data class CompileReport(
     internal val emissionBounds: List<Bounds3> = emptyList()
 )
 
+internal data class MeshBudget(val vertices: Int = CodeCadEngine.MAX_VERTICES, val triangles: Int = CodeCadEngine.MAX_TRIANGLES)
+
 class CodeCadException(
     message: String,
     val line: Int = 0

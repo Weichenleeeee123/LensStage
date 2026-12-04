@@ -12,6 +12,97 @@ internal const val SPOT_NEAR = .04f
 internal const val SPOT_RANGE = 23f
 internal const val SPOT_INNER = 19f
 internal const val SPOT_OUTER = 41f
+private const val CAMERA_CLEARANCE = .45f
+
+internal fun insideStageDeck(prop: Prop): Boolean {
+    val bounds = propBounds(prop)
+    val half = studioDeck.size * .5f
+    return bounds.min.x >= -half.x && bounds.max.x <= half.x &&
+        bounds.min.z >= studioDeck.center.z - half.z && bounds.max.z <= studioDeck.center.z + half.z &&
+        bounds.min.y >= -.05f && bounds.max.y <= 8f
+}
+
+internal fun fitHero(model: Model.CodeMesh, requested: V3, yaw: Float, maxWidth: Float, maxDepth: Float, slot: HeroSlot): Prop {
+    val hero = Prop(0, model, V3(), V3(y = yaw), buildRole = BuildRole.HERO)
+    val b = propBounds(hero)
+    val area = slot.bounds
+    val width = b.max.x - b.min.x
+    val depth = b.max.z - b.min.z
+    val height = b.max.y - b.min.y
+    val scale = minOf(
+        1f, (minOf(slot.width, maxWidth) - .06f) / width.coerceAtLeast(.001f),
+        (minOf(slot.depth, maxDepth) - .06f) / depth.coerceAtLeast(.001f),
+        slot.height / height.coerceAtLeast(.001f)
+    )
+    return hero.copy(scale = scale, position = V3(
+        (requested.x - b.center.x * scale).coerceIn(area.min.x - b.min.x * scale, area.max.x - b.max.x * scale),
+        area.min.y - b.min.y * scale,
+        (requested.z - b.center.z * scale).coerceIn(area.min.z - b.min.z * scale, area.max.z - b.max.z * scale)
+    ))
+}
+
+internal fun ensureClearCameraSightline(camera: Camera, target: V3, props: List<Prop>): Camera {
+    val obstacles = cameraObstacles(target, props)
+    val start = camera.bounded().position
+    fun clear(p: V3) = sightlineClear(p, target, obstacles)
+    if (clear(start)) return Camera.aimed(start, target)
+
+    val offsets = buildList {
+        for (back in 0..27) for (up in 0..8) for (side in -8..8) {
+            add(V3(side * .30f, up * .40f, back * .35f))
+        }
+    }.sortedBy { it.x * it.x * 2f + it.y * it.y * 1.5f + it.z * it.z }
+    val retreat = offsets.asSequence().map { Camera(start + it).bounded().position }.distinct().firstOrNull(::clear)
+    if (retreat != null) return Camera.aimed(retreat, target)
+
+    // Search the rest of the deck if a rear-facing or badly placed camera cannot retreat through its corridor.
+    val wider = sequence {
+        for (z in 9 downTo -7) for (y in 2..6) for (x in -7..7) {
+            yield(V3(x.toFloat(), y.toFloat(), z.toFloat()))
+        }
+    }
+    return Camera.aimed(wider.firstOrNull(::clear) ?: V3(0f, 3f, 9.5f), target)
+}
+
+internal fun cameraSightlineClear(position: V3, target: V3, props: List<Prop>): Boolean =
+    sightlineClear(position, target, cameraObstacles(target, props))
+
+private data class CameraObstacle(val bounds: Bounds3, val mayFrame: Boolean)
+
+private fun cameraObstacles(target: V3, props: List<Prop>) =
+    props.filter { it.lamp == null }.flatMap { prop ->
+        val framesHero = prop.buildRole == BuildRole.HERO && propBounds(prop).contains(target)
+        propCollisionBounds(prop).map { CameraObstacle(it, framesHero) }
+    }
+
+private fun Bounds3.contains(point: V3) =
+    point.x in min.x..max.x && point.y in min.y..max.y && point.z in min.z..max.z
+
+private fun sightlineClear(start: V3, target: V3, obstacles: List<CameraObstacle>): Boolean {
+    if (kotlin.math.hypot(start.x - target.x, start.z - target.z) < .6f) return false
+    val cameraPoint = Bounds3(start, start)
+    return obstacles.none { (bounds, mayFrame) ->
+        bounds.distance(cameraPoint) < CAMERA_CLEARANCE || (!mayFrame && intersectsSightline(bounds, start, target))
+    }
+}
+
+/** Clips the finite camera ray to the three slabs of a world-space AABB. */
+private fun intersectsSightline(bounds: Bounds3, start: V3, end: V3): Boolean {
+    var enter = 0f
+    var exit = .999f
+    fun clip(a: Float, b: Float, min: Float, max: Float): Boolean {
+        val direction = b - a
+        if (abs(direction) < 1e-6f) return a in min..max
+        val t0 = (min - a) / direction
+        val t1 = (max - a) / direction
+        enter = maxOf(enter, minOf(t0, t1))
+        exit = minOf(exit, maxOf(t0, t1))
+        return enter <= exit
+    }
+    return clip(start.x, end.x, bounds.min.x, bounds.max.x) &&
+        clip(start.y, end.y, bounds.min.y, bounds.max.y) &&
+        clip(start.z, end.z, bounds.min.z, bounds.max.z)
+}
 
 internal fun tableDeck(props: List<Prop>, fullSet: Boolean): SetSurface {
     if (fullSet) return studioDeck

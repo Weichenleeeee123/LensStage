@@ -83,8 +83,10 @@ sealed interface Model {
     }
 }
 
+enum class BuildRole { SHELL, HERO, DRESSING }
+
 data class Prop(val id: Int, val model: Model, val position: V3, val rotation: V3 = V3(),
-                val scale: Float = 1f, val lamp: Lamp? = null) {
+                val scale: Float = 1f, val lamp: Lamp? = null, val buildRole: BuildRole = BuildRole.DRESSING) {
     val label get() = when (model) {
         is Model.Stock -> model.asset.label
         is Model.Blueprint -> model.title

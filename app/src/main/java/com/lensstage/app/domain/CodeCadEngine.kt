@@ -448,8 +448,8 @@ object CodeCadEngine {
         }
     }
 
-    private class Evaluator {
-        private val collector = MeshCollector(MAX_VERTICES, MAX_TRIANGLES)
+    private class Evaluator(budget: MeshBudget) {
+        private val collector = MeshCollector(budget.vertices, budget.triangles)
         private val matStack = mutableListOf(Mat4.identity())
         private val brushStack = mutableListOf(MaterialBrush())
         private var steps = 0
@@ -886,19 +886,24 @@ object CodeCadEngine {
         }
     }
 
-    fun compile(code: String): CompileReport {
+    fun compile(code: String): CompileReport = compile(code, MeshBudget())
+
+    private fun compile(code: String, budget: MeshBudget): CompileReport {
         if (code.length > 64_000) throw CodeCadException("建模代码长度超限")
         val startNanos = System.nanoTime()
         val tokens = tokenize(code)
         return try {
-            Evaluator().run(Parser(tokens).parseProgram(), startNanos)
+            Evaluator(budget).run(Parser(tokens).parseProgram(), startNanos)
         } catch (_: StackOverflowError) {
             throw CodeCadException("表达式或代码块嵌套过深")
         }
     }
 
-    fun compileToModel(title: String, code: String): Pair<Model.CodeMesh, CompileReport> {
-        val report = compile(code)
+    fun compileToModel(title: String, code: String): Pair<Model.CodeMesh, CompileReport> =
+        compileToModel(title, code, MeshBudget())
+
+    internal fun compileToModel(title: String, code: String, budget: MeshBudget): Pair<Model.CodeMesh, CompileReport> {
+        val report = compile(code, budget)
         return Model.CodeMesh(title, code, report.parts, report.emissionBounds) to report
     }
 }

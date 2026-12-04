@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.ai.CodeCadClient
 import com.lensstage.app.ai.SceneBlueprintClient
+import com.lensstage.app.ai.ScenePhase
 import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CompileReport
@@ -64,6 +65,7 @@ internal fun AiDirectorPanel() {
     var statusMsg by remember { mutableStateOf("支持语音或文字口令 · 未填 Key 自动离线演练") }
     var showCode by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var scenePhase by remember { mutableStateOf<ScenePhase?>(null) }
 
     fun formatStats(report: CompileReport): String = String.format(
         Locale.ROOT,
@@ -85,18 +87,23 @@ internal fun AiDirectorPanel() {
     fun executeScene(text: String, preset: Style? = null) {
         if (busy || (preset == null && text.isBlank() && refBytes == null)) return
         busy = true
+        scenePhase = if (preset == null) ScenePhase.PLAN else ScenePhase.BUILD
         val trimmed = text.trim()
         val image = refBytes
         val style = state.style
         scope.launch {
             try {
-                val res = if (preset == null) SceneBlueprintClient().build(ctx, store.config, trimmed, image, style)
-                    else withContext(Dispatchers.Default) { OfflineFilmSets.build(preset) }
+                val res = if (preset == null) {
+                    SceneBlueprintClient().build(ctx, store.config, trimmed, image, style) { phase ->
+                        withContext(Dispatchers.Main.immediate) { scenePhase = phase }
+                    }
+                } else withContext(Dispatchers.Default) { OfflineFilmSets.build(preset) }
                 store.applyBlueprint(res.props, trimmed, res.style, res.camera)
                 statusMsg = "${res.source} · ${res.props.size} 件道具已布景"
             } catch (e: Exception) {
                 statusMsg = "布景失败: ${e.message ?: "未知错误"}"
             } finally {
+                scenePhase = null
                 busy = false
             }
         }
@@ -265,6 +272,7 @@ internal fun AiDirectorPanel() {
 
         // Fixed status pill (prevents layout jitter)
         val pillText = when {
+            scenePhase != null -> scenePhase!!.label
             voiceState.message.isNotBlank() &&
                 (voiceState.status != VoiceStatus.IDLE || statusMsg.startsWith("支持语音")) -> voiceState.message
             else -> statusMsg

@@ -6,6 +6,7 @@ import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CodeCadException
 import com.lensstage.app.domain.CompileReport
 import com.lensstage.app.domain.Model
+import com.lensstage.app.domain.MeshBudget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,10 +24,19 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         config: AiSettings,
         prompt: String,
         reference: ByteArray? = null
+    ): CodeCadResult = generate(config, prompt, reference)
+
+    internal suspend fun generate(
+        config: AiSettings,
+        prompt: String,
+        reference: ByteArray? = null,
+        title: String? = null,
+        fallback: CodePreset? = null,
+        budget: MeshBudget = MeshBudget()
     ): CodeCadResult = withContext(Dispatchers.Default) {
         val llm = config.forLlm()
         val cleanPrompt = prompt.trim().ifBlank { "造一座精致 3D 电影布景道具" }
-        val derivedTitle = deriveTitle(cleanPrompt)
+        val derivedTitle = title ?: deriveTitle(cleanPrompt)
         var reason = "无 Key"
         if (llm.key.isNotBlank()) {
             try {
@@ -37,7 +47,14 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                         .put(JSONObject().put("type", "image_url")
                             .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference))))
                 } else cleanPrompt
-                return@withContext compileWithRepair(llm, derivedTitle, messages(userContent), "在线代码建模", "在线自修复成模")
+                val conversation = messages(userContent)
+                if (budget != MeshBudget()) {
+                    val system = conversation.getJSONObject(0)
+                    system.put("content", SYSTEM_PROMPT + "\n本主体的预算为 ${budget.vertices} 顶点、${budget.triangles} 三角面。")
+                }
+                return@withContext compileWithRepair(
+                    llm, derivedTitle, conversation, "在线代码建模", "在线自修复成模", budget = budget
+                )
             } catch (e: TimeoutCancellationException) {
                 reason = "40 秒超时"
             } catch (e: CancellationException) {
@@ -47,8 +64,8 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                 reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
             }
         }
-        val preset = matchPreset(cleanPrompt)
-        val (model, report) = CodeCadEngine.compileToModel(preset.title, preset.code)
+        val preset = fallback ?: matchPreset(cleanPrompt)
+        val (model, report) = CodeCadEngine.compileToModel(preset.title, preset.code, budget)
         CodeCadResult(model, report, "离线示范代码 · $reason")
     }
 
@@ -106,7 +123,8 @@ $currentCode
         messages: JSONArray,
         source: String,
         repairedSource: String,
-        repairs: Int = 2
+        repairs: Int = 2,
+        budget: MeshBudget = MeshBudget()
     ): CodeCadResult {
         for (attempt in 0..repairs) {
             val code = stripCodeFence(withTimeout(40_000L) {
@@ -115,7 +133,7 @@ $currentCode
                 reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
             })
             try {
-                val (model, report) = CodeCadEngine.compileToModel(title, code)
+                val (model, report) = CodeCadEngine.compileToModel(title, code, budget)
                 return CodeCadResult(model, report, if (attempt == 0) source else repairedSource)
             } catch (error: CodeCadException) {
                 if (attempt == repairs) throw error
