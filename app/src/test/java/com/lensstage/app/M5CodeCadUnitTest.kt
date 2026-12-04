@@ -177,4 +177,24 @@ class M5CodeCadUnitTest {
         assertEquals(a.hashCode(), b.hashCode())
         assertNotEquals(a, c)
     }
+
+    @Test fun defaultSettingsRouteLlmToDeepSeekWhilePreservingArkFallback() {
+        val defaults = com.lensstage.app.ai.AiSettings()
+        assertEquals("https://api.deepseek.com", defaults.llmBase)
+        assertEquals("deepseek-chat", defaults.vision)
+        assertEquals("", defaults.llmKey)
+
+        val deepSeek = com.lensstage.app.ai.AiSettings(llmKey = "sk-ds-test").forLlm()
+        assertEquals("https://api.deepseek.com", deepSeek.base)
+        assertEquals("sk-ds-test", deepSeek.key)
+        assertEquals("deepseek-chat", deepSeek.vision)
+
+        val arkFallback = com.lensstage.app.ai.AiSettings(key = "ark-only").forLlm()
+        assertEquals("https://ark.cn-beijing.volces.com/api/v3", arkFallback.base)
+        assertEquals("ark-only", arkFallback.key)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            com.lensstage.app.ai.AiSettings(llmBase = "http://api.deepseek.com")
+        }
+    }
 }

@@ -111,9 +111,11 @@ internal fun rememberReferenceImagePicker(
 @Composable
 internal fun SettingsPanel(done: () -> Unit) {
     val store = LensStageStore
+    var llmBase by remember { mutableStateOf(store.config.llmBase) }
+    var llmKey by remember { mutableStateOf(store.config.llmKey) }
+    var vision by remember { mutableStateOf(store.config.vision) }
     var base by remember { mutableStateOf(store.config.base) }
     var key by remember { mutableStateOf(store.config.key) }
-    var vision by remember { mutableStateOf(store.config.vision) }
     var image by remember { mutableStateOf(store.config.image) }
     var video by remember { mutableStateOf(store.config.video) }
     var edits by remember { mutableStateOf(store.config.edits) }
@@ -131,16 +133,27 @@ internal fun SettingsPanel(done: () -> Unit) {
             Text("模型连接设置", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text("Key 仅本次运行有效", color = GlassMuted, fontSize = 14.sp)
         }
-        SpatialField("HTTPS API 基址", base) {
+        Text("LLM 建模与布景（默认 DeepSeek 官方）", color = GlassMuted, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) {
+                SpatialField("LLM API 基址", llmBase) {
+                    if (llmBase != it) llmKey = ""
+                    llmBase = it
+                }
+            }
+            Box(Modifier.weight(1f)) { SpatialField("LLM 模型 ID", vision) { vision = it } }
+        }
+        SpatialField("DeepSeek API Key · 仅本次运行", llmKey, password = true) { llmKey = it }
+        Text("视觉与视频（默认火山方舟 Seedream / Seedance）", color = GlassMuted, fontSize = 13.sp)
+        SpatialField("视觉 API 基址", base) {
             if (base != it) key = ""
             base = it
         }
-        SpatialField("API Key · 仅本次运行", key, password = true) { key = it }
+        SpatialField("方舟 API Key · 仅本次运行", key, password = true) { key = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) { SpatialField("多模态布景模型", vision) { vision = it } }
             Box(Modifier.weight(1f)) { SpatialField("多图生成模型", image) { image = it } }
+            Box(Modifier.weight(1f)) { SpatialField("视频生成模型", video) { video = it } }
         }
-        SpatialField("视频生成模型", video) { video = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Control("方舟多图", chosen = !edits, fontSize = 16.sp) { edits = false }
             Control("兼容 images/edits", chosen = edits, fontSize = 16.sp) { edits = true }
@@ -148,7 +161,18 @@ internal fun SettingsPanel(done: () -> Unit) {
             Control("返回", fontSize = 16.sp, onClick = done)
             Control("保存", chosen = true, fontSize = 16.sp, hapticType = HapticStrong) {
                 try {
-                    store.configure(AiSettings(base.trim(), key.trim(), vision.trim(), image.trim(), edits, video.trim()))
+                    store.configure(
+                        AiSettings(
+                            base.trim(),
+                            key.trim(),
+                            vision.trim(),
+                            image.trim(),
+                            edits,
+                            video.trim(),
+                            llmBase.trim(),
+                            llmKey.trim()
+                        )
+                    )
                     done()
                 } catch (_: Exception) {
                     error = true

@@ -13,19 +13,36 @@ import kotlin.coroutines.resumeWithException
 class AiSettings(
     val base: String = "https://ark.cn-beijing.volces.com/api/v3",
     val key: String = "",
-    val vision: String = "doubao-seed-2-0-lite-260215",
+    val vision: String = "deepseek-chat",
     val image: String = "doubao-seedream-5-0-flash-260915",
     val edits: Boolean = false,
-    val video: String = "doubao-seedance-2-5-260628"
+    val video: String = "doubao-seedance-2-5-260628",
+    val llmBase: String = "https://api.deepseek.com",
+    val llmKey: String = ""
 ) {
     init {
-        val url = URL(base)
-        require(
-            url.protocol == "https" && !url.host.isNullOrBlank() && url.userInfo == null &&
-                url.query == null && url.ref == null &&
-                vision.isNotBlank() && image.isNotBlank() && video.isNotBlank()
-        )
+        for (raw in listOf(base, llmBase)) {
+            val url = URL(raw)
+            require(
+                url.protocol == "https" && !url.host.isNullOrBlank() && url.userInfo == null &&
+                    url.query == null && url.ref == null
+            )
+        }
+        require(vision.isNotBlank() && image.isNotBlank() && video.isNotBlank())
     }
+
+    /** Returns settings routed to the dedicated LLM endpoint when [llmKey] is configured. */
+    fun forLlm(): AiSettings =
+        if (llmKey.isNotBlank()) AiSettings(
+            base = llmBase,
+            key = llmKey,
+            vision = vision,
+            image = image,
+            edits = edits,
+            video = video,
+            llmBase = llmBase,
+            llmKey = llmKey
+        ) else this
 }
 
 internal interface AiTransport {

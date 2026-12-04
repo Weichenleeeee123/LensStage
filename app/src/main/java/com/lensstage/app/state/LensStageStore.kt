@@ -29,7 +29,7 @@ object LensStageStore {
         private set
     fun configure(value: com.lensstage.app.ai.AiSettings) {
         config = value
-        mutable.update { it.copy(onlineReady = value.key.isNotBlank()) }
+        mutable.update { it.copy(onlineReady = value.key.isNotBlank() || value.llmKey.isNotBlank()) }
     }
     fun style(value: Style) = mutable.update { it.copy(style=value) }
     fun publish(frame: Still) = mutable.update { s ->

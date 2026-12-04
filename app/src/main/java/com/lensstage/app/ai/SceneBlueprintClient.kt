@@ -15,26 +15,36 @@ data class BlueprintResult(val props: List<Prop>,val source: String)
 internal class SceneBlueprintClient(private val transport: AiTransport = ArkTransport) {
     suspend fun build(ctx: Context,config: AiSettings,script: String,reference: ByteArray?,style: Style): BlueprintResult =
         withContext(Dispatchers.Default) {
+            val llm = config.forLlm()
             var reason = "无 Key"
-            if (config.key.isNotBlank()) {
+            if (llm.key.isNotBlank()) {
                 try {
-                    val online = withTimeoutOrNull(8_000) {
-                        val parts = JSONArray().put(JSONObject().put("type","text").put("text",script.ifBlank { "Reconstruct the reference composition." }))
-                        if (reference!=null) parts.put(JSONObject().put("type","image_url").put("image_url",
-                            JSONObject().put("url",dataUri("image/jpeg",reference))))
+                    val online = withTimeoutOrNull(12_000) {
+                        val userText = script.ifBlank { "Reconstruct the reference composition." }
+                        val supportsVision = !llm.base.contains("deepseek.com", ignoreCase = true)
+                        val userContent: Any = if (reference != null && supportsVision) {
+                            JSONArray()
+                                .put(JSONObject().put("type", "text").put("text", userText))
+                                .put(
+                                    JSONObject().put("type", "image_url")
+                                        .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference)))
+                                )
+                        } else {
+                            userText
+                        }
                         val instructions = """Return only a JSON object {"props":[...]} in metres, +Y up, camera at (0,1.43,4.2) facing -Z. 2–12 editable props, each {asset,position:[x,y,z],rotation:[pitch,yaw,roll],scale:1}. Prefer combining built-in stock IDs ${Asset.entries.joinToString { it.name.lowercase() }} (actors/set/lights), including 1–3 lights with gel WARM/COOL/WHITE and intensity in lumens, together with custom architectural props {blueprint:{name,root:{...}},position:[x,y,z],rotation:[0,yaw,0]}. Root/node types can be standard primitives (group, box, cylinder, sphere, cone) OR parametric architectural macros: stairs (steps:2..12, size:[w,h,d]), railing (posts:2..16, size:[w,h,d]), neon_sign (size:[w,h,d], color:[r,g,b], emissive:0..1), archway (size:[w,h,d], thickness), booth (size:[w,h,d], color:[r,g,b]), lantern_post (size:[w,h,d], color:[r,g,b], emissive:0..1). Any primitive/macro accepts optional subtle color:[r,g,b] (0..1) and emissive (0..1). Keep all props grounded near y=0 (lights around y=2..2.6) and within 2.4 m of set centre in X/Z."""
                         val messages = JSONArray().put(JSONObject().put("role","system").put("content",instructions))
-                            .put(JSONObject().put("role","user").put("content",parts))
-                        val body = JSONObject().put("model",config.vision).put("messages",messages)
+                            .put(JSONObject().put("role","user").put("content",userContent))
+                        val body = JSONObject().put("model",llm.vision).put("messages",messages)
                             .put("response_format",JSONObject().put("type","json_object"))
-                        if (config.base.startsWith("https://ark.cn-beijing.volces.com/"))
+                        if (llm.base.startsWith("https://ark.cn-beijing.volces.com/"))
                             body.put("thinking",JSONObject().put("type","disabled"))
-                        val reply = transport.post(config,"chat/completions",body)
+                        val reply = transport.post(llm,"chat/completions",body)
                         val raw = reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
                         BlueprintResult(decode(raw),"在线布景")
                     }
                     if (online!=null) return@withContext online
-                    reason = "8 秒超时"
+                    reason = "12 秒超时"
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用" }
             }

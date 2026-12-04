@@ -22,22 +22,25 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         prompt: String,
         reference: ByteArray? = null
     ): CodeCadResult = withContext(Dispatchers.Default) {
+        val llm = config.forLlm()
         val cleanPrompt = prompt.trim().ifBlank { "造一座精致 3D 电影布景道具" }
         val derivedTitle = deriveTitle(cleanPrompt)
         var reason = "无 Key"
-        if (config.key.isNotBlank()) {
+        if (llm.key.isNotBlank()) {
             try {
-                val res = withTimeoutOrNull(20_000L) {
-                    val userParts = JSONArray().put(
-                        JSONObject().put("type", "text").put("text", cleanPrompt)
-                    )
-                    if (reference != null) {
-                        userParts.put(
-                            JSONObject().put("type", "image_url")
-                                .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference)))
-                        )
+                val res = withTimeoutOrNull(24_000L) {
+                    val supportsVision = !llm.base.contains("deepseek.com", ignoreCase = true)
+                    val userContent: Any = if (reference != null && supportsVision) {
+                        JSONArray()
+                            .put(JSONObject().put("type", "text").put("text", cleanPrompt))
+                            .put(
+                                JSONObject().put("type", "image_url")
+                                    .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference)))
+                            )
+                    } else {
+                        cleanPrompt
                     }
-                    val firstRaw = callLlm(config, SYSTEM_PROMPT, userParts)
+                    val firstRaw = callLlm(llm, SYSTEM_PROMPT, userContent)
                     val firstCode = stripCodeFence(firstRaw)
                     try {
                         val (model, report) = CodeCadEngine.compileToModel(derivedTitle, firstCode)
@@ -46,7 +49,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                         Log.w("LensStageCodeCad", "Compile failed on 1st attempt, requesting self-repair: ${compileErr.message}")
                         val repairMessages = JSONArray()
                             .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
-                            .put(JSONObject().put("role", "user").put("content", userParts))
+                            .put(JSONObject().put("role", "user").put("content", userContent))
                             .put(JSONObject().put("role", "assistant").put("content", firstCode))
                             .put(
                                 JSONObject().put("role", "user").put(
@@ -54,13 +57,13 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                                     "你的建模代码编译失败：${compileErr.message}。请修复并仅输出完整可执行建模代码。"
                                 )
                             )
-                        val repairedCode = stripCodeFence(callLlmMessages(config, repairMessages))
+                        val repairedCode = stripCodeFence(callLlmMessages(llm, repairMessages))
                         val (model, report) = CodeCadEngine.compileToModel(derivedTitle, repairedCode)
                         return@withTimeoutOrNull CodeCadResult(model, report, "在线自修复成模")
                     }
                 }
                 if (res != null) return@withContext res
-                reason = "20 秒超时"
+                reason = "24 秒超时"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -79,11 +82,12 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         currentCode: String,
         instruction: String
     ): CodeCadResult = withContext(Dispatchers.Default) {
+        val llm = config.forLlm()
         val cleanInst = instruction.trim().ifBlank { "整体稍微加高并增强对比细节" }
         var reason = "无 Key"
-        if (config.key.isNotBlank()) {
+        if (llm.key.isNotBlank()) {
             try {
-                val res = withTimeoutOrNull(20_000L) {
+                val res = withTimeoutOrNull(24_000L) {
                     val reqText = """当前模型名：$title
 当前源码：
 ```
@@ -93,7 +97,7 @@ $currentCode
                     val messages = JSONArray()
                         .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
                         .put(JSONObject().put("role", "user").put("content", reqText))
-                    val firstCode = stripCodeFence(callLlmMessages(config, messages))
+                    val firstCode = stripCodeFence(callLlmMessages(llm, messages))
                     try {
                         val (model, report) = CodeCadEngine.compileToModel(title, firstCode)
                         return@withTimeoutOrNull CodeCadResult(model, report, "在线对话改模")
@@ -108,13 +112,13 @@ $currentCode
                                     "修改后代码编译失败：${compileErr.message}。请修复并仅输出完整可执行建模代码。"
                                 )
                             )
-                        val repairedCode = stripCodeFence(callLlmMessages(config, repair))
+                        val repairedCode = stripCodeFence(callLlmMessages(llm, repair))
                         val (model, report) = CodeCadEngine.compileToModel(title, repairedCode)
                         return@withTimeoutOrNull CodeCadResult(model, report, "在线自修复改模")
                     }
                 }
                 if (res != null) return@withContext res
-                reason = "20 秒超时"
+                reason = "24 秒超时"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
