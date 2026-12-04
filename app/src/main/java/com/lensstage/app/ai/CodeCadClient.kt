@@ -37,7 +37,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                         .put(JSONObject().put("type", "image_url")
                             .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference))))
                 } else cleanPrompt
-                return@withContext compileWithRepair(llm, derivedTitle, messages(userContent), "在线代码建模")
+                return@withContext compileWithRepair(llm, derivedTitle, messages(userContent), "在线代码建模", "在线自修复成模")
             } catch (e: TimeoutCancellationException) {
                 reason = "40 秒超时"
             } catch (e: CancellationException) {
@@ -69,7 +69,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
 $currentCode
 ```
 请按导演指令增量修改上面代码并输出修改后的完整可执行脚本：$cleanInst"""
-                return@withContext compileWithRepair(llm, title, messages(request), "在线对话改模")
+                return@withContext compileWithRepair(llm, title, messages(request), "在线对话改模", "在线自修复改模")
             } catch (e: TimeoutCancellationException) {
                 reason = "40 秒超时"
             } catch (e: CancellationException) {
@@ -90,7 +90,7 @@ $currentCode
     internal suspend fun repairSet(config: AiSettings, title: String, code: String, error: CodeCadException): Model.CodeMesh {
         val conversation = messages("修复整景建筑 $title，保留建筑的尺寸、布局、风格与挂点。")
         appendRepair(conversation, code, error)
-        return compileWithRepair(config, title, conversation, "在线建筑自修复", repairs = 1).model
+        return compileWithRepair(config, title, conversation, "在线建筑自修复", "在线建筑自修复", repairs = 1).model
     }
 
     private fun appendRepair(messages: JSONArray, code: String, error: CodeCadException) {
@@ -105,6 +105,7 @@ $currentCode
         title: String,
         messages: JSONArray,
         source: String,
+        repairedSource: String,
         repairs: Int = 2
     ): CodeCadResult {
         for (attempt in 0..repairs) {
@@ -115,7 +116,7 @@ $currentCode
             })
             try {
                 val (model, report) = CodeCadEngine.compileToModel(title, code)
-                return CodeCadResult(model, report, if (attempt == 0) source else "$source · 自修复")
+                return CodeCadResult(model, report, if (attempt == 0) source else repairedSource)
             } catch (error: CodeCadException) {
                 if (attempt == repairs) throw error
                 appendRepair(messages, code, error)
@@ -151,10 +152,10 @@ $currentCode
 先用 let 定义尺寸、跨距、层高、挂点等布局参数，再用变量和表达式布局，禁止手算并散布魔法数字。
 优先用 stack { ... } 自底向上装配。每条直接子语句是一层，同层多件用 for/radial 或 translate(0,0,0) { ... } 分组。
 stack(overlap = 0.02) 自动让下一层底部咬入上一层顶部。grounded { ... } 将一组部件共同落地。floating { ... } 仅用于有意悬浮的装饰。
-建筑原语底部 y=0：pillar(radius,height)，arch(width,height,depth,thickness)，stairs(width,height,depth,steps)，wall(width,height,depth,windowCols=0,door=false)，roof(sides,radius,height,flare=0.25,overhang=0.2)，gable_roof(width,height,depth,overhang=0.15)。
+建筑原语底部 y=0：pillar(radius,height)，arch(width,height,depth,thickness)（height >= width / 2），stairs(width,height,depth,steps)，wall(width,height,depth,windowCols=0,door=false)，roof(sides,radius,height,flare=0.25,overhang=0.2)，gable_roof(width,height,depth,overhang=0.15)。
 屋顶用一件 roof，不用散落的锥体。lantern(radius,height,cordLen=0.15) 例外，原点在顶部挂点，整个灯笼向下，灯身自发光。挂点应穿入檐梁。
 变换：translate(x,y,z)，rotate(rx,ry,rz)（度），scale(s) 或 scale(sx,sy,sz)，mirror("x" 或 "z")，radial(count,radius) 内可用 idx。
-材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型以中心为原点：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
+材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
 支持 for (i in 0..<n) { ... }、if/else 和 sin/cos/abs/sqrt/min/max/rad/PI。脚本编译后检查是否有悬空碎片。
 简例：
 let r = 1.2; let h = 1.8; let beam = 0.14; let n = 8; let join = 0.02

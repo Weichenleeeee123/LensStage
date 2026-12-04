@@ -4,7 +4,8 @@ data class CompileReport(
     val parts: List<MeshPart>,
     val vertexCount: Int,
     val triangleCount: Int,
-    val compileMillis: Double
+    val compileMillis: Double,
+    internal val emissionBounds: List<Bounds3> = emptyList()
 )
 
 class CodeCadException(

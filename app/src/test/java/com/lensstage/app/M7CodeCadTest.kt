@@ -1,8 +1,14 @@
 package com.lensstage.app
 
+import com.lensstage.app.ai.AiSettings
+import com.lensstage.app.ai.AiTransport
+import com.lensstage.app.ai.CodeCadClient
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CodeCadException
 import com.lensstage.app.domain.MeshPrimitives
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.sqrt
@@ -90,5 +96,55 @@ class M7CodeCadTest {
         assertThrows(CodeCadException::class.java) {
             CodeCadEngine.compile("$base\nfloating { translate(0,1,0) { box(1,2,1) } }\ntranslate(0,1.9,0) { box(.5,.3,.5) }")
         }
+    }
+
+    @Test fun raisedEaveDoesNotCrossItsUnderside() {
+        val roof = MeshPrimitives.roof(8, 1.25f, .42f, .42f, .2f)
+        val outer = roof.positions[0]
+        val raisedEdge = roof.positions[1]
+        for (i in roof.positions.indices step 3) {
+            val x = roof.positions[i]
+            val z = roof.positions[i + 2]
+            // The soffit is the last vertex fan. Sample the top along the same corner ridge.
+            if (i < (roof.positions.size - (8 * 8 + 1) * 3) && x in .01f..(outer - .01f) && z == 0f) {
+                assertTrue("Roof skin crosses its soffit at radius $x", roof.positions[i + 1] > raisedEdge * x / outer)
+            }
+        }
+    }
+
+    @Test fun onlineCodeCadSendsBothCompilerErrorsAndAllowsArkThinking() = runBlocking {
+        var calls = 0
+        val client = CodeCadClient(object : AiTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                assertEquals("chat/completions", route)
+                assertEquals(4096, body.getInt("max_tokens"))
+                assertFalse(body.has("thinking"))
+                val messages = body.getJSONArray("messages")
+                val feedback = messages.getJSONObject(messages.length() - 1).getString("content")
+                val response = when (++calls) {
+                    1 -> "box(1, )"
+                    2 -> {
+                        assertTrue(feedback.contains("第 1 行"))
+                        "grounded { box(2,.4,2) }\ntranslate(4,2,0) { cone(.3,.6) }"
+                    }
+                    else -> {
+                        assertTrue(feedback.contains("(4.00, 2.00, 0.00)"))
+                        assertTrue(feedback.contains("主体包围盒"))
+                        "stack { box(2,.4,2); pillar(.12,1.5) }"
+                    }
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("message", JSONObject().put("content", response))
+                ))
+            }
+
+            override suspend fun get(settings: AiSettings, route: String): JSONObject = error("Unexpected get")
+            override suspend fun download(url: String): ByteArray = error("Unexpected download")
+            override suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray): JSONObject =
+                error("Unexpected edit")
+        })
+        val result = client.refine(AiSettings(key = "test-transport"), "立柱", "box(1,1,1)", "加高")
+        assertEquals(3, calls)
+        assertEquals("在线自修复改模", result.source)
     }
 }

@@ -1,5 +1,6 @@
 package com.lensstage.app.render
 
+import com.lensstage.app.domain.Camera
 import com.lensstage.app.domain.CAMERA_FAR
 import com.lensstage.app.domain.CAMERA_NEAR
 import com.lensstage.app.domain.scopeBarHeight
@@ -7,16 +8,20 @@ import com.lensstage.app.domain.verticalFov
 import com.pico.spatial.core.ecs.*
 import com.pico.spatial.core.ecs.resource.*
 import com.pico.spatial.core.math.Color4
+import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 
 private const val SCREEN_W = 0.88f
 private const val SCREEN_H = 0.495f
 
-/** The studio already applies the inverse rig transform to the set. The camera stays at eye level. */
+/** The optical camera and its subjects share set coordinates, independently of the immersion transform. */
 internal class Viewfinder(val root: Entity, private val set: Entity) : AutoCloseable {
     private val resources = mutableListOf<Resource>()
     private val camera = SceneCaptureComponent()
     private var focal = 0
+    private var lastPose: Camera? = null
+    private lateinit var cameraYaw: Entity
+    private lateinit var observer: Entity
     private var screenGroup: Entity? = null
     private var scopeGroup: Entity? = null
     private var flashPlane: Entity? = null
@@ -31,7 +36,8 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
                 "LensStage optical frame"
             )
         )
-        val observer = child(root, "Film camera", Vector3(0f, 1.43f, 0f))
+        cameraYaw = child(set, "Film camera rig", Vector3(0f))
+        observer = child(cameraYaw, "Film camera", Vector3(0f))
         observer.components.set(camera)
         camera.cameraPoseMode = SceneCaptureCameraPoseMode.ENTITY_TRANSFORM
         camera.filterMode = SceneCaptureFilterMode.INCLUDE_RENDER_LIST_ONLY
@@ -171,6 +177,16 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
         }
     }
 
+    fun pose(pose: Camera) {
+        if (lastPose == pose) return
+        cameraYaw.components.get<TransformComponent>()!!.apply {
+            setPosition(Vector3(pose.position.x, pose.position.y, pose.position.z))
+            setEulerAngles(EulerAngles(0f, pose.yaw, 0f))
+        }
+        observer.components.get<TransformComponent>()!!.setEulerAngles(EulerAngles(pose.pitch, 0f, 0f))
+        lastPose = pose
+    }
+
     fun lens(mm: Int) {
         if (mm == focal) return
         camera.setPerspectiveCameraParameters(verticalFov(mm), 16f / 9f, CAMERA_NEAR, CAMERA_FAR)
@@ -186,6 +202,7 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
     private fun <T : Resource> own(resource: T) = resource.also { resources.add(it); it.toGlobal() }
 
     override fun close() {
+        if (::cameraYaw.isInitialized && cameraYaw.valid) cameraYaw.destroy()
         if (root.valid) root.destroy()
         resources.asReversed().forEach { if (it.valid) it.close() }
     }

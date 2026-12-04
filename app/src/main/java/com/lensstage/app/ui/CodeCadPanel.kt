@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.ai.CodeCadClient
 import com.lensstage.app.ai.SceneBlueprintClient
+import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CompileReport
 import com.lensstage.app.domain.Model
@@ -53,7 +54,7 @@ internal fun AiDirectorPanel() {
 
     val selectedCodeMesh = state.subject.model as? Model.CodeMesh
     var aiMode by rememberSaveable { mutableStateOf(AiMode.SCENE) }
-    var refineMode by remember(selectedCodeMesh != null) { mutableStateOf(selectedCodeMesh != null) }
+    var refineMode by remember { mutableStateOf(false) }
 
     var sceneScript by rememberSaveable { mutableStateOf(state.script) }
     var cadPrompt by rememberSaveable { mutableStateOf(CodeCadClient.PRESETS[1].prompt) }
@@ -81,16 +82,17 @@ internal fun AiDirectorPanel() {
         }
     }
 
-    fun executeScene(text: String) {
-        if (busy || (text.isBlank() && refBytes == null)) return
+    fun executeScene(text: String, preset: Style? = null) {
+        if (busy || (preset == null && text.isBlank() && refBytes == null)) return
         busy = true
         val trimmed = text.trim()
         val image = refBytes
         val style = state.style
         scope.launch {
             try {
-                val res = SceneBlueprintClient().build(ctx, store.config, trimmed, image, style)
-                store.applyBlueprint(res.props, trimmed)
+                val res = if (preset == null) SceneBlueprintClient().build(ctx, store.config, trimmed, image, style)
+                    else withContext(Dispatchers.Default) { OfflineFilmSets.build(preset) }
+                store.applyBlueprint(res.props, trimmed, res.style, res.camera)
                 statusMsg = "${res.source} · ${res.props.size} 件道具已布景"
             } catch (e: Exception) {
                 statusMsg = "布景失败: ${e.message ?: "未知错误"}"
@@ -113,13 +115,12 @@ internal fun AiDirectorPanel() {
                 val res = if (isRefine) {
                     CodeCadClient().refine(cfg, editingMesh!!.title, editingMesh.code, inst)
                 } else {
-                    CodeCadClient().generate(ctx, cfg, inst)
+                    CodeCadClient().generate(ctx, cfg, inst, refBytes)
                 }
                 if (isRefine) {
                     store.replaceModel(editingId, res.model)
                 } else {
                     store.add(res.model)
-                    refineMode = true
                 }
                 activeCode = res.model.code
                 activeStats = "${res.model.title} · ${formatStats(res.report)}"
@@ -165,11 +166,12 @@ internal fun AiDirectorPanel() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Control("整场布景", chosen = aiMode == AiMode.SCENE, fontSize = 17.sp, horizontalPadding = 14.dp) {
+                Control("生成整套片场", chosen = aiMode == AiMode.SCENE, fontSize = 17.sp, horizontalPadding = 14.dp) {
                     aiMode = AiMode.SCENE
                 }
-                Control("代码造物", chosen = aiMode == AiMode.CODECAD, fontSize = 17.sp, horizontalPadding = 14.dp) {
+                Control("追加定制道具", chosen = aiMode == AiMode.CODECAD && !refineMode, fontSize = 17.sp, horizontalPadding = 14.dp) {
                     aiMode = AiMode.CODECAD
+                    refineMode = false
                 }
             }
             if (selectedCodeMesh != null) {
@@ -183,13 +185,6 @@ internal fun AiDirectorPanel() {
                     aiMode = AiMode.CODECAD
                     refineMode = if (wasCad) !refineMode else true
                 }
-            } else {
-                Text(
-                    if (aiMode == AiMode.SCENE) "多模态场景生成" else "Code-to-Mesh",
-                    color = GlassMint,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
             }
         }
 
@@ -257,7 +252,8 @@ internal fun AiDirectorPanel() {
                             busy && aiMode == AiMode.SCENE -> "布景中"
                             busy -> "编译中"
                             aiMode == AiMode.CODECAD && refineMode && selectedCodeMesh != null -> "改模"
-                            else -> "执行"
+                            aiMode == AiMode.SCENE -> "生成"
+                            else -> "追加"
                         },
                         color = GlassInk,
                         fontSize = 18.sp,
@@ -304,11 +300,10 @@ internal fun AiDirectorPanel() {
                                 color = if (selected) GlassMint else GlassTileBorder,
                                 shape = RoundedCornerShape(12.dp)
                             )
-                            .spatialClickable {
-                                store.style(style)
-                                if (sceneScript.isBlank() || Style.entries.any { it.example == sceneScript }) {
-                                    sceneScript = style.example
-                                }
+                            .spatialClickable(enabled = !busy) {
+                                val script = OfflineFilmSets.title(style)
+                                sceneScript = script
+                                executeScene(script, preset = style)
                             }
                             .padding(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -316,12 +311,12 @@ internal fun AiDirectorPanel() {
                     ) {
                         Image(
                             thumb.asImageBitmap(),
-                            style.label,
+                            null,
                             Modifier.size(64.dp, 46.dp).clip(RoundedCornerShape(8.dp)),
                             contentScale = ContentScale.Crop
                         )
                         Text(
-                            style.label,
+                            OfflineFilmSets.title(style),
                             color = if (selected) GlassMint else GlassPaper,
                             fontSize = 15.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -386,8 +381,8 @@ internal fun AiDirectorPanel() {
                                         cadPrompt = preset.prompt
                                         activeCode = model.code
                                         activeStats = "${model.title} · ${formatStats(report)}"
-                                        statusMsg = "已代码编译空投「${model.title}」"
-                                        refineMode = true
+                                        statusMsg = "已追加「${model.title}」"
+                                        refineMode = false
                                     } catch (e: Exception) {
                                         statusMsg = "编译失败: ${e.message ?: "未知错误"}"
                                     } finally {

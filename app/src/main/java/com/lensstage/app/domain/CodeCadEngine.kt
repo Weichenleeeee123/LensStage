@@ -890,12 +890,15 @@ object CodeCadEngine {
         if (code.length > 64_000) throw CodeCadException("建模代码长度超限")
         val startNanos = System.nanoTime()
         val tokens = tokenize(code)
-        val stmts = Parser(tokens).parseProgram()
-        return Evaluator().run(stmts, startNanos)
+        return try {
+            Evaluator().run(Parser(tokens).parseProgram(), startNanos)
+        } catch (_: StackOverflowError) {
+            throw CodeCadException("表达式或代码块嵌套过深")
+        }
     }
 
     fun compileToModel(title: String, code: String): Pair<Model.CodeMesh, CompileReport> {
         val report = compile(code)
-        return Model.CodeMesh(title, code, report.parts) to report
+        return Model.CodeMesh(title, code, report.parts, report.emissionBounds) to report
     }
 }

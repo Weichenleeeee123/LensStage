@@ -85,7 +85,10 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
     )
 
     fun attachMonitor(entity: Entity) {
-        finder = Viewfinder(entity, stageSet).also { it.initialize() }
+        finder = Viewfinder(entity, stageSet).also {
+            it.initialize()
+            it.pose(LensStageStore.state.value.camera)
+        }
     }
 
     fun setFlash(alpha: Float) {
@@ -486,6 +489,7 @@ internal class FilmSetRenderer(private val studio: Boolean, private val assets: 
 
     fun sync(state: SetState) {
         finder?.lens(state.focal)
+        finder?.pose(state.camera)
         finder?.setVisible(state.viewfinderVisible)
         finder?.setAspectScope(state.aspectScope)
 

@@ -622,7 +622,7 @@ internal object MeshPrimitives {
                 val along = (i % edgeSamples).toFloat() / edgeSamples
                 val edge = corners[side] * (1f - along) + corners[(side + 1) % sides] * along
                 val upturn = (2f * along - 1f) * (2f * along - 1f)
-                val y = height * (t * t + flare * upturn * (1f - t) * (1f - t))
+                val y = height * (t * t + flare * upturn * (1f - t))
                 vertices += V3(edge.x * eaveRadius * (1f - t), y, edge.z * eaveRadius * (1f - t))
             }
         }
@@ -881,6 +881,6 @@ internal class MeshCollector(
             )
         }
         val millis = (System.nanoTime() - startNanos) / 1_000_000.0
-        return CompileReport(parts, totalVertices, totalTriangles, millis)
+        return CompileReport(parts, totalVertices, totalTriangles, millis, emissions.map { it.part.bounds })
     }
 }

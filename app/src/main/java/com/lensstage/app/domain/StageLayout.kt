@@ -40,7 +40,7 @@ private fun horizontalRadius(bounds: Bounds3): Float {
 internal fun freePropPosition(model: Model.CodeMesh, props: List<Prop>): V3? {
     val clearance = .12f
     val target = propBounds(Prop(0, model, V3()))
-    val occupied = props.filter { it.lamp == null }.map(::propBounds)
+    val occupied = props.filter { it.lamp == null }.flatMap(::propCollisionBounds)
     val half = studioDeck.size * .5f
     val minX = studioDeck.center.x - half.x - target.min.x + clearance
     val maxX = studioDeck.center.x + half.x - target.max.x - clearance
@@ -51,40 +51,56 @@ internal fun freePropPosition(model: Model.CodeMesh, props: List<Prop>): V3? {
     val preferred = V3(-target.center.x, 0f, .9f - target.center.z)
     fun samples(min: Float, max: Float, preferred: Float) =
         ((0..((max - min) / .25f).toInt()).map { min + it * .25f } + max + preferred.coerceIn(min, max)).distinct()
-    return samples(minX, maxX, preferred.x).flatMap { x ->
-        samples(minZ, maxZ, preferred.z).map { z -> V3(x, 0f, z) }
-    }.sortedBy { p -> (p.x - preferred.x) * (p.x - preferred.x) + (p.z - preferred.z) * (p.z - preferred.z) }
-        .firstOrNull { p -> occupied.none { target.translated(p).overlaps(it, clearance) } }
+    val xs = samples(minX, maxX, preferred.x)
+    val zs = samples(minZ, maxZ, preferred.z)
+    return xs.flatMap { x -> zs.map { z -> V3(x, 0f, z) } }
+        .sortedBy { p -> (p.x - preferred.x) * (p.x - preferred.x) + (p.z - preferred.z) * (p.z - preferred.z) }
+        .firstOrNull { p ->
+            val placed = target.translated(p)
+            occupied.none { placed.overlaps(it, clearance) }
+        }
+}
+
+internal fun propCollisionBounds(prop: Prop): List<Bounds3> {
+    val emitted = (prop.model as? Model.CodeMesh)?.emissionBounds.orEmpty()
+    if (emitted.isEmpty()) return listOf(propBounds(prop))
+    val matrix = poseMatrix(prop.position, prop.rotation, V3(1f, 1f, 1f) * prop.scale)
+    return emitted.map { bounds ->
+        Bounds3.Builder().also { it.includeCorners(matrix, bounds.min, bounds.max) }.build()
+    }
+}
+
+private fun poseMatrix(position: V3, rotation: V3, scale: V3) =
+    Mat4.translate(position.x, position.y, position.z) * Mat4.rotateEulerDeg(rotation.x, rotation.y, rotation.z) *
+        Mat4.scale(scale.x, scale.y, scale.z)
+
+private fun Bounds3.Builder.includeTransformed(matrix: Mat4, x: Float, y: Float, z: Float) =
+    include(matrix.transformX(x, y, z), matrix.transformY(x, y, z), matrix.transformZ(x, y, z))
+
+private fun Bounds3.Builder.includeCorners(matrix: Mat4, min: V3, max: V3) {
+    for (x in listOf(min.x, max.x)) for (y in listOf(min.y, max.y)) for (z in listOf(min.z, max.z)) {
+        includeTransformed(matrix, x, y, z)
+    }
 }
 
 /** Uses authored GLB bounds for stock props and compiled vertices for CodeCad mesh bounds. */
 internal fun propBounds(prop: Prop): Bounds3 {
     val bounds = Bounds3.Builder()
-    fun transform(position: V3, rotation: V3, scale: V3) =
-        Mat4.translate(position.x, position.y, position.z) * Mat4.rotateEulerDeg(rotation.x, rotation.y, rotation.z) *
-            Mat4.scale(scale.x, scale.y, scale.z)
-    val pose = transform(prop.position, prop.rotation, V3(1f, 1f, 1f) * prop.scale)
-    fun include(matrix: Mat4, x: Float, y: Float, z: Float) =
-        bounds.include(matrix.transformX(x, y, z), matrix.transformY(x, y, z), matrix.transformZ(x, y, z))
-    fun corners(matrix: Mat4, min: V3, max: V3) {
-        for (x in listOf(min.x, max.x)) for (y in listOf(min.y, max.y)) for (z in listOf(min.z, max.z)) {
-            include(matrix, x, y, z)
-        }
-    }
+    val pose = poseMatrix(prop.position, prop.rotation, V3(1f, 1f, 1f) * prop.scale)
     fun primitive(node: Primitive, parent: Mat4) {
-        val matrix = parent * transform(node.position, node.rotation, node.size)
-        if (node.shape != Solid.GROUP) corners(matrix, V3(-.5f, -.5f, -.5f), V3(.5f, .5f, .5f))
+        val matrix = parent * poseMatrix(node.position, node.rotation, node.size)
+        if (node.shape != Solid.GROUP) bounds.includeCorners(matrix, V3(-.5f, -.5f, -.5f), V3(.5f, .5f, .5f))
         node.children.forEach { primitive(it, matrix) }
     }
     when (val model = prop.model) {
         is Model.CodeMesh -> for (part in model.parts) {
             val p = part.positions
-            for (i in p.indices step 3) include(pose, p[i], p[i + 1], p[i + 2])
+            for (i in p.indices step 3) bounds.includeTransformed(pose, p[i], p[i + 1], p[i + 2])
         }
         is Model.Blueprint -> primitive(model.root, pose)
         is Model.Stock -> {
             val (min, max) = stockBounds.getValue(model.asset)
-            corners(pose, min, max)
+            bounds.includeCorners(pose, min, max)
         }
     }
     return bounds.build()

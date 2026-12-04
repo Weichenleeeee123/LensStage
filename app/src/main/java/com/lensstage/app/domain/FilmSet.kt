@@ -69,7 +69,10 @@ class MeshPart(
 sealed interface Model {
     data class Stock(val asset: Asset) : Model
     data class Blueprint(val title: String, val root: Primitive) : Model
-    class CodeMesh(val title: String, val code: String, val parts: List<MeshPart>) : Model {
+    class CodeMesh(
+        val title: String, val code: String, val parts: List<MeshPart>,
+        internal val emissionBounds: List<Bounds3> = emptyList()
+    ) : Model {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is CodeMesh) return false

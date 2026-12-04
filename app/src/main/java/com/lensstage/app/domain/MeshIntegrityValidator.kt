@@ -5,7 +5,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-internal data class Bounds3(val min: V3, val max: V3) {
+data class Bounds3(val min: V3, val max: V3) {
     val center get() = (min + max) * .5f
     val volume get() = (max.x - min.x).toDouble() * (max.y - min.y) * (max.z - min.z)
 
