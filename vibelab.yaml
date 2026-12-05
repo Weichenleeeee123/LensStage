@@ -1,0 +1,52 @@
+app:
+  id: "7715323787419418665"
+  name: 造景台 LensStage
+  slogan: 在空间里一句话搭片场，钻进 1:1 实景扛机走位，一键拍出 AI 电影分镜
+  description: |
+    【PICO Space Program 参赛作品】《造景台 / LensStage》是一款面向影视创作者、独立导演与 AI 视频玩家的 XR 空间预演片场。无需 3D 建模基础，也不必再靠纯文字“抽卡”盲猜机位——戴上 PICO，在自己房间桌面上说一句话就能搭出立体片场，一键步入 1:1 实景像扛真电影机一样选焦段、走位、拍运镜，并直接生成精准构图的 AI 电影剧照与动态分镜视频。
+
+    核心功能：
+    1. 一句话 AI 搭片场，零 3D 建模门槛：支持语音或文字描述直接生成完整三维片场与建筑道具，并可用自然语言随时改灯光、换风格、挪物体，也可直接用手抓握摆位，内置 3 套精选片场模板供随时体验。
+    2. 从桌面沙盘无缝“钻进” 1:1 实景片场：先在桌面上帝视角统筹全局布局，确认满意后 1 秒平滑放大进入全尺寸实景，在真实空间尺度里检查透视、遮挡与光影氛围。
+    3. 像扛真电影机一样选焦段、走位与录运镜：支持 24 / 50 / 85 mm 经典电影定焦与 16:9 / 2.39:1 宽银幕画幅取景，自由移动锁定真实机位，一键录制 6DoF 空间运镜轨迹。
+    4. 一键出精准构图白模、AI 剧照与动态分镜：按下快门即刻输出与取景框精确对齐的构图白模底图，并支持调用 AI 生成电影剧照与 5 秒动态分镜视频，可在分镜墙拉杆对比预览或导出整套分镜与机位数据用于后期创作。
+  tags:
+    - vibelab_server_vibe_app_tag_productivity
+  category: application
+  icon: vibelab-assets/icon.png
+  landscape: vibelab-assets/landscape.jpg
+  detail_images:
+    - vibelab-assets/detail-1.jpg
+    - vibelab-assets/detail-2.jpg
+    - vibelab-assets/detail-6.jpg
+    - vibelab-assets/detail-3.jpg
+    - vibelab-assets/detail-4.jpg
+    - vibelab-assets/detail-5.jpg
+version:
+  name: 1.0.0
+  notes: |
+    v1.0.0 首发参赛版本：
+    - 支持语音与文字一句话生成三维空间片场，内置 3 套离线精选片场模板与独立道具定制入口
+    - 支持桌面沙盘与 1:1 实景片场 1 秒无缝透视切换，以及自然语言增量改景与空间手势直操
+    - 提供 24 / 50 / 85 mm 电影取景监视器、16:9 / 2.39:1 画幅切换与 6DoF 空间运镜录制
+    - 支持拍摄精确光学对齐白模底图、生成 AI 电影剧照与 5 秒动态视频，并支持分镜对比预览与一键导出
+  contact_email: weichenleeeee@outlook.com
+  review_notes: |
+    本应用无需配置任何在线 API Key 即可完整离线审核核心空间功能：
+    1. 启动进入 MR 桌面空台后，在左侧「AI 造景」面板点击任意一张灵感片场卡片（如「雨夜东方古亭庭院」），可观察 1.7 秒自下而上建造动画生成完整沙盘；也可通过「定制道具」体验程序化建模。
+    2. 切换到「布景微调」可增删演员/建筑/灯具并调节灯光色温、亮度、俯仰；在指令框输入「把灯调暗」「换成暖阳风格」可直接增量改景，或直接手势/射线抓握移动沙盘道具。
+    3. 点击「步入片场」，沙盘在约 1.05 秒内平滑透视放大至 1:1 实景片场（无黑场切屏）；切换 24/50/85 mm 焦段或 2.39:1 画幅并点击红色快门按钮，即刻在当前机位生成 1024×576 Plan B 光学对齐白模并自动打开右侧分镜墙，支持对拉滑块、录制 3 秒 6DoF 运镜轨迹与本地制片包导出。
+    4. 若需测试在线 AI 生景/剧照/视频能力，可在右上角「设置」中按需填入 DeepSeek 与火山方舟 Ark / Vertex AI 凭证。
+build:
+  repo_url: https://github.com/Weichenleeeee123/LensStage
+  repo_visibility: public
+  tech_stack: android_spatial
+  ai_tool: "Antigravity / Codex"
+  ai_model: "gemini4neon/gpt6.2sol"
+  features:
+    - mixed_reality
+    - hand_tracking
+    - controller_support
+  teammates:
+    - "李伟宸"
+    - "李子睿"
