@@ -44,4 +44,4 @@ VERTEX_PROXY_URL=https://your-service.run.app
 VERTEX_PROXY_ACCESS_TOKEN=
 ```
 
-将 Secret Manager 中 `lensstage-proxy-key` 的值填入 `VERTEX_PROXY_ACCESS_TOKEN`，再重新构建并安装 Debug APK。该值只会用于同一份 `.env` 中的有效 HTTPS 代理地址。留空可继续使用应用设置里保存的凭证。填入凭证的 Debug APK 仅供本机使用，Release 构建不会注入这些值。
+将 Secret Manager 中 `lensstage-proxy-key` 的值填入 `VERTEX_PROXY_ACCESS_TOKEN`，启动模拟器后，在仓库根目录运行 `.\gradlew.bat installDebug`，然后重新打开应用。Gradle 会读取主机上的 `.env` 并把新配置装进 Debug APK。每次修改 `.env` 后执行同一条命令即可同步。该值只会用于同一份 `.env` 中的有效 HTTPS 代理地址。留空可继续使用应用设置里保存的凭证。填入凭证的 Debug APK 仅供本机使用，Release 构建不会注入这些值。

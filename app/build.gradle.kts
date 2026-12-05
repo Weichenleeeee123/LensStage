@@ -35,17 +35,15 @@ android {
 
     buildTypes {
         debug {
-            val envFile = rootProject.file(".env")
+            val envFile = rootProject.layout.projectDirectory.file(".env")
             val env = mutableMapOf<String, String>()
-            if (envFile.isFile) {
-                envFile.readLines().forEach { line ->
-                    val trimmed = line.removePrefix("\uFEFF").trim()
-                    if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && '=' in trimmed) {
-                        val idx = trimmed.indexOf('=')
-                        val k = trimmed.substring(0, idx).trim()
-                        val v = trimmed.substring(idx + 1).trim().removeSurrounding("\"").removeSurrounding("'")
-                        env[k] = v
-                    }
+            providers.fileContents(envFile).asText.orElse("").get().lineSequence().forEach { line ->
+                val trimmed = line.removePrefix("\uFEFF").trim()
+                if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && '=' in trimmed) {
+                    val idx = trimmed.indexOf('=')
+                    val k = trimmed.substring(0, idx).trim()
+                    val v = trimmed.substring(idx + 1).trim().removeSurrounding("\"").removeSurrounding("'")
+                    env[k] = v
                 }
             }
             fun escapeBuildConfig(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
