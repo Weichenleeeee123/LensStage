@@ -64,6 +64,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     private val deckMaterials = mutableMapOf<Style, PhysicallyBasedMaterial>()
     private lateinit var deckTop: Entity
     private lateinit var deckTopMesh: MeshResource
+    private lateinit var fillEntity: Entity
     private lateinit var fillLight: DirectionalLightComponent
     private var appliedDeckStyle: Style? = null
     private var skyDome: Entity? = null
@@ -86,6 +87,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
     private var lastScale = -1f
     private lateinit var deckNode: Entity
     private lateinit var openingMarks: Entity
+    private lateinit var floorGrid: Entity
     private val gridX = mutableMapOf<Int, Entity>()
     private val gridZ = mutableMapOf<Int, Entity>()
     private val borderNodes = mutableListOf<Entity>()
@@ -225,9 +227,8 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             ), BoundingBox(Vector3(0f), Vector3(.5f, .001f, .5f)), "lensstage_deck_top"
         ))
         deckTop.components.set(DynamicShadowComponent(false, true))
-        val fill = Entity()
+        val fill = Entity().also { fillEntity = it }
         stageSet.addChild(fill)
-        fill.pose.setEulerAngles(EulerAngles(-48f, -28f, 0f))
         fillLight = DirectionalLightComponent(Color4.WHITE, 550f, false)
         fill.components.set(fillLight)
 
@@ -283,8 +284,9 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             return e
         }
 
-        for (x in -7..7) gridX[x] = strip(Vector3(0f), Vector3(1f), if (x == 0) axisMat else gridMat)
-        for (z in -7..6) gridZ[z] = strip(Vector3(0f), Vector3(1f), if (z == 0) axisMat else gridMat)
+        floorGrid = Entity().also { stageGuides.addChild(it) }
+        for (x in -7..7) gridX[x] = strip(Vector3(0f), Vector3(1f), if (x == 0) axisMat else gridMat, floorGrid)
+        for (z in -7..6) gridZ[z] = strip(Vector3(0f), Vector3(1f), if (z == 0) axisMat else gridMat, floorGrid)
         repeat(4) { borderNodes += strip(Vector3(0f), Vector3(1f), borderMat) }
         openingMarks = Entity().also { stageGuides.addChild(it) }
 
@@ -534,7 +536,9 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
 
     private fun syncSelectionGuide(state: SetState) {
         val rootEntity = selectionRoot ?: return
-        val prop = state.props.firstOrNull { it.id == state.selected } ?: return
+        val prop = state.subject
+        rootEntity.enabled = prop != null
+        if (prop == null) return
         rootEntity.pose.setPosition(Vector3(prop.position.x, 0f, prop.position.z))
         val ringDiameter = when (val model = prop.model) {
             is Model.Stock -> when (model.asset.family) {
@@ -624,9 +628,6 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             }
         }
         deckTop.components.set(ModelComponent(deckTopMesh, mat))
-        val fill = studioFill(style)
-        fillLight.color = Color4(fill.rgb.x, fill.rgb.y, fill.rgb.z, 1f)
-        fillLight.intensity = fill.lux
         appliedDeckStyle = style
     }
 
@@ -658,7 +659,16 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
         finder?.setAspectScope(state.aspectScope)
 
         applyStudioFinish(state.style)
-        if (previous?.fullSet != state.fullSet) openingMarks.enabled = !state.fullSet
+        if (previous?.style != state.style || previous?.hasScene != state.hasScene) {
+            val fill = if (state.hasScene) studioFill(state.style) else StudioFill(V3(1f, .96f, .90f), 550f)
+            fillEntity.pose.setEulerAngles(if (state.hasScene) EulerAngles(-48f, -28f, 0f) else EulerAngles(-90f, 0f, 0f))
+            fillLight.color = Color4(fill.rgb.x, fill.rgb.y, fill.rgb.z, 1f)
+            fillLight.intensity = fill.lux
+            floorGrid.enabled = state.hasScene
+            miniCamRoot?.enabled = state.hasScene
+            miniCamStem?.enabled = state.hasScene
+        }
+        openingMarks.enabled = state.hasScene && !state.fullSet
         val scale = if (studio) {
             val frame = stageTransitionFrame(travelProgress,
                 handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.camera, state.miniatureDeck)

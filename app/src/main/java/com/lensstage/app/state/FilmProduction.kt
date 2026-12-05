@@ -196,6 +196,7 @@ internal object FilmProduction {
 
     fun restore(ctx: Context) {
         val dir=File(ctx.filesDir,"storyboard")
+        val shots = mutableListOf<Still>()
         for (file in dir.listFiles { f -> f.extension=="json" }.orEmpty()) {
             runCatching {
                 val d=JSONObject(file.readText())
@@ -250,9 +251,10 @@ internal object FilmProduction {
                         guide,d.getDouble("millis"),still,d.getString("source"),motion,
                         d.optBoolean("aspectScope", false), vp, vs)
                     shotSeq.accumulateAndGet(restored.number, ::maxOf)
-                    LensStageStore.publish(restored, notify = false)
+                    shots += restored
                 }
             }.onFailure { Log.w("LensStageBoard","Unreadable shot metadata: ${file.name}") }
         }
+        LensStageStore.restoreShotHistory(shots)
     }
 }

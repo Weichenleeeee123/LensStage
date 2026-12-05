@@ -5,6 +5,7 @@ import android.util.Log
 import com.lensstage.app.BuildConfig
 import com.lensstage.app.ai.AiSettings
 import com.lensstage.app.ai.MediaProvider
+import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.ai.VertexMediaSettings
 import com.lensstage.app.ai.VertexProxySettings
 import com.lensstage.app.domain.*
@@ -12,23 +13,46 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+private const val NO_SELECTION = -1
+
 enum class Space { TABLE, STUDIO }
 data class ShotArrival(val id: String, val atNanos: Long)
-data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
+data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_SELECTION,
                     val space: Space = Space.TABLE, val camera: Camera = Camera(),
                     val progress: Float = 0f, val shot: Shot? = null, val focal: Int = 24,
-                    val style: Style = Style.RAIN, val script: String = Style.RAIN.example,
+                    val style: Style = Style.RAIN, val script: String = "",
                     val board: List<Still> = emptyList(),
                     val recording: Boolean = false, val recordingElapsedMs: Long = 0L,
                     val recordingCount: Int = 0, val flashSeq: Long = 0L,
                     val viewfinderVisible: Boolean = true, val aspectScope: Boolean = false,
-                    val onlineReady: Boolean = false, val fullSet: Boolean = false,
+                    val onlineReady: Boolean = false, val fullSet: Boolean = true,
                     val buildGeneration: Int = 0, val construction: BuildPlayback? = null,
                     val buildSoundEnabled: Boolean = true, val adjustment: SceneAdjustment? = null,
-                    val shotArrivals: Map<Int, ShotArrival> = emptyMap()) {
-    val subject get() = props.first { it.id == selected }
+                    val shotArrivals: Map<Int, ShotArrival> = emptyMap(),
+                    internal val archivedShots: List<Still> = emptyList()) {
+    val hasScene: Boolean get() = props.any { it.lamp == null }
+    val hasCapturedShot: Boolean get() = board.any { it.image != null }
+    internal fun boardSlot(number: Int): Int =
+        Math.floorMod(number - (archivedShots.lastOrNull()?.number ?: 0) - 1, 3)
+
+    val subject: Prop? get() = props.firstOrNull { it.id == selected }
     val miniatureDeck by lazy { tableDeck(props, fullSet) }
     val miniatureScale by lazy { tableScale(props, miniatureDeck) }
+}
+
+/** Claims a new completed shot once across the table and the full-scale stage. */
+internal class StoryboardReveals {
+    private val latestNumbers = IntArray(3)
+
+    fun newSlots(state: SetState): List<Int> = buildList {
+        for (frame in state.board.asReversed()) {
+            if (frame.image == null) continue
+            val slot = state.boardSlot(frame.number)
+            if (frame.number <= latestNumbers[slot]) continue
+            latestNumbers[slot] = frame.number
+            add(slot)
+        }
+    }.sorted()
 }
 
 /** All window instances and the Stage use the same application-process store. */
@@ -41,6 +65,7 @@ object LensStageStore {
         SetState(onlineReady = initialConfig.key.isNotBlank() || initialConfig.llmKey.isNotBlank())
     )
     val state = mutable.asStateFlow()
+    internal val storyboardReveals = StoryboardReveals()
     // Transient and independent of SetState so ECS sampling never invalidates Compose.
     var tableAnchor: TableAnchor? = null
         private set
@@ -123,21 +148,38 @@ object LensStageStore {
     }
 
     fun style(value: Style) = mutable.update { it.copy(style=value) }
-    fun publish(frame: Still, notify: Boolean = true) = mutable.update { s ->
-        val old = s.board.firstOrNull { it.id == frame.id }
-        val arrived = notify && (old == null || (old.image == null && frame.image != null))
-        s.copy(board = (s.board.filterNot { it.id == frame.id } + frame).sortedBy { it.number },
-            shotArrivals = if (arrived) s.shotArrivals + ((frame.number - 1) % 3 to ShotArrival(frame.id, System.nanoTime()))
-                else s.shotArrivals)
+    internal fun restoreShotHistory(shots: List<Still>) = mutable.update { s ->
+        s.copy(archivedShots = shots.sortedBy { it.number })
     }
+
+    fun publish(frame: Still) = mutable.update { s ->
+        if (s.archivedShots.any { it.id == frame.id }) {
+            return@update s.copy(archivedShots = s.archivedShots.map { if (it.id == frame.id) frame else it })
+        }
+        val old = s.board.firstOrNull { it.id == frame.id }
+        val arrived = old?.image == null && frame.image != null
+        s.copy(
+            board = (s.board.filterNot { it.id == frame.id } + frame).sortedBy { it.number },
+            shotArrivals = if (arrived) s.shotArrivals + (s.boardSlot(frame.number) to ShotArrival(frame.id, System.nanoTime()))
+                else s.shotArrivals
+        )
+    }
+    internal fun pickInspiration(style: Style) {
+        val scene = OfflineFilmSets.build(style)
+        applyBlueprint(scene.props, OfflineFilmSets.title(style), scene.style, scene.camera)
+    }
+
     fun applyBlueprint(props: List<Prop>, script: String, style: Style? = null, setup: CameraSetup? = null) = mutable.update { s ->
-        val start = s.props.maxOf { it.id }+1
+        val start = s.nextPropId()
         val next = props.mapIndexed { i,p -> p.copy(id=start+i) }
         val camera = setup ?: CameraPreset.WIDE.setup(next)
-        s.copy(props = next, selected = (next.firstOrNull { it.buildRole == BuildRole.HERO } ?: next.first()).id,
+        s.copy(props = next, selected = (next.firstOrNull { it.buildRole == BuildRole.HERO } ?: next.firstOrNull())?.id ?: NO_SELECTION,
             script = script, style = style ?: s.style, fullSet = true,
             camera = camera.camera, focal = camera.focal, shot = null, adjustment = null)
-            .startConstruction(next.mapTo(mutableSetOf()) { it.id }, fullSet = true)
+            .let { updated ->
+                if (next.isEmpty()) updated.copy(construction = null)
+                else updated.startConstruction(next.mapTo(mutableSetOf()) { it.id }, fullSet = true)
+            }
     }
     internal fun applyScenePatch(expected: SetState, patch: ScenePatch, refined: Pair<Int, Model.CodeMesh>? = null): Boolean {
         while (true) {
@@ -152,7 +194,7 @@ object LensStageStore {
                     before.scale != after.scale || before.lamp != after.lamp) after.id to before else null
             }.toMap()
             val selected = current.selected.takeIf { id -> next.any { it.id == id } }
-                ?: (sceneHero(next) ?: next.first()).id
+                ?: (sceneHero(next) ?: next.firstOrNull())?.id ?: NO_SELECTION
             var updated = current.copy(
                 props = if (next == current.props) current.props else next,
                 selected = selected, style = patch.style ?: current.style, construction = null,
@@ -198,7 +240,7 @@ object LensStageStore {
     fun add(model: Model.CodeMesh) = mutable.update { s ->
         val position = freePropPosition(model, s.props)
             ?: throw IllegalStateException("当前片场没有足够空位放置「${model.title}」")
-        val prop = Prop(s.props.maxOf { it.id } + 1, model, position)
+        val prop = Prop(s.nextPropId(), model, position)
         s.copy(props = s.props + prop, selected = prop.id).startConstruction(setOf(prop.id))
     }
     fun replaceModel(id: Int, model: Model.CodeMesh) = mutable.update { s ->
@@ -221,8 +263,10 @@ object LensStageStore {
 
     fun finishConstruction() = mutable.update { if (it.construction == null) it else it.copy(construction = null) }
     fun buildSound(enabled: Boolean) = mutable.update { it.copy(buildSoundEnabled = enabled) }
+    private fun SetState.nextPropId() = (props.maxOfOrNull { it.id } ?: 0) + 1
+
     private fun append(make: (Int) -> Prop) = mutable.update { s ->
-        val prop = make(s.props.maxOf { it.id } + 1)
+        val prop = make(s.nextPropId())
         s.copy(props = s.props + prop, selected = prop.id)
     }
     fun stage(entered: Boolean) = mutable.update { s ->
@@ -263,12 +307,23 @@ object LensStageStore {
     fun toggleAspectScope() = mutable.update { it.copy(aspectScope = !it.aspectScope) }
     fun setAspectScope(scope: Boolean) = mutable.update { it.copy(aspectScope = scope) }
     fun deleteSelected() = mutable.update { s ->
-        if (s.props.size <= 1) return@update s
-        val idx = s.props.indexOfFirst { it.id == s.selected }.coerceAtLeast(0)
+        val index = s.props.indexOfFirst { it.id == s.selected }
+        if (index < 0) return@update s
         val next = s.props.filterNot { it.id == s.selected }
-        s.copy(props = next, selected = next[idx.coerceAtMost(next.lastIndex)].id)
+        val remainingBuild = s.construction?.ids.orEmpty() - s.selected
+        s.copy(
+            props = next,
+            selected = next.getOrNull(minOf(index, next.lastIndex))?.id ?: NO_SELECTION,
+            construction = s.construction?.takeIf { remainingBuild.isNotEmpty() }?.copy(ids = remainingBuild),
+            adjustment = null
+        )
     }
+    fun clearSet() = mutable.update {
+        it.copy(props = emptyList(), selected = NO_SELECTION, fullSet = true, script = "",
+            camera = Camera(), focal = 24, shot = null, construction = null, adjustment = null)
+    }
+
     fun resetSet() = mutable.update { s ->
-        s.copy(props = openingSet, selected = 2, fullSet = false, camera = Camera(), focal = 24, shot = null, construction = null, adjustment = null)
+        s.copy(props = openingSet, selected = 2, fullSet = false, script = Style.RAIN.example, camera = Camera(), focal = 24, shot = null, construction = null, adjustment = null)
     }
 }

@@ -23,8 +23,10 @@ fun mainApp(scope: SpatialAppScope) = with(scope) {
         WindowContainer(id=boardId(slot),form=Form.Planar,
             defaultSize=WindowContainerSize(width=760.dp,height=540.dp),enableMaterialBackground=true,
             placement={
-                val anchor=if(slot==0) TABLE_ID else boardId(slot-1)
-                containers.firstOrNull { it.id==anchor }?.let { Placement.right(it,if(slot==0) 205.dp else 12.dp) } ?: Placement.none()
+                val previous = containers.firstOrNull { it.id == boardId(slot - 1) }
+                if (previous != null) Placement.right(previous, 12.dp)
+                else containers.firstOrNull { it.id == TABLE_ID }
+                    ?.let { Placement.right(it, 205.dp) } ?: Placement.none()
             }
         ) { PicoTheme { com.lensstage.app.ui.StoryboardPanel(slot) } }
     }

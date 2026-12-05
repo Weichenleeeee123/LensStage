@@ -197,7 +197,7 @@ internal fun SpatialSlider(
     Row(
         modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0x52213035))
             .border(1.dp, GlassTileBorder, RoundedCornerShape(12.dp))
@@ -216,6 +216,7 @@ internal fun SpatialSlider(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .spatialHoverEffect(SpatialHoverStyle.Highlight)
                 .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(min, max, step) {
                     detectTapGestures { offset ->

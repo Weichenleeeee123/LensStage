@@ -47,8 +47,7 @@ internal data class ScenePatch(
         val next = existing + additions.take(available).mapIndexed { index, item ->
             boundStageProp(item.copy(id = nextId + index))
         }
-        // SetState always has a selected object for the director and gestural controls.
-        return next.ifEmpty { props }
+        return next
     }
 }
 

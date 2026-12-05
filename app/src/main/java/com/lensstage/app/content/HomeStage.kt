@@ -3,11 +3,16 @@ package com.lensstage.app.content
 import android.util.Log
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lensstage.app.boardId
+import com.lensstage.app.ui.GlassPaper
+import com.pico.spatial.ui.design.Text
 import com.lensstage.app.DESK_ID
 import com.lensstage.app.TABLE_ID
 import com.lensstage.app.audio.SoundCue
@@ -128,15 +133,14 @@ fun HomeStage(studio: Boolean) {
         }
         store.finishSceneAdjustment(adjustment)
     }
-    LaunchedEffect(studio) {
-        if (!studio) return@LaunchedEffect
-        val displayed=store.state.value.board.filter { it.image!=null }.mapTo(mutableSetOf()) { it.id }
-        store.state.map { it.board }.distinctUntilChanged().collect { frames ->
-            for (frame in frames) if (frame.image!=null && displayed.add(frame.id)) {
-                val slot=(frame.number-1)%3
-                val id=com.lensstage.app.boardId(slot)
-                if (!navigator.restoreWindowContainer(id,tag="wall"))
-                    navigator.openWindowContainer(id,tag="wall")
+    LaunchedEffect(studio, navigator) {
+        store.state.map { it.space to it.board }.distinctUntilChanged().collect { (space, _) ->
+            if ((space == Space.STUDIO) != studio) return@collect
+            for (slot in store.storyboardReveals.newSlots(store.state.value)) {
+                val id = boardId(slot)
+                if (!navigator.restoreWindowContainer(id, tag = "wall")) {
+                    navigator.openWindowContainer(id, tag = "wall")
+                }
             }
         }
     }
@@ -169,7 +173,6 @@ fun HomeStage(studio: Boolean) {
     LaunchedEffect(renderer, returning) {
         val scene = renderer ?: return@LaunchedEffect
         if (!studio) {
-            navigator.openWindowContainer(com.lensstage.app.boardId(0), tag = "wall")
             navigator.openWindowContainer(DESK_ID, tag = "controls")
             return@LaunchedEffect
         }
@@ -318,11 +321,22 @@ fun HomeStage(studio: Boolean) {
                     returning = true
                 }
             } else Row(
-                Modifier.glassPanel(18.dp).padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Modifier.glassPanel(24.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Control("布景控制") { navigator.openWindowContainer(DESK_ID, tag = "controls") }
-                DropIn()
+                val hint = when {
+                    !state.hasScene -> "① 在左侧说一句场景，或选一张灵感片场开始造景"
+                    !state.hasCapturedShot -> "可直接手抓摆景"
+                    else -> null
+                }
+                hint?.let { Text(it, color = GlassPaper, fontSize = 16.sp, maxLines = 1) }
+                Control("布景台") {
+                    if (!navigator.restoreWindowContainer(DESK_ID, tag = "controls")) {
+                        navigator.openWindowContainer(DESK_ID, tag = "controls")
+                    }
+                }
+                if (state.hasScene) DropIn()
             }
         }
         AttachmentPanel("osd") {

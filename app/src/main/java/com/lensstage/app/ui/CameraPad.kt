@@ -12,7 +12,7 @@ import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.state.LensStageStore
 
 /** Slim deep-space glass touch/key camera look & movement strip inside the VR dock. */
-internal class CameraPad(context: Context) : TextView(context) {
+internal class CameraPad(context: Context, private val onPress: () -> Unit) : TextView(context) {
     private var previousX = 0f
     private var previousY = 0f
 
@@ -41,7 +41,10 @@ internal class CameraPad(context: Context) : TextView(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> requestFocus()
+            MotionEvent.ACTION_DOWN -> {
+                requestFocus()
+                onPress()
+            }
             MotionEvent.ACTION_MOVE -> {
                 val d = resources.displayMetrics.density
                 LensStageStore.look((previousX - event.x) * .18f / d, (previousY - event.y) * .18f / d)

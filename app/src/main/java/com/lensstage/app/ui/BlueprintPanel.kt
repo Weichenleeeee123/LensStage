@@ -9,6 +9,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -29,6 +30,9 @@ import com.lensstage.app.ai.VertexMediaSettings
 import com.lensstage.app.ai.VertexProxySettings
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.haptic.controllerHapticFeedback
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.graphics.SpatialHoverStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -42,6 +46,7 @@ internal fun SpatialField(
     password: Boolean = false,
     onEdit: (String) -> Unit
 ) {
+    val interactions = remember { MutableInteractionSource() }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, color = GlassMuted, fontSize = 15.sp)
         BasicTextField(
@@ -52,7 +57,10 @@ internal fun SpatialField(
                 .clip(RoundedCornerShape(10.dp))
                 .background(GlassTile)
                 .border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .spatialHoverEffect(SpatialHoverStyle.Highlight)
+                .controllerHapticFeedback(type = HapticPress, interactionSource = interactions)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            interactionSource = interactions,
             singleLine = true,
             textStyle = TextStyle(color = GlassPaper, fontSize = 18.sp),
             visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None

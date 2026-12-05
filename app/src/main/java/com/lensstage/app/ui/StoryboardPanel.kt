@@ -58,7 +58,6 @@ import com.lensstage.app.state.StoryboardExporter
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.graphics.SpatialHoverStyle
-import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -401,17 +400,13 @@ private fun OfflineMotionPreview(
 @Composable
 fun StoryboardPanel(slot: Int) {
     val state by LensStageStore.state.collectAsState()
-    val frames = state.board.filter { (it.number - 1) % 3 == slot }
+    val frames = (state.archivedShots + state.board).filter { state.boardSlot(it.number) == slot }
     val ctx = LocalContext.current
-    val nav = LocalSpatialNavigator.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        if (slot < 2 && state.board.any { (it.number - 1) % 3 == slot + 1 })
-            nav.openWindowContainer(com.lensstage.app.boardId(slot + 1), tag = "wall")
-    }
-
-    var index by remember(frames.lastOrNull()?.id) { mutableIntStateOf(frames.lastIndex.coerceAtLeast(0)) }
+    val newestCaptured = frames.indexOfLast { it.image != null }
+    val lastId = frames.getOrNull(newestCaptured)?.id
+    var index by remember(lastId) { mutableIntStateOf(newestCaptured.coerceAtLeast(0)) }
     val frame = frames.getOrNull(index)
     var mode by remember(frame?.id) { mutableStateOf(BoardMode.STILL) }
     var endFrame by remember(frame?.id) { mutableStateOf(false) }
@@ -468,17 +463,7 @@ fun StoryboardPanel(slot: Int) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (frame == null) {
-            Text("定妆参考  ·  " + state.style.label, color = GlassPaper, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            val reference = remember(state.style) {
-                ctx.assets.open(state.style.asset("cast")).use(BitmapFactory::decodeStream)
-            }
-            Image(
-                reference.asImageBitmap(),
-                state.style.label,
-                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)),
-                contentScale = ContentScale.Fit
-            )
-            StatusPill("拍摄或录制运镜后可对比白模、生成片花并导出分镜包")
+            Text("拍下第一张镜头后，分镜会显示在这里", color = GlassPaper, fontSize = 20.sp)
             return@Column
         }
 

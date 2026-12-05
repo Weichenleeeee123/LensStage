@@ -85,7 +85,7 @@ class M4ACoreUnitTest {
         assertTrue(closer.x > def.x)
     }
 
-    @Test fun storeTogglesViewfinderScopeDeleteProtectionAndReset() {
+    @Test fun storeTogglesViewfinderScopeDeletesAllPropsAndResets() {
         val initial = LensStageStore.state.value
         try {
             LensStageStore.resetSet()
@@ -107,8 +107,8 @@ class M4ACoreUnitTest {
             repeat(originalCount + 3) {
                 LensStageStore.deleteSelected()
             }
-            assertEquals(1, LensStageStore.state.value.props.size)
-            assertNotNull(LensStageStore.state.value.subject)
+            assertTrue(LensStageStore.state.value.props.isEmpty())
+            assertNull(LensStageStore.state.value.subject)
 
             LensStageStore.resetSet()
             assertEquals(openingSet.size, LensStageStore.state.value.props.size)

@@ -80,7 +80,7 @@ class M7FilmSetTest {
             assertEquals(scene.camera?.camera, applied.camera)
             val model = CodeCadEngine.compileToModel("拍摄道具", "box(1,1,1)").first
             store.add(model)
-            val added = store.state.value.subject
+            val added = checkNotNull(store.state.value.subject)
             assertEquals(model, added.model)
             val bounds = propBounds(added)
             assertTrue(applied.props.filter { it.lamp == null }.flatMap(::propCollisionBounds).none { bounds.overlaps(it, .12f) })
