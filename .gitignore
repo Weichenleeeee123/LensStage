@@ -36,4 +36,5 @@ google-services.json
 # Secrets & local env
 .env
 *.env.*
+!/.env.example
 

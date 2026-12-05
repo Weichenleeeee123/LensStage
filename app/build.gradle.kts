@@ -4,6 +4,15 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+val debugMediaEnvFields = mapOf(
+    "MEDIA_PROVIDER" to "DEFAULT_MEDIA_PROVIDER",
+    "VERTEX_PROJECT_ID" to "DEFAULT_VERTEX_PROJECT_ID",
+    "VERTEX_REGION" to "DEFAULT_VERTEX_REGION",
+    "VERTEX_IMAGE_MODEL" to "DEFAULT_VERTEX_IMAGE_MODEL",
+    "VERTEX_VIDEO_MODEL" to "DEFAULT_VERTEX_VIDEO_MODEL",
+    "VERTEX_ACCESS_TOKEN" to "DEFAULT_VERTEX_ACCESS_TOKEN",
+)
+
 android {
     namespace = "com.lensstage.app"
     compileSdk = 35
@@ -19,6 +28,7 @@ android {
         ndk { abiFilters.add("arm64-v8a") }
         buildConfigField("String", "DEFAULT_LLM_KEY", "\"\"")
         buildConfigField("String", "DEFAULT_ARK_KEY", "\"\"")
+        debugMediaEnvFields.values.forEach { buildConfigField("String", it, "\"\"") }
     }
 
     buildTypes {
@@ -27,7 +37,7 @@ android {
             val env = mutableMapOf<String, String>()
             if (envFile.isFile) {
                 envFile.readLines().forEach { line ->
-                    val trimmed = line.trim()
+                    val trimmed = line.removePrefix("\uFEFF").trim()
                     if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && '=' in trimmed) {
                         val idx = trimmed.indexOf('=')
                         val k = trimmed.substring(0, idx).trim()
@@ -39,6 +49,14 @@ android {
             fun escapeBuildConfig(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
             buildConfigField("String", "DEFAULT_LLM_KEY", "\"${escapeBuildConfig(env["DEEPSEEK_API_KEY"].orEmpty())}\"")
             buildConfigField("String", "DEFAULT_ARK_KEY", "\"${escapeBuildConfig(env["ARK_API_KEY"].orEmpty())}\"")
+            val mediaProvider = env["MEDIA_PROVIDER"].orEmpty().uppercase()
+            require(mediaProvider in setOf("", "ARK", "VERTEX")) {
+                ".env MEDIA_PROVIDER must be ARK or VERTEX"
+            }
+            debugMediaEnvFields.forEach { (envName, field) ->
+                val value = if (envName == "MEDIA_PROVIDER") mediaProvider else env[envName].orEmpty()
+                buildConfigField("String", field, "\"${escapeBuildConfig(value)}\"")
+            }
         }
         release {
             isMinifyEnabled = false

@@ -1,6 +1,8 @@
 package com.lensstage.app.state
 
 import android.content.Context
+import android.util.Log
+import com.lensstage.app.BuildConfig
 import com.lensstage.app.ai.AiSettings
 import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.ai.VertexMediaSettings
@@ -31,8 +33,8 @@ data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
 /** All window instances and the Stage use the same application-process store. */
 object LensStageStore {
     private val initialConfig = AiSettings(
-        key = com.lensstage.app.BuildConfig.DEFAULT_ARK_KEY,
-        llmKey = com.lensstage.app.BuildConfig.DEFAULT_LLM_KEY
+        key = BuildConfig.DEFAULT_ARK_KEY,
+        llmKey = BuildConfig.DEFAULT_LLM_KEY
     )
     private val mutable = MutableStateFlow(
         SetState(onlineReady = initialConfig.key.isNotBlank() || initialConfig.llmKey.isNotBlank())
@@ -59,9 +61,9 @@ object LensStageStore {
     internal fun restoreMediaConnection(context: Context) {
         val prefs = context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE)
         val defaults = initialConfig.vertex
-        val provider = MediaProvider.entries.firstOrNull { it.name == prefs.getString("provider", null) }
-            ?: initialConfig.mediaProvider
-        val vertex = runCatching {
+        val providerName = BuildConfig.DEFAULT_MEDIA_PROVIDER.ifBlank { prefs.getString("provider", null).orEmpty() }
+        val provider = MediaProvider.entries.firstOrNull { it.name == providerName } ?: initialConfig.mediaProvider
+        val saved = runCatching {
             VertexMediaSettings(
                 project = prefs.getString("project", defaults.project).orEmpty(),
                 region = prefs.getString("region", defaults.region) ?: defaults.region,
@@ -69,6 +71,18 @@ object LensStageStore {
                 videoModel = prefs.getString("video_model", defaults.videoModel) ?: defaults.videoModel,
             )
         }.getOrDefault(defaults)
+        val vertex = runCatching {
+            VertexMediaSettings(
+                project = BuildConfig.DEFAULT_VERTEX_PROJECT_ID.ifBlank { saved.project },
+                region = BuildConfig.DEFAULT_VERTEX_REGION.ifBlank { saved.region },
+                imageModel = BuildConfig.DEFAULT_VERTEX_IMAGE_MODEL.ifBlank { saved.imageModel },
+                videoModel = BuildConfig.DEFAULT_VERTEX_VIDEO_MODEL.ifBlank { saved.videoModel },
+                accessToken = BuildConfig.DEFAULT_VERTEX_ACCESS_TOKEN,
+            )
+        }.getOrElse {
+            Log.w("LensStageMedia", "Ignoring invalid local .env Vertex configuration")
+            saved
+        }
         configure(initialConfig.withMedia(provider, vertex))
     }
 

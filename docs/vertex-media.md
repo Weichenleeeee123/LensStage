@@ -10,6 +10,23 @@
 | Gemini 生图模型 | 默认 `gemini-2.5-flash-image` |
 | Veo 生视频模型 | 默认 `veo-3.1-generate-001` |
 
-Google Cloud CLI 已登录时，可在 Windows 用 `gcloud auth print-access-token | Set-Clipboard`，然后把令牌粘贴到设置并保存。应用会记住服务商、项目、区域与模型。令牌只留在当前进程，退出应用或令牌过期后需要重新填写。凭证走项目级 Vertex AI OAuth，应用无需服务账号私钥。[Google Cloud REST 认证](https://cloud.google.com/docs/authentication/rest)
+Google Cloud CLI 已登录时，可在 Windows 用 `gcloud auth print-access-token | Set-Clipboard`，然后把令牌粘贴到设置并保存。应用会记住服务商、项目、区域与模型。从设置页输入的令牌只留在当前进程，退出应用或令牌过期后需要重新填写。凭证走项目级 Vertex AI OAuth，应用无需服务账号私钥。[Google Cloud REST 认证](https://cloud.google.com/docs/authentication/rest)
 
 Gemini 同时接收白模和角色参考图。Veo 支持单首帧和首尾帧，输出 6 秒、720p、16:9 的无声 MP4，无需配置 Cloud Storage。所选服务不可用时，快门仍可查看白模和离线示例，分镜板可播放本地动态预演。[Gemini 生图](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/image-generation) · [Veo 3.1](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/veo/3-1-generate)
+
+## 本机 Debug 构建使用 .env
+
+在仓库根目录的 `.env` 添加以下配置。已有 `.env` 可直接追加，字段也列在 `.env.example`。
+
+```dotenv
+MEDIA_PROVIDER=VERTEX
+VERTEX_PROJECT_ID=your-gcp-project-id
+VERTEX_REGION=us-central1
+VERTEX_IMAGE_MODEL=gemini-2.5-flash-image
+VERTEX_VIDEO_MODEL=veo-3.1-generate-001
+VERTEX_ACCESS_TOKEN=
+```
+
+把短期 OAuth 令牌填入 `VERTEX_ACCESS_TOKEN`，重新构建并安装 Debug APK。也可以留空令牌，每次运行从设置页填写。启动时，非空的 `.env` 字段优先于应用保存的值，空字段沿用已保存设置或默认值。应用内切换会立即生效，下次启动会再次应用 `.env` 的非空字段。
+
+`.env` 已被 Git 忽略。填写令牌后，生成的 Debug APK 会包含该短期凭证，请只在本机使用。Release 构建不会注入这些配置。
