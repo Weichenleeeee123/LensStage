@@ -34,4 +34,14 @@ VERTEX_ACCESS_TOKEN=
 
 ## 长期使用
 
-在「⚙ 设置」选择「Vertex 代理」，填写 Cloud Run HTTPS 地址和代理凭证。凭证由 Android Keystore 加密保存，Google 访问令牌在服务端自动更新。Debug 可用 `MEDIA_PROVIDER=VERTEX_PROXY` 和 `VERTEX_PROXY_URL` 预填服务地址。代理凭证在设备上填写。[Cloud Run 部署和验收](../deploy/vertex-proxy/README.md)
+在「⚙ 设置」选择「Vertex 代理」，填写 Cloud Run HTTPS 地址和代理凭证。凭证由 Android Keystore 加密保存，Google 访问令牌在服务端自动更新。[Cloud Run 部署和验收](../deploy/vertex-proxy/README.md)
+
+本地 Debug 构建也可以从 `.env` 预填代理地址和凭证。
+
+```dotenv
+MEDIA_PROVIDER=VERTEX_PROXY
+VERTEX_PROXY_URL=https://your-service.run.app
+VERTEX_PROXY_ACCESS_TOKEN=
+```
+
+将 Secret Manager 中 `lensstage-proxy-key` 的值填入 `VERTEX_PROXY_ACCESS_TOKEN`，再重新构建并安装 Debug APK。该值只会用于同一份 `.env` 中的有效 HTTPS 代理地址。留空可继续使用应用设置里保存的凭证。填入凭证的 Debug APK 仅供本机使用，Release 构建不会注入这些值。

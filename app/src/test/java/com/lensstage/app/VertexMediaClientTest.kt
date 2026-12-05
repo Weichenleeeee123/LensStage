@@ -127,6 +127,19 @@ class VertexMediaClientTest {
             "https://lensstage.example/v1/video/status"), routes)
     }
 
+    @Test fun debugProxyCredentialRequiresAnExplicitValidHttpsAddress() {
+        val token = "g".repeat(43)
+        val valid = VertexProxySettings.fromDebugEnv("https://lensstage.example/", token)
+        assertEquals("https://lensstage.example", valid.base)
+        assertEquals(token, valid.accessToken)
+        assertEquals("", VertexProxySettings.fromDebugEnv("", token).accessToken)
+        assertEquals("", VertexProxySettings.fromDebugEnv("http://lensstage.example", token).accessToken)
+
+        val addressOnly = VertexProxySettings.fromDebugEnv("https://lensstage.example", "bad token")
+        assertEquals(valid.base, addressOnly.base)
+        assertEquals("", addressOnly.accessToken)
+    }
+
     @Test fun rejectsEndpointComponentsThatCouldChangeTheRequestHostOrRoute() {
         assertThrows(IllegalArgumentException::class.java) { VertexMediaSettings(project = "../projects/example") }
         assertThrows(IllegalArgumentException::class.java) { VertexMediaSettings(region = "us-central1.example") }

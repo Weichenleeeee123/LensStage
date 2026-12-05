@@ -45,6 +45,15 @@ class VertexProxySettings(
     }
 
     internal fun endpoint(operation: VertexMediaOperation) = base.trimEnd('/') + operation.proxyPath
+
+    companion object {
+        internal fun fromDebugEnv(base: String, token: String): VertexProxySettings {
+            val endpoint = runCatching { VertexProxySettings(base.trimEnd('/')) }
+                .getOrDefault(VertexProxySettings())
+            if (endpoint.base.isBlank()) return endpoint
+            return runCatching { VertexProxySettings(endpoint.base, token) }.getOrDefault(endpoint)
+        }
+    }
 }
 
 internal enum class VertexMediaOperation(val action: String, val proxyPath: String) {

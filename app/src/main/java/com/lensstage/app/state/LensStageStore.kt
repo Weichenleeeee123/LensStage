@@ -58,6 +58,9 @@ object LensStageStore {
         mutable.update { it.copy(onlineReady = value.key.isNotBlank() || value.llmKey.isNotBlank()) }
     }
     private const val MEDIA_PREFS = "media_connection"
+    private val debugProxy = VertexProxySettings.fromDebugEnv(
+        BuildConfig.DEFAULT_VERTEX_PROXY_URL, BuildConfig.DEFAULT_VERTEX_PROXY_ACCESS_TOKEN,
+    )
 
     internal fun restoreMediaConnection(context: Context) {
         val prefs = context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE)
@@ -84,11 +87,15 @@ object LensStageStore {
             Log.w("LensStageMedia", "Ignoring invalid local .env Vertex configuration")
             saved
         }
-        val proxyBase = BuildConfig.DEFAULT_VERTEX_PROXY_URL.ifBlank { prefs.getString("proxy_url", "").orEmpty() }
-        val proxy = runCatching { VertexProxySettings(proxyBase) }.getOrDefault(VertexProxySettings())
-        val restoredProxy = prefs.getString("proxy_credential", null)?.takeIf { proxy.base.isNotEmpty() }?.let {
-            runCatching { VertexProxySettings(proxy.base, ProxyCredentialStore.open(proxy.base, it)) }.getOrDefault(proxy)
-        } ?: proxy
+        val proxy = debugProxy.takeIf { it.base.isNotBlank() } ?: runCatching {
+            VertexProxySettings(prefs.getString("proxy_url", "").orEmpty())
+        }.getOrDefault(VertexProxySettings())
+        val restoredProxy = if (proxy.accessToken.isBlank() && proxy.base.isNotBlank()) {
+            prefs.getString("proxy_credential", null)?.let {
+                runCatching { VertexProxySettings(proxy.base, ProxyCredentialStore.open(proxy.base, it)) }
+                    .getOrDefault(proxy)
+            } ?: proxy
+        } else proxy
         configure(initialConfig.withMedia(provider, vertex, restoredProxy))
     }
 
@@ -96,10 +103,12 @@ object LensStageStore {
         val vertex = value.vertex
         val proxy = value.vertexProxy
         val prefs = context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE)
-        val proxyCredential = proxy.accessToken.takeIf { proxy.base.isNotBlank() && it.isNotBlank() }?.let {
-            if (proxy.base == config.vertexProxy.base && it == config.vertexProxy.accessToken) {
-                prefs.getString("proxy_credential", null) ?: ProxyCredentialStore.seal(proxy.base, it)
-            } else ProxyCredentialStore.seal(proxy.base, it)
+        val proxyCredential = when {
+            proxy.base.isBlank() || proxy.accessToken.isBlank() -> null
+            proxy.base.trimEnd('/') == debugProxy.base && proxy.accessToken == debugProxy.accessToken ->
+                prefs.getString("proxy_credential", null)
+                    .takeIf { prefs.getString("proxy_url", "")?.trimEnd('/') == debugProxy.base }
+            else -> ProxyCredentialStore.seal(proxy.base, proxy.accessToken)
         }
         prefs.edit()
             .putString("provider", value.mediaProvider.name)
