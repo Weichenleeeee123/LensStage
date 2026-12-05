@@ -181,7 +181,7 @@ private fun CompareSplitView(
 }
 
 @Composable
-private fun SpatialVideoPlayer(videoPath: String, modifier: Modifier = Modifier) {
+private fun SpatialVideoPlayer(videoPath: String, source: String, modifier: Modifier = Modifier) {
     var muted by remember { mutableStateOf(true) }
     val playerHolder = remember { mutableStateOf<MediaPlayer?>(null) }
 
@@ -254,7 +254,7 @@ private fun SpatialVideoPlayer(videoPath: String, modifier: Modifier = Modifier)
                 .border(1.dp, Color(0x55B8EAD4), RoundedCornerShape(6.dp))
                 .padding(horizontal = 9.dp, vertical = 4.dp)
         ) {
-            Text("Seedance 5s 真视频", color = GlassMint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(source, color = GlassMint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
             Control(if (muted) "静音" else "有声", !muted, fontSize = 14.sp, horizontalPadding = 10.dp) {
@@ -478,7 +478,7 @@ fun StoryboardPanel(slot: Int) {
                 Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)),
                 contentScale = ContentScale.Fit
             )
-            StatusPill("拍摄或录制运镜后可对比白模、生成 5 秒片花并导出分镜包")
+            StatusPill("拍摄或录制运镜后可对比白模、生成片花并导出分镜包")
             return@Column
         }
 
@@ -526,7 +526,7 @@ fun StoryboardPanel(slot: Int) {
                 }
             }
             val activeSource = when {
-                mode == BoardMode.VIDEO && frame.videoPath != null -> frame.videoSource ?: "Seedance 5s 真视频"
+                mode == BoardMode.VIDEO && frame.videoPath != null -> frame.videoSource ?: "在线生成片花"
                 mode == BoardMode.VIDEO && videoStatus.isNotBlank() -> videoStatus
                 motion != null && endFrame -> motion.endSource
                 else -> frame.source
@@ -601,7 +601,7 @@ fun StoryboardPanel(slot: Int) {
             BoardMode.VIDEO -> {
                 val localVideo = frame.videoPath?.takeIf { File(it).isFile }
                 if (localVideo != null) {
-                    SpatialVideoPlayer(localVideo, Modifier.fillMaxWidth().weight(1f))
+                    SpatialVideoPlayer(localVideo, frame.videoSource ?: "在线生成片花", Modifier.fillMaxWidth().weight(1f))
                 } else {
                     val startRef = frame.image ?: frame.guide.absolutePath
                     val endRef = motion?.endImage ?: motion?.endGuide?.absolutePath
@@ -614,7 +614,7 @@ fun StoryboardPanel(slot: Int) {
                     val badge = when {
                         videoBusy && videoStatus.isNotBlank() -> videoStatus
                         videoStatus.isNotBlank() -> videoStatus
-                        else -> "离线动态预演 · 填 Key 可生成 Seedance 真视频"
+                        else -> "离线动态预演"
                     }
                     OfflineMotionPreview(firstBmp, lastBmp, motion?.analysis, badge, Modifier.fillMaxWidth().weight(1f))
                 }
@@ -676,11 +676,12 @@ fun StoryboardPanel(slot: Int) {
                     val hasReal = frame.videoPath?.let { File(it).isFile } == true
                     if (!hasReal && !videoBusy) {
                         val cfg = LensStageStore.config
-                        if (cfg.key.isBlank()) {
-                            videoStatus = "离线动态预演 · 填 Key 可生成 Seedance 真视频"
+                        val unavailable = cfg.mediaUnavailableReason
+                        if (unavailable != null) {
+                            videoStatus = "离线动态预演 · $unavailable"
                         } else {
                             videoBusy = true
-                            videoStatus = "提交 Seedance 任务…"
+                            videoStatus = "提交 ${cfg.mediaProvider.videoName} 任务…"
                             FilmProduction.generateVideo(
                                 ctx = ctx.applicationContext,
                                 frame = frame,

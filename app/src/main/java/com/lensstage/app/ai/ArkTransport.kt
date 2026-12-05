@@ -18,7 +18,9 @@ class AiSettings(
     val edits: Boolean = false,
     val video: String = "doubao-seedance-2-5-260628",
     val llmBase: String = "https://api.deepseek.com",
-    val llmKey: String = ""
+    val llmKey: String = "",
+    val mediaProvider: MediaProvider = MediaProvider.ARK,
+    val vertex: VertexMediaSettings = VertexMediaSettings()
 ) {
     init {
         for (raw in listOf(base, llmBase)) {
@@ -30,6 +32,19 @@ class AiSettings(
         }
         require(vision.isNotBlank() && image.isNotBlank() && video.isNotBlank())
     }
+
+    val mediaReady get() = mediaUnavailableReason == null
+    val mediaUnavailableReason: String? get() = when (mediaProvider) {
+        MediaProvider.ARK -> if (key.isBlank()) "无 Key" else null
+        MediaProvider.VERTEX -> when {
+            vertex.project.isBlank() -> "未填写 GCP 项目 ID"
+            vertex.accessToken.isBlank() -> "缺少 Vertex AI OAuth 令牌"
+            else -> null
+        }
+    }
+
+    fun withMedia(provider: MediaProvider, vertex: VertexMediaSettings) =
+        AiSettings(base, key, vision, image, edits, video, llmBase, llmKey, provider, vertex)
 
     /** Returns settings routed to the dedicated LLM endpoint when [llmKey] is configured. */
     fun forLlm(): AiSettings =
@@ -53,15 +68,13 @@ internal interface AiTransport {
 }
 
 internal object ArkTransport : AiTransport {
-    private val workers = Executors.newCachedThreadPool()
-
     override suspend fun get(settings: AiSettings, route: String): JSONObject {
-        val bytes = request(URL(settings.base.trimEnd('/') + "/" + route), settings.key, null, null)
+        val bytes = AiHttp.request(URL(settings.base.trimEnd('/') + "/" + route), settings.key, null, null)
         return JSONObject(bytes.toString(Charsets.UTF_8))
     }
 
     override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
-        val bytes = request(
+        val bytes = AiHttp.request(
             URL(settings.base.trimEnd('/') + "/" + route),
             settings.key,
             body.toString().toByteArray(),
@@ -85,7 +98,7 @@ internal object ArkTransport : AiTransport {
         }
         line("--" + boundary + "--")
         return JSONObject(
-            request(
+            AiHttp.request(
                 URL(settings.base.trimEnd('/') + "/images/edits"),
                 settings.key,
                 body.toByteArray(),
@@ -94,9 +107,13 @@ internal object ArkTransport : AiTransport {
         )
     }
 
-    override suspend fun download(url: String) = request(URL(url), null, null, null)
+    override suspend fun download(url: String) = AiHttp.request(URL(url), null, null, null)
+}
 
-    private suspend fun request(
+internal object AiHttp {
+    private val workers = Executors.newCachedThreadPool()
+
+    suspend fun request(
         url: URL, token: String?, data: ByteArray?, contentType: String?, readTimeout: Int = 25_000
     ): ByteArray =
         suspendCancellableCoroutine { continuation ->

@@ -22,11 +22,13 @@ internal sealed interface VideoTaskStatus {
     data class Failed(val reason: String) : VideoTaskStatus
 }
 
-/** Async Ark Seedance video generation client (first-frame & first+last-frame I2V with offline fallback). */
+/** Shares the first/last frame selection and local output between Seedance and Veo. */
 internal class VideoGeneratorClient(
     private val transport: AiTransport = ArkTransport,
     private val pollIntervalMs: Long = 3_000L,
-    private val timeoutMs: Long = 90_000L
+    private val timeoutMs: Long = 90_000L,
+    private val vertex: VertexMediaClient = VertexMediaClient(),
+    private val vertexTimeoutMs: Long = 480_000L,
 ) {
     suspend fun generate(
         ctx: Context,
@@ -35,69 +37,69 @@ internal class VideoGeneratorClient(
         props: List<Prop>,
         onProgress: (String) -> Unit = {}
     ): VideoResult = withContext(Dispatchers.IO) {
-        if (settings.key.isBlank()) {
-            return@withContext VideoResult(null, "离线动态预演 · 无 Key")
-        }
-        var reason = "服务不可用"
-        try {
-            val res = withTimeoutOrNull(timeoutMs) {
-                onProgress("提交 Seedance 任务…")
-                val firstBytes = readFrameBytes(ctx, frame.image, frame.guide)
-                val firstMime = detectMime(firstBytes)
-                val firstUri = dataUri(firstMime, firstBytes)
-
-                val lastUri = frame.motion?.let { m ->
-                    val lastBytes = readFrameBytes(ctx, m.endImage, m.endGuide)
-                    dataUri(detectMime(lastBytes), lastBytes)
-                }
-
-                val prompt = frame.motion?.analysis?.let { "${it.promptZh} ${it.promptEn}" }
+        settings.mediaUnavailableReason?.let { return@withContext VideoResult(null, "离线动态预演 · $it") }
+        val useVertex = settings.mediaProvider == MediaProvider.VERTEX
+        val reason = try {
+            val result = withTimeoutOrNull(if (useVertex) vertexTimeoutMs else timeoutMs) {
+                val first = readFrameBytes(ctx, frame.image, frame.guide)
+                val last = frame.motion?.let { readFrameBytes(ctx, it.endImage, it.endGuide) }
+                val prompts = frame.motion?.analysis?.let { it.promptZh to it.promptEn }
                     ?: MotionTranslator.staticPrompts(
                         frame.camera, frame.focal, frame.style, frame.script, props, frame.aspectScope
-                    ).let { "${it.first} ${it.second}" }
-
-                val payload = buildCreatePayload(settings, prompt, firstUri, lastUri)
-                val created = transport.post(settings, "contents/generations/tasks", payload)
-                val taskId = created.getString("id")
-                require(taskId.isNotBlank())
-
-                while (true) {
-                    onProgress("Seedance 生成中…")
-                    val statusJson = transport.get(settings, "contents/generations/tasks/$taskId")
-                    when (val status = parseTaskStatus(statusJson)) {
-                        is VideoTaskStatus.Succeeded -> {
-                            onProgress("下载 5 秒片花…")
-                            val mp4Bytes = transport.download(status.videoUrl)
-                            require(mp4Bytes.isNotEmpty())
-                            val dir = frame.guide.parentFile ?: File(ctx.filesDir, "storyboard").also { it.mkdirs() }
-                            val temp = File(dir, "video-${frame.id}.pending")
-                            val dest = File(dir, "video-${frame.id}.mp4")
-                            temp.writeBytes(mp4Bytes)
-                            check(temp.renameTo(dest))
-                            Log.i("LensStageVideo", "Generated shot=${frame.number} bytes=${mp4Bytes.size}")
-                            return@withTimeoutOrNull VideoResult(dest.absolutePath, "Seedance 5s 真视频")
-                        }
-                        is VideoTaskStatus.Failed -> {
-                            return@withTimeoutOrNull VideoResult(null, "离线动态预演 · ${status.reason}")
-                        }
-                        VideoTaskStatus.Pending -> {
-                            delay(pollIntervalMs)
-                        }
-                    }
+                    )
+                val bytes = if (useVertex) {
+                    vertex.video(settings.vertex, prompts.second, first, last, pollIntervalMs, onProgress)
+                } else {
+                    seedance(settings, "${prompts.first} ${prompts.second}", first, last, onProgress)
                 }
-                @Suppress("UNREACHABLE_CODE")
-                VideoResult(null, "离线动态预演 · 终止")
+                require(bytes.isNotEmpty())
+                val dir = frame.guide.parentFile ?: File(ctx.filesDir, "storyboard").also { it.mkdirs() }
+                val temp = File(dir, "video-${frame.id}.pending")
+                val dest = File(dir, "video-${frame.id}.mp4")
+                temp.writeBytes(bytes)
+                check(temp.renameTo(dest))
+                Log.i("LensStageVideo", "Generated shot=${frame.number} bytes=${bytes.size}")
+                val source = if (useVertex) "Vertex AI · Veo 6s 真视频" else "Seedance 5s 真视频"
+                VideoResult(dest.absolutePath, source)
             }
-            if (res != null) return@withContext res
-            reason = "超时"
+            if (result != null) return@withContext result
+            "超时"
         } catch (e: CancellationException) {
             throw e
+        } catch (e: SeedanceTaskFailed) {
+            e.message ?: "服务不可用"
         } catch (e: Exception) {
-            Log.w("LensStageVideo", "Seedance generation fallback", e)
-            reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
+            if (useVertex) vertexMediaFailure(e)
+            else e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
         }
         VideoResult(null, "离线动态预演 · $reason")
     }
+
+    private suspend fun seedance(
+        settings: AiSettings, prompt: String, first: ByteArray, last: ByteArray?,
+        onProgress: (String) -> Unit,
+    ): ByteArray {
+        onProgress("提交 Seedance 任务…")
+        val firstUri = dataUri(mediaImageMime(first), first)
+        val lastUri = last?.let { dataUri(mediaImageMime(it), it) }
+        val payload = buildCreatePayload(settings, prompt, firstUri, lastUri)
+        val created = transport.post(settings, "contents/generations/tasks", payload)
+        val taskId = created.getString("id")
+        require(taskId.isNotBlank())
+        while (true) {
+            onProgress("Seedance 生成中…")
+            when (val status = parseTaskStatus(transport.get(settings, "contents/generations/tasks/$taskId"))) {
+                is VideoTaskStatus.Succeeded -> {
+                    onProgress("下载 5 秒片花…")
+                    return transport.download(status.videoUrl)
+                }
+                is VideoTaskStatus.Failed -> throw SeedanceTaskFailed(status.reason)
+                VideoTaskStatus.Pending -> delay(pollIntervalMs)
+            }
+        }
+    }
+
+    private class SeedanceTaskFailed(reason: String) : IllegalStateException(reason)
 
     private fun readFrameBytes(ctx: Context, stillRef: String?, fallbackGuide: File): ByteArray {
         if (!stillRef.isNullOrBlank()) {
@@ -108,13 +110,6 @@ internal class VideoGeneratorClient(
             if (file.isFile) return file.readBytes()
         }
         return fallbackGuide.readBytes()
-    }
-
-    private fun detectMime(bytes: ByteArray): String {
-        val isPng = bytes.size >= 4 &&
-            bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
-            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
-        return if (isPng) "image/png" else "image/jpeg"
     }
 
     companion object {

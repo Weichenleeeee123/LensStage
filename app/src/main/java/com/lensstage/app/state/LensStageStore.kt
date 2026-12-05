@@ -1,5 +1,9 @@
 package com.lensstage.app.state
 
+import android.content.Context
+import com.lensstage.app.ai.AiSettings
+import com.lensstage.app.ai.MediaProvider
+import com.lensstage.app.ai.VertexMediaSettings
 import com.lensstage.app.domain.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,7 +30,7 @@ data class SetState(val props: List<Prop> = openingSet, val selected: Int = 2,
 
 /** All window instances and the Stage use the same application-process store. */
 object LensStageStore {
-    private val initialConfig = com.lensstage.app.ai.AiSettings(
+    private val initialConfig = AiSettings(
         key = com.lensstage.app.BuildConfig.DEFAULT_ARK_KEY,
         llmKey = com.lensstage.app.BuildConfig.DEFAULT_LLM_KEY
     )
@@ -46,10 +50,40 @@ object LensStageStore {
     @Volatile
     var config = initialConfig
         private set
-    fun configure(value: com.lensstage.app.ai.AiSettings) {
+    fun configure(value: AiSettings) {
         config = value
         mutable.update { it.copy(onlineReady = value.key.isNotBlank() || value.llmKey.isNotBlank()) }
     }
+    private const val MEDIA_PREFS = "media_connection"
+
+    internal fun restoreMediaConnection(context: Context) {
+        val prefs = context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE)
+        val defaults = initialConfig.vertex
+        val provider = MediaProvider.entries.firstOrNull { it.name == prefs.getString("provider", null) }
+            ?: initialConfig.mediaProvider
+        val vertex = runCatching {
+            VertexMediaSettings(
+                project = prefs.getString("project", defaults.project).orEmpty(),
+                region = prefs.getString("region", defaults.region) ?: defaults.region,
+                imageModel = prefs.getString("image_model", defaults.imageModel) ?: defaults.imageModel,
+                videoModel = prefs.getString("video_model", defaults.videoModel) ?: defaults.videoModel,
+            )
+        }.getOrDefault(defaults)
+        configure(initialConfig.withMedia(provider, vertex))
+    }
+
+    internal fun saveConnection(context: Context, value: AiSettings) {
+        val vertex = value.vertex
+        context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("provider", value.mediaProvider.name)
+            .putString("project", vertex.project)
+            .putString("region", vertex.region)
+            .putString("image_model", vertex.imageModel)
+            .putString("video_model", vertex.videoModel)
+            .apply()
+        configure(value)
+    }
+
     fun style(value: Style) = mutable.update { it.copy(style=value) }
     fun publish(frame: Still, notify: Boolean = true) = mutable.update { s ->
         val old = s.board.firstOrNull { it.id == frame.id }

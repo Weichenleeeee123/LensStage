@@ -7,6 +7,7 @@ import com.lensstage.app.mainApp
 class SpatialApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        com.lensstage.app.state.LensStageStore.restoreMediaConnection(this)
         com.lensstage.app.state.FilmProduction.restore(this)
         launch(::mainApp)
     }

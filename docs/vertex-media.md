@@ -1,0 +1,15 @@
+# LensStage 媒体服务设置
+
+在「⚙ 设置」的「生图与生视频服务」选择「Google Vertex AI」。现有安装默认使用火山方舟，可随时在同一处切回。此设置用于快门生图、录制运镜后的首尾帧生图和「动态片花」。
+
+| 设置 | 填写内容 |
+| --- | --- |
+| GCP 项目 ID | 已启用 Vertex AI API（`aiplatform.googleapis.com`）并具有模型调用权限的项目 |
+| Vertex AI 区域 | 默认 `us-central1`，所填区域须同时提供两个模型 |
+| Vertex AI OAuth 访问令牌 | 从有权调用该项目的 Google Cloud 账号获取的短期令牌 |
+| Gemini 生图模型 | 默认 `gemini-2.5-flash-image` |
+| Veo 生视频模型 | 默认 `veo-3.1-generate-001` |
+
+Google Cloud CLI 已登录时，可在 Windows 用 `gcloud auth print-access-token | Set-Clipboard`，然后把令牌粘贴到设置并保存。应用会记住服务商、项目、区域与模型。令牌只留在当前进程，退出应用或令牌过期后需要重新填写。凭证走项目级 Vertex AI OAuth，应用无需服务账号私钥。[Google Cloud REST 认证](https://cloud.google.com/docs/authentication/rest)
+
+Gemini 同时接收白模和角色参考图。Veo 支持单首帧和首尾帧，输出 6 秒、720p、16:9 的无声 MP4，无需配置 Cloud Storage。所选服务不可用时，快门仍可查看白模和离线示例，分镜板可播放本地动态预演。[Gemini 生图](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/image-generation) · [Veo 3.1](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/veo/3-1-generate)

@@ -10,10 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,6 +24,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.ai.AiSettings
+import com.lensstage.app.ai.MediaProvider
+import com.lensstage.app.ai.VertexMediaSettings
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.ui.design.Text
 import kotlinx.coroutines.CancellationException
@@ -111,6 +111,13 @@ internal fun rememberReferenceImagePicker(
 @Composable
 internal fun SettingsPanel(done: () -> Unit) {
     val store = LensStageStore
+    val context = LocalContext.current
+    var provider by remember { mutableStateOf(store.config.mediaProvider) }
+    var gcpProject by remember { mutableStateOf(store.config.vertex.project) }
+    var vertexRegion by remember { mutableStateOf(store.config.vertex.region) }
+    var vertexImage by remember { mutableStateOf(store.config.vertex.imageModel) }
+    var vertexVideo by remember { mutableStateOf(store.config.vertex.videoModel) }
+    var vertexToken by remember { mutableStateOf(store.config.vertex.accessToken) }
     var llmBase by remember { mutableStateOf(store.config.llmBase) }
     var llmKey by remember { mutableStateOf(store.config.llmKey) }
     var vision by remember { mutableStateOf(store.config.vision) }
@@ -120,19 +127,18 @@ internal fun SettingsPanel(done: () -> Unit) {
     var video by remember { mutableStateOf(store.config.video) }
     var edits by remember { mutableStateOf(store.config.edits) }
     var buildSound by remember { mutableStateOf(store.state.value.buildSoundEnabled) }
-    var error by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
 
     Column(
         Modifier
             .fillMaxWidth()
             .glassCard(16.dp)
-            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("模型连接设置", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("Key 仅本次运行有效", color = GlassMuted, fontSize = 14.sp)
+            Text("凭证仅本次运行有效", color = GlassMuted, fontSize = 14.sp)
         }
         Text("LLM 建模与布景（默认 DeepSeek 官方）", color = GlassMuted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -145,43 +151,71 @@ internal fun SettingsPanel(done: () -> Unit) {
             Box(Modifier.weight(1f)) { SpatialField("LLM 模型 ID", vision) { vision = it } }
         }
         SpatialField("DeepSeek API Key · 仅本次运行", llmKey, password = true) { llmKey = it }
-        Text("视觉与视频（默认火山方舟 Seedream / Seedance）", color = GlassMuted, fontSize = 13.sp)
-        SpatialField("视觉 API 基址", base) {
-            if (base != it) key = ""
-            base = it
+        Text("生图与生视频服务", color = GlassMuted, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Control("火山方舟", chosen = provider == MediaProvider.ARK, fontSize = 16.sp) {
+                provider = MediaProvider.ARK
+                error = null
+            }
+            Control("Google Vertex AI", chosen = provider == MediaProvider.VERTEX, fontSize = 16.sp) {
+                provider = MediaProvider.VERTEX
+                error = null
+            }
         }
-        SpatialField("方舟 API Key · 仅本次运行", key, password = true) { key = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) { SpatialField("多图生成模型", image) { image = it } }
-            Box(Modifier.weight(1f)) { SpatialField("视频生成模型", video) { video = it } }
+        if (provider == MediaProvider.ARK) {
+            SpatialField("视觉 API 基址", base) {
+                if (base != it) key = ""
+                base = it
+            }
+            SpatialField("方舟 API Key · 仅本次运行", key, password = true) { key = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) { SpatialField("多图生成模型", image) { image = it } }
+                Box(Modifier.weight(1f)) { SpatialField("视频生成模型", video) { video = it } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Control("方舟多图", chosen = !edits, fontSize = 16.sp) { edits = false }
+                Control("兼容 images/edits", chosen = edits, fontSize = 16.sp) { edits = true }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) { SpatialField("GCP 项目 ID", gcpProject) { gcpProject = it } }
+                Box(Modifier.weight(1f)) { SpatialField("Vertex AI 区域", vertexRegion) { vertexRegion = it } }
+            }
+            SpatialField("Vertex AI OAuth 访问令牌", vertexToken, password = true) { vertexToken = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) { SpatialField("Gemini 生图模型", vertexImage) { vertexImage = it } }
+                Box(Modifier.weight(1f)) { SpatialField("Veo 生视频模型", vertexVideo) { vertexVideo = it } }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Control("方舟多图", chosen = !edits, fontSize = 16.sp) { edits = false }
-            Control("兼容 images/edits", chosen = edits, fontSize = 16.sp) { edits = true }
             Control("建造音效", chosen = buildSound, fontSize = 16.sp) { buildSound = !buildSound }
             Spacer(Modifier.weight(1f))
             Control("返回", fontSize = 16.sp, onClick = done)
             Control("保存", chosen = true, fontSize = 16.sp, hapticType = HapticStrong) {
+                val vertex = try {
+                    VertexMediaSettings(
+                        gcpProject.trim(), vertexRegion.trim(), vertexImage.trim(), vertexVideo.trim(),
+                        vertexToken.trim(),
+                    )
+                } catch (_: IllegalArgumentException) {
+                    error = "请检查 GCP 项目 ID、区域、模型和令牌"
+                    return@Control
+                }
                 try {
-                    store.configure(
+                    store.saveConnection(
+                        context,
                         AiSettings(
-                            base.trim(),
-                            key.trim(),
-                            vision.trim(),
-                            image.trim(),
-                            edits,
-                            video.trim(),
-                            llmBase.trim(),
-                            llmKey.trim()
+                            base.trim(), key.trim(), vision.trim(), image.trim(), edits, video.trim(),
+                            llmBase.trim(), llmKey.trim(), provider, vertex,
                         )
                     )
                     store.buildSound(buildSound)
                     done()
                 } catch (_: Exception) {
-                    error = true
+                    error = "请填写有效的 HTTPS 基址和方舟、LLM 模型 ID"
                 }
             }
         }
-        if (error) Text("请填写有效的 HTTPS 基址和模型 ID", color = Color(0xFFFF8A8A), fontSize = 15.sp)
+        error?.let { Text(it, color = Color(0xFFFF8A8A), fontSize = 15.sp) }
     }
 }
