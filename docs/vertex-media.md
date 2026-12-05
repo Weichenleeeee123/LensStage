@@ -30,3 +30,8 @@ VERTEX_ACCESS_TOKEN=
 把短期 OAuth 令牌填入 `VERTEX_ACCESS_TOKEN`，重新构建并安装 Debug APK。也可以留空令牌，每次运行从设置页填写。启动时，非空的 `.env` 字段优先于应用保存的值，空字段沿用已保存设置或默认值。应用内切换会立即生效，下次启动会再次应用 `.env` 的非空字段。
 
 `.env` 已被 Git 忽略。填写令牌后，生成的 Debug APK 会包含该短期凭证，请只在本机使用。Release 构建不会注入这些配置。
+
+
+## 长期使用
+
+在「⚙ 设置」选择「Vertex 代理」，填写 Cloud Run HTTPS 地址和代理凭证。凭证由 Android Keystore 加密保存，Google 访问令牌在服务端自动更新。Debug 可用 `MEDIA_PROVIDER=VERTEX_PROXY` 和 `VERTEX_PROXY_URL` 预填服务地址。代理凭证在设备上填写。[Cloud Run 部署和验收](../deploy/vertex-proxy/README.md)

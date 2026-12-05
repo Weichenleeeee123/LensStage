@@ -38,7 +38,7 @@ internal class VideoGeneratorClient(
         onProgress: (String) -> Unit = {}
     ): VideoResult = withContext(Dispatchers.IO) {
         settings.mediaUnavailableReason?.let { return@withContext VideoResult(null, "离线动态预演 · $it") }
-        val useVertex = settings.mediaProvider == MediaProvider.VERTEX
+        val useVertex = settings.mediaProvider != MediaProvider.ARK
         val reason = try {
             val result = withTimeoutOrNull(if (useVertex) vertexTimeoutMs else timeoutMs) {
                 val first = readFrameBytes(ctx, frame.image, frame.guide)
@@ -48,7 +48,7 @@ internal class VideoGeneratorClient(
                         frame.camera, frame.focal, frame.style, frame.script, props, frame.aspectScope
                     )
                 val bytes = if (useVertex) {
-                    vertex.video(settings.vertex, prompts.second, first, last, pollIntervalMs, onProgress)
+                    vertex.video(settings.vertex, prompts.second, first, last, pollIntervalMs, settings.activeVertexProxy, onProgress)
                 } else {
                     seedance(settings, "${prompts.first} ${prompts.second}", first, last, onProgress)
                 }
@@ -69,7 +69,7 @@ internal class VideoGeneratorClient(
         } catch (e: SeedanceTaskFailed) {
             e.message ?: "服务不可用"
         } catch (e: Exception) {
-            if (useVertex) vertexMediaFailure(e)
+            if (useVertex) vertexMediaFailure(e, proxy = settings.activeVertexProxy != null)
             else e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
         }
         VideoResult(null, "离线动态预演 · $reason")

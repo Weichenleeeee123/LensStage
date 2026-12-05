@@ -20,7 +20,8 @@ class AiSettings(
     val llmBase: String = "https://api.deepseek.com",
     val llmKey: String = "",
     val mediaProvider: MediaProvider = MediaProvider.ARK,
-    val vertex: VertexMediaSettings = VertexMediaSettings()
+    val vertex: VertexMediaSettings = VertexMediaSettings(),
+    val vertexProxy: VertexProxySettings = VertexProxySettings(),
 ) {
     init {
         for (raw in listOf(base, llmBase)) {
@@ -41,10 +42,17 @@ class AiSettings(
             vertex.accessToken.isBlank() -> "缺少 Vertex AI OAuth 令牌"
             else -> null
         }
+        MediaProvider.VERTEX_PROXY -> when {
+            vertexProxy.base.isBlank() -> "未填写 Vertex 代理地址"
+            vertexProxy.accessToken.isBlank() -> "缺少 Vertex 代理访问凭证"
+            else -> null
+        }
     }
 
-    fun withMedia(provider: MediaProvider, vertex: VertexMediaSettings) =
-        AiSettings(base, key, vision, image, edits, video, llmBase, llmKey, provider, vertex)
+    internal val activeVertexProxy get() = vertexProxy.takeIf { mediaProvider == MediaProvider.VERTEX_PROXY }
+
+    fun withMedia(provider: MediaProvider, vertex: VertexMediaSettings, proxy: VertexProxySettings = vertexProxy) =
+        AiSettings(base, key, vision, image, edits, video, llmBase, llmKey, provider, vertex, proxy)
 
     /** Returns settings routed to the dedicated LLM endpoint when [llmKey] is configured. */
     fun forLlm(): AiSettings =

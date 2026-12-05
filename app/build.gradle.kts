@@ -11,6 +11,7 @@ val debugMediaEnvFields = mapOf(
     "VERTEX_IMAGE_MODEL" to "DEFAULT_VERTEX_IMAGE_MODEL",
     "VERTEX_VIDEO_MODEL" to "DEFAULT_VERTEX_VIDEO_MODEL",
     "VERTEX_ACCESS_TOKEN" to "DEFAULT_VERTEX_ACCESS_TOKEN",
+    "VERTEX_PROXY_URL" to "DEFAULT_VERTEX_PROXY_URL",
 )
 
 android {
@@ -50,8 +51,8 @@ android {
             buildConfigField("String", "DEFAULT_LLM_KEY", "\"${escapeBuildConfig(env["DEEPSEEK_API_KEY"].orEmpty())}\"")
             buildConfigField("String", "DEFAULT_ARK_KEY", "\"${escapeBuildConfig(env["ARK_API_KEY"].orEmpty())}\"")
             val mediaProvider = env["MEDIA_PROVIDER"].orEmpty().uppercase()
-            require(mediaProvider in setOf("", "ARK", "VERTEX")) {
-                ".env MEDIA_PROVIDER must be ARK or VERTEX"
+            require(mediaProvider in setOf("", "ARK", "VERTEX", "VERTEX_PROXY")) {
+                ".env MEDIA_PROVIDER must be ARK, VERTEX, or VERTEX_PROXY"
             }
             debugMediaEnvFields.forEach { (envName, field) ->
                 val value = if (envName == "MEDIA_PROVIDER") mediaProvider else env[envName].orEmpty()

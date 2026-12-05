@@ -5,6 +5,7 @@ import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.ai.VertexMediaClient
 import com.lensstage.app.ai.VertexMediaException
 import com.lensstage.app.ai.VertexMediaSettings
+import com.lensstage.app.ai.VertexProxySettings
 import com.lensstage.app.ai.VertexTransport
 import com.lensstage.app.ai.vertexMediaFailure
 import kotlinx.coroutines.runBlocking
@@ -82,7 +83,7 @@ class VertexMediaClientTest {
                     else -> error("Unexpected poll")
                 }
             })
-            assertArrayEquals(byteArrayOf(1, 2, 3), client.video(vertex, "dolly forward", guide, last, 0L, progress::add))
+            assertArrayEquals(byteArrayOf(1, 2, 3), client.video(vertex, "dolly forward", guide, last, 0L, onProgress = progress::add))
             assertEquals(3, requests)
             assertEquals(listOf("提交 Veo 任务…", "Veo 生成中…", "Veo 生成中…", "接收 Veo 片花…"), progress)
         }
@@ -96,6 +97,34 @@ class VertexMediaClientTest {
         assertTrue(failure is VertexMediaException)
         assertEquals("Veo 任务失败（代码 7）", failure?.message)
         assertEquals("Vertex AI OAuth 令牌无效或已过期", vertexMediaFailure(IllegalStateException("HTTP 401")))
+    }
+
+    @Test fun proxyUsesItsOwnCredentialAndFixedRoutesForImageAndVideo() = runBlocking {
+        val key = "g".repeat(40)
+        val proxy = VertexProxySettings("https://lensstage.example/", key)
+        val settings = AiSettings(key = "test-ark", mediaProvider = MediaProvider.VERTEX_PROXY,
+            vertex = vertex, vertexProxy = proxy)
+        assertTrue(settings.mediaReady)
+        assertEquals("缺少 Vertex 代理访问凭证", settings.withMedia(
+            MediaProvider.VERTEX_PROXY, vertex, VertexProxySettings(proxy.base)
+        ).mediaUnavailableReason)
+        val routes = mutableListOf<String>()
+        val client = VertexMediaClient(VertexTransport { url, token, _ ->
+            routes.add(url)
+            assertEquals(key, token)
+            when (url) {
+                "https://lensstage.example/v1/image" -> JSONObject("""{"candidates":[{"content":{"parts":[
+                    {"inlineData":{"mimeType":"image/png","data":"iVBORw=="}}]}}]}""")
+                "https://lensstage.example/v1/video" -> JSONObject("""{"name":"mock-operation"}""")
+                "https://lensstage.example/v1/video/status" -> JSONObject("""{"done":true,"response":{
+                    "videos":[{"bytesBase64Encoded":"AQID"}]}}""")
+                else -> error("Unexpected gateway route")
+            }
+        })
+        assertArrayEquals(guide, client.image(vertex, "test", guide, cast, settings.activeVertexProxy))
+        assertArrayEquals(byteArrayOf(1, 2, 3), client.video(vertex, "test", guide, cast, 0L, settings.activeVertexProxy) {})
+        assertEquals(listOf("https://lensstage.example/v1/image", "https://lensstage.example/v1/video",
+            "https://lensstage.example/v1/video/status"), routes)
     }
 
     @Test fun rejectsEndpointComponentsThatCouldChangeTheRequestHostOrRoute() {

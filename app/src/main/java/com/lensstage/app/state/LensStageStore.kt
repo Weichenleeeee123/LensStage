@@ -6,6 +6,7 @@ import com.lensstage.app.BuildConfig
 import com.lensstage.app.ai.AiSettings
 import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.ai.VertexMediaSettings
+import com.lensstage.app.ai.VertexProxySettings
 import com.lensstage.app.domain.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,17 +84,31 @@ object LensStageStore {
             Log.w("LensStageMedia", "Ignoring invalid local .env Vertex configuration")
             saved
         }
-        configure(initialConfig.withMedia(provider, vertex))
+        val proxyBase = BuildConfig.DEFAULT_VERTEX_PROXY_URL.ifBlank { prefs.getString("proxy_url", "").orEmpty() }
+        val proxy = runCatching { VertexProxySettings(proxyBase) }.getOrDefault(VertexProxySettings())
+        val restoredProxy = prefs.getString("proxy_credential", null)?.takeIf { proxy.base.isNotEmpty() }?.let {
+            runCatching { VertexProxySettings(proxy.base, ProxyCredentialStore.open(proxy.base, it)) }.getOrDefault(proxy)
+        } ?: proxy
+        configure(initialConfig.withMedia(provider, vertex, restoredProxy))
     }
 
     internal fun saveConnection(context: Context, value: AiSettings) {
         val vertex = value.vertex
-        context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE).edit()
+        val proxy = value.vertexProxy
+        val prefs = context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE)
+        val proxyCredential = proxy.accessToken.takeIf { proxy.base.isNotBlank() && it.isNotBlank() }?.let {
+            if (proxy.base == config.vertexProxy.base && it == config.vertexProxy.accessToken) {
+                prefs.getString("proxy_credential", null) ?: ProxyCredentialStore.seal(proxy.base, it)
+            } else ProxyCredentialStore.seal(proxy.base, it)
+        }
+        prefs.edit()
             .putString("provider", value.mediaProvider.name)
             .putString("project", vertex.project)
             .putString("region", vertex.region)
             .putString("image_model", vertex.imageModel)
             .putString("video_model", vertex.videoModel)
+            .putString("proxy_url", proxy.base)
+            .putString("proxy_credential", proxyCredential)
             .apply()
         configure(value)
     }

@@ -19,13 +19,13 @@ internal class ImageGeneratorClient(
     suspend fun generate(ctx: Context, settings: AiSettings, frame: Still, styleIndex: Int): Still =
         withContext(Dispatchers.IO) {
             val unavailable = settings.mediaUnavailableReason
-            val useVertex = settings.mediaProvider == MediaProvider.VERTEX
+            val useVertex = settings.mediaProvider != MediaProvider.ARK
             val reason = if (unavailable != null) unavailable else try {
                 val timeoutSeconds = if (useVertex) 80 else 25
                 val result = withTimeoutOrNull(timeoutSeconds * 1_000L) {
                     val cast = ctx.assets.open(frame.style.asset("cast")).use { it.readBytes() }
                     val guide = frame.guide.readBytes()
-                    val bytes = if (useVertex) vertex.image(settings.vertex, frame.prompt, guide, cast)
+                    val bytes = if (useVertex) vertex.image(settings.vertex, frame.prompt, guide, cast, settings.activeVertexProxy)
                         else arkImage(settings, frame.prompt, guide, cast)
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -40,7 +40,7 @@ internal class ImageGeneratorClient(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (useVertex) vertexMediaFailure(e)
+                if (useVertex) vertexMediaFailure(e, proxy = settings.activeVertexProxy != null)
                 else e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
             }
             val take = if (styleIndex % 2 == 0) "wide" else "close"

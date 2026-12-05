@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import com.lensstage.app.ai.AiSettings
 import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.ai.VertexMediaSettings
+import com.lensstage.app.ai.VertexProxySettings
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.ui.design.Text
 import kotlinx.coroutines.CancellationException
@@ -118,6 +119,8 @@ internal fun SettingsPanel(done: () -> Unit) {
     var vertexImage by remember { mutableStateOf(store.config.vertex.imageModel) }
     var vertexVideo by remember { mutableStateOf(store.config.vertex.videoModel) }
     var vertexToken by remember { mutableStateOf(store.config.vertex.accessToken) }
+    var proxyBase by remember { mutableStateOf(store.config.vertexProxy.base) }
+    var proxyToken by remember { mutableStateOf(store.config.vertexProxy.accessToken) }
     var llmBase by remember { mutableStateOf(store.config.llmBase) }
     var llmKey by remember { mutableStateOf(store.config.llmKey) }
     var vision by remember { mutableStateOf(store.config.vision) }
@@ -138,7 +141,6 @@ internal fun SettingsPanel(done: () -> Unit) {
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("模型连接设置", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("凭证仅本次运行有效", color = GlassMuted, fontSize = 14.sp)
         }
         Text("LLM 建模与布景（默认 DeepSeek 官方）", color = GlassMuted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -161,6 +163,10 @@ internal fun SettingsPanel(done: () -> Unit) {
                 provider = MediaProvider.VERTEX
                 error = null
             }
+            Control("Vertex 代理", chosen = provider == MediaProvider.VERTEX_PROXY, fontSize = 16.sp) {
+                provider = MediaProvider.VERTEX_PROXY
+                error = null
+            }
         }
         if (provider == MediaProvider.ARK) {
             SpatialField("视觉 API 基址", base) {
@@ -176,16 +182,22 @@ internal fun SettingsPanel(done: () -> Unit) {
                 Control("方舟多图", chosen = !edits, fontSize = 16.sp) { edits = false }
                 Control("兼容 images/edits", chosen = edits, fontSize = 16.sp) { edits = true }
             }
-        } else {
+        } else if (provider == MediaProvider.VERTEX) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) { SpatialField("GCP 项目 ID", gcpProject) { gcpProject = it } }
                 Box(Modifier.weight(1f)) { SpatialField("Vertex AI 区域", vertexRegion) { vertexRegion = it } }
             }
-            SpatialField("Vertex AI OAuth 访问令牌", vertexToken, password = true) { vertexToken = it }
+            SpatialField("Vertex AI OAuth 访问令牌 · 仅本次运行", vertexToken, password = true) { vertexToken = it }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) { SpatialField("Gemini 生图模型", vertexImage) { vertexImage = it } }
                 Box(Modifier.weight(1f)) { SpatialField("Veo 生视频模型", vertexVideo) { vertexVideo = it } }
             }
+        } else {
+            SpatialField("Vertex 代理 HTTPS 地址", proxyBase) {
+                if (proxyBase.trim().trimEnd('/') != it.trim().trimEnd('/')) proxyToken = ""
+                proxyBase = it
+            }
+            SpatialField("代理访问凭证 · 加密保存在本机", proxyToken, password = true) { proxyToken = it }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Control("建造音效", chosen = buildSound, fontSize = 16.sp) { buildSound = !buildSound }
@@ -201,18 +213,29 @@ internal fun SettingsPanel(done: () -> Unit) {
                     error = "请检查 GCP 项目 ID、区域、模型和令牌"
                     return@Control
                 }
+                val proxy = try {
+                    VertexProxySettings(proxyBase.trim().trimEnd('/'), proxyToken.trim())
+                } catch (_: IllegalArgumentException) {
+                    error = "请检查代理 HTTPS 地址和访问凭证"
+                    return@Control
+                }
+                val settings = try {
+                    AiSettings(
+                        base.trim(), key.trim(), vision.trim(), image.trim(), edits, video.trim(),
+                        llmBase.trim(), llmKey.trim(), provider, vertex, proxy,
+                    )
+                } catch (_: Exception) {
+                    error = "请填写有效的 HTTPS 基址和方舟、LLM 模型 ID"
+                    return@Control
+                }
                 try {
                     store.saveConnection(
-                        context,
-                        AiSettings(
-                            base.trim(), key.trim(), vision.trim(), image.trim(), edits, video.trim(),
-                            llmBase.trim(), llmKey.trim(), provider, vertex,
-                        )
+                        context, settings
                     )
                     store.buildSound(buildSound)
                     done()
                 } catch (_: Exception) {
-                    error = "请填写有效的 HTTPS 基址和方舟、LLM 模型 ID"
+                    error = "无法保存模型连接设置"
                 }
             }
         }
