@@ -233,7 +233,7 @@ internal fun AiDirectorPanel(visible: Boolean) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xBB0D171A)).padding(3.dp),
+                Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xCC070709)).padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 AiMode.entries.forEach { item ->
@@ -241,8 +241,8 @@ internal fun AiDirectorPanel(visible: Boolean) {
                     Control(
                         item.label, chosen = active, enabled = !busy && !listening,
                         fontSize = 16.sp, horizontalPadding = 16.dp,
-                        accentFill = if (active) Color(0xFF31534C) else null,
-                        accentText = if (active) GlassMint else GlassMuted
+                        accentFill = if (active) Color(0xFF28282E) else null,
+                        accentText = if (active) GlassPaper else GlassMuted
                     ) {
                         mode = item
                         refineMode = false
@@ -268,7 +268,7 @@ internal fun AiDirectorPanel(visible: Boolean) {
                     singleLine = true,
                     readOnly = busy || listening,
                     modifier = Modifier.weight(1f).height(54.dp).clip(shape)
-                        .background(Color(0xE010191D))
+                        .background(Color(0xE60B0B0E))
                         .border(1.dp, GlassTileBorder, shape)
                         .focusRequester(commandFocus)
                         .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = !busy && !listening)
@@ -401,7 +401,7 @@ internal fun AiDirectorPanel(visible: Boolean) {
                             textStyle = TextStyle(color = GlassPaper, fontSize = 14.sp, fontFamily = FontFamily.Monospace),
                             cursorBrush = SolidColor(GlassMint),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 170.dp)
-                                .clip(RoundedCornerShape(10.dp)).background(Color(0xE010191D))
+                                .clip(RoundedCornerShape(10.dp)).background(Color(0xE60B0B0E))
                                 .spatialHoverEffect(SpatialHoverStyle.Highlight)
                                 .controllerHapticFeedback(type = HapticPress, interactionSource = interactions)
                                 .padding(10.dp),
@@ -442,8 +442,8 @@ private fun InspirationCard(style: Style, selected: Boolean, enabled: Boolean, m
     }
     val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier.clip(shape).background(Color(0xDC172327))
-            .border(1.dp, if (selected) GlassMint else GlassTileBorder, shape)
+        modifier.clip(shape).background(Color(0xE0111114))
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) GlassMint else GlassTileBorder, shape)
             .spatialClickable(enabled = enabled, onClick = onClick)
     ) {
         Image(image, null, Modifier.fillMaxWidth().height(115.dp), contentScale = ContentScale.Crop)

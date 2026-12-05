@@ -20,12 +20,12 @@ internal class CameraPad(context: Context, private val onPress: () -> Unit) : Te
         text = "拖动转向 · 键鼠走位"
         gravity = Gravity.CENTER
         textSize = 13.5f
-        setTextColor(Color.argb(215, 184, 234, 212))
+        setTextColor(Color.argb(210, 235, 235, 240))
         val density = resources.displayMetrics.density
         background = GradientDrawable().apply {
-            setColor(Color.argb(145, 22, 34, 38))
+            setColor(Color.argb(175, 14, 14, 17))
             cornerRadius = 10f * density
-            setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(56, 216, 244, 232))
+            setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(52, 255, 255, 255))
         }
         isFocusableInTouchMode = true
         isClickable = true

@@ -262,17 +262,17 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
         val gridMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
             setDepthWrite(false)
             setApplyToneMapping(false)
-            setBaseColor(Color4(0.42f, 0.56f, 0.54f, 0.34f))
+            setBaseColor(Color4(0.68f, 0.70f, 0.74f, 0.24f))
         }
         val axisMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
             setDepthWrite(false)
             setApplyToneMapping(false)
-            setBaseColor(Color4(0.58f, 0.84f, 0.76f, 0.52f))
+            setBaseColor(Color4(0.86f, 0.88f, 0.92f, 0.42f))
         }
         val borderMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
             setDepthWrite(false)
             setApplyToneMapping(false)
-            setBaseColor(Color4(0.50f, 0.84f, 0.74f, 0.72f))
+            setBaseColor(Color4(0.92f, 0.94f, 0.96f, 0.62f))
         }
 
         fun strip(pos: Vector3, scale: Vector3, mat: UnlitMaterial, parent: Entity = stageGuides): Entity {
@@ -355,7 +355,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = RadialGradient(
                     c, c, c * 0.96f,
-                    intArrayOf(0x00B8EAD4, 0x26B8EAD4, 0x6EB8EAD4, 0x00B8EAD4),
+                    intArrayOf(0x00FFFFFF, 0x22FFFFFF, 0x64FFFFFF, 0x00FFFFFF),
                     floatArrayOf(0.55f, 0.72f, 0.86f, 1.0f),
                     Shader.TileMode.CLAMP
                 )
@@ -365,7 +365,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 18f
-                color = 0xFF98F5D4.toInt()
+                color = 0xFFE8E8EE.toInt()
             }
             canvas.drawCircle(c, c, c * 0.78f, ringPaint)
 
@@ -408,7 +408,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
         val lineMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
             setDepthWrite(false)
             setApplyToneMapping(false)
-            setBaseColor(Color4(0.72f, 0.92f, 0.83f, 0.72f))
+            setBaseColor(Color4(0.92f, 0.92f, 0.95f, 0.68f))
         }
         val dropLine = Entity()
         rootEntity.addChild(dropLine)

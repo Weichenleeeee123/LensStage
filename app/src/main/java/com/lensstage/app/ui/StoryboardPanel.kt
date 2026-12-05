@@ -101,7 +101,7 @@ private fun CompareSplitView(
             Modifier.fillMaxHeight()
                 .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF0A1014))
+                .background(Color(0xFF070709))
                 .onSizeChanged { boxWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures { change, dragAmount ->
@@ -148,7 +148,7 @@ private fun CompareSplitView(
                     .size(36.dp)
                     .spatialHoverEffect(SpatialHoverStyle.Highlight)
                     .clip(CircleShape)
-                    .background(Color(0xEE101A1E))
+                    .background(Color(0xEE0B0B0E))
                     .border(2.dp, GlassMint, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
@@ -159,8 +159,8 @@ private fun CompareSplitView(
                 Modifier.align(Alignment.TopStart)
                     .padding(10.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xB80E161A))
-                    .border(1.dp, Color(0x45B8EAD4), RoundedCornerShape(6.dp))
+                    .background(Color(0xC40A0A0D))
+                    .border(1.dp, Color(0x45FFFFFF), RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text("白模 · Plan B", color = GlassMint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -169,8 +169,8 @@ private fun CompareSplitView(
                 Modifier.align(Alignment.TopEnd)
                     .padding(10.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xB80E161A))
-                    .border(1.dp, Color(0x45F1F1E9), RoundedCornerShape(6.dp))
+                    .background(Color(0xC40A0A0D))
+                    .border(1.dp, Color(0x45F5F5F7), RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text("剧照 · $styleLabel", color = GlassPaper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -197,7 +197,7 @@ private fun SpatialVideoPlayer(videoPath: String, source: String, modifier: Modi
     Box(
         modifier.fillMaxSize()
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF0A1014)),
+            .background(Color(0xFF070709)),
         contentAlignment = Alignment.Center
     ) {
         AndroidView(
@@ -249,8 +249,8 @@ private fun SpatialVideoPlayer(videoPath: String, source: String, modifier: Modi
             Modifier.align(Alignment.TopEnd)
                 .padding(10.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xC0122227))
-                .border(1.dp, Color(0x55B8EAD4), RoundedCornerShape(6.dp))
+                .background(Color(0xCC121216))
+                .border(1.dp, Color(0x50FFFFFF), RoundedCornerShape(6.dp))
                 .padding(horizontal = 9.dp, vertical = 4.dp)
         ) {
             Text(source, color = GlassMint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -317,7 +317,7 @@ private fun OfflineMotionPreview(
                 .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
                 .clip(RoundedCornerShape(10.dp))
                 .clipToBounds()
-                .background(Color(0xFF0A1014))
+                .background(Color(0xFF070709))
         ) {
             firstBitmap?.let { bmp ->
                 val alphaFirst = if (lastBitmap != null) (1f - u).coerceIn(0f, 1f) else 1f
@@ -341,8 +341,8 @@ private fun OfflineMotionPreview(
                 Modifier.align(Alignment.TopStart)
                     .padding(10.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xBA0D1519))
-                    .border(1.dp, Color(0x45B8EAD4), RoundedCornerShape(6.dp))
+                    .background(Color(0xC40A0A0D))
+                    .border(1.dp, Color(0x45FFFFFF), RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text(
@@ -356,8 +356,8 @@ private fun OfflineMotionPreview(
                 Modifier.align(Alignment.TopEnd)
                     .padding(10.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xC2131B20))
-                    .border(1.dp, Color(0x40F1F1E9), RoundedCornerShape(6.dp))
+                    .background(Color(0xCC111115))
+                    .border(1.dp, Color(0x40F5F5F7), RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text(badgeText, color = GlassPaper, fontSize = 12.sp, maxLines = 1)
@@ -366,7 +366,7 @@ private fun OfflineMotionPreview(
             Column(
                 Modifier.align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Color(0xA6091014))
+                    .background(Color(0xB808080A))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -487,7 +487,7 @@ fun StoryboardPanel(slot: Int) {
                 if (motion != null) {
                     Box(
                         Modifier.clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xA0284643))
+                            .background(Color(0xA8242429))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(

@@ -44,19 +44,19 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal val GlassPanelBrush = Brush.verticalGradient(
-    listOf(Color(0xD8152024), Color(0xCC0D1418))
+    listOf(Color(0xE60B0B0D), Color(0xDA050507))
 )
-internal val GlassBorder = Color(0x40D8F4E8)
-internal val GlassSectionBg = Color(0x6E1D2B30)
-internal val GlassSectionBorder = Color(0x2AE2F5ED)
-internal val GlassTile = Color(0xC22D3D41)
-internal val GlassTileBorder = Color(0x28D8F4E8)
-internal val GlassMint = Color(0xFFB8EAD4)
-internal val GlassInk = Color(0xFF10191C)
-internal val GlassPaper = Color(0xFFF1F1E9)
-internal val GlassMuted = Color(0xFFB9C7C5)
-internal val GlassOnline = Color(0xFF4ADE80)
-internal val GlassCrimson = Color(0xFFCD343D)
+internal val GlassBorder = Color(0x38FFFFFF)
+internal val GlassSectionBg = Color(0x8A141417)
+internal val GlassSectionBorder = Color(0x1EFFFFFF)
+internal val GlassTile = Color(0xCC1F1F24)
+internal val GlassTileBorder = Color(0x24FFFFFF)
+internal val GlassMint = Color(0xFFF7F7F8)
+internal val GlassInk = Color(0xFF09090B)
+internal val GlassPaper = Color(0xFFF5F5F7)
+internal val GlassMuted = Color(0xFF8E8E93)
+internal val GlassOnline = Color(0xFFF5F5F7)
+internal val GlassCrimson = Color(0xFFE53935)
 
 internal val HapticPress: HandControllerHapticType = HandControllerHapticType.Press
 internal val HapticStrong: HandControllerHapticType = HandControllerHapticType(level = 200, frequency = 420, duration = 28)
@@ -136,7 +136,7 @@ internal fun StatusPill(
         modifier
             .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xA6142025))
+            .background(Color(0xC20D0D10))
             .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
             .padding(horizontal = 11.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +199,7 @@ internal fun SpatialSlider(
             .fillMaxWidth()
             .height(44.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x52213035))
+            .background(Color(0x70121215))
             .border(1.dp, GlassTileBorder, RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -242,9 +242,9 @@ internal fun SpatialSlider(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFF233237))
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0x33FFFFFF))
             ) {
                 Box(
                     Modifier
@@ -256,19 +256,19 @@ internal fun SpatialSlider(
             Box(
                 Modifier
                     .offset {
-                        val travel = (trackWidthPx - 22.dp.toPx()).coerceAtLeast(0f)
+                        val travel = (trackWidthPx - 20.dp.toPx()).coerceAtLeast(0f)
                         IntOffset((travel * fraction).roundToInt(), 0)
                     }
-                    .size(22.dp)
+                    .size(20.dp)
                     .spatialHoverEffect(SpatialHoverStyle.Highlight)
                     .clip(CircleShape)
                     .background(GlassPaper)
-                    .border(2.dp, GlassMint, CircleShape)
+                    .border(2.dp, GlassInk, CircleShape)
             )
         }
         Text(
             valueText,
-            color = GlassMint,
+            color = GlassPaper,
             fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
             style = MonoNumStyle,

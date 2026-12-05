@@ -191,8 +191,8 @@ fun DirectorPanel() {
                     Control(
                         text = item.label,
                         chosen = active,
-                        accentFill = if (active) Color(0xFF25453F) else null,
-                        accentText = if (active) Mint else GlassMuted,
+                        accentFill = if (active) Color(0xFF28282E) else null,
+                        accentText = if (active) Paper else GlassMuted,
                         fontSize = 19.sp,
                         minHeight = 48.dp,
                         modifier = Modifier.weight(1f)
@@ -293,7 +293,7 @@ private fun StageTuning(state: SetState) {
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Control("›", enabled = state.props.size > 1) { selectRelative(1) }
                     Spacer(Modifier.weight(1f))
-                    Control("删除", fontSize = 15.sp, accentFill = Color(0x706B2228), accentText = Paper) {
+                    Control("删除", fontSize = 15.sp, accentFill = Color(0x662B1417), accentText = Color(0xFFFF9B9B)) {
                         store.deleteSelected()
                     }
                 }
@@ -415,7 +415,7 @@ internal fun StudioBar(onReturn: () -> Unit) {
             Row(
                 Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x90182327))
+                    .background(Color(0xC208080A))
                     .border(1.dp, GlassTileBorder, RoundedCornerShape(12.dp))
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -493,7 +493,7 @@ internal fun StudioBar(onReturn: () -> Unit) {
                 Modifier
                     .height(48.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(if (state.recording) Color(0xFFD97724) else Tile)
+                    .background(if (state.recording) GlassCrimson else Tile)
                     .border(1.dp, if (state.recording) Color(0x88FFFFFF) else GlassTileBorder, RoundedCornerShape(24.dp))
                     .spatialHoverEffect(SpatialHoverStyle.Highlight)
                     .semantics {
