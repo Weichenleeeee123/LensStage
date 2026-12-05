@@ -51,7 +51,7 @@ class GatewayTest(unittest.TestCase):
             connection.close()
 
     def test_health_auth_and_endpoint_allowlist(self):
-        self.assertEqual(200, self.request("/healthz")[0])
+        self.assertEqual(200, self.request("/health")[0])
         self.assertEqual(401, self.request("/v1/image", {})[0])
         self.assertEqual(401, self.request("/v1/video", {}, "wrong")[0])
         self.assertEqual(404, self.request("/v1/projects", {}, KEY)[0])

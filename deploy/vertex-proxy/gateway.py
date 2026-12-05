@@ -135,7 +135,7 @@ class Gateway:
 def handler_for(gateway):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/healthz":
+            if self.path == "/health":
                 self.reply(200, {"status": "ok"})
             else:
                 self.reply(404, {"error": "Unknown route"})
@@ -171,7 +171,7 @@ def handler_for(gateway):
             self.wfile.write(body)
 
         def log_request(self, code="-", size="-"):
-            route = self.path if self.path in PATHS or self.path == "/healthz" else "unknown"
+            route = self.path if self.path in PATHS or self.path == "/health" else "unknown"
             status = int(code) if isinstance(code, HTTPStatus) else code
             print(f"LensStage {self.command} {route} {status}", flush=True)
 

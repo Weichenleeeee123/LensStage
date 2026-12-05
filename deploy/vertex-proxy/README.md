@@ -8,7 +8,7 @@ Cloud Run 代理使用绑定的服务账号调用 Vertex AI，并在 Google 短�
 
 ```bash
 set -e
-PROJECT=lensstage-516803
+PROJECT=your-gcp-project-id
 REGION=us-central1
 SERVICE=lensstage-vertex-proxy
 RUNTIME="lensstage-vertex@$PROJECT.iam.gserviceaccount.com"
@@ -34,7 +34,7 @@ gcloud run deploy "$SERVICE" --source=. --project="$PROJECT" --region="$REGION" 
   --service-account="$RUNTIME" --build-service-account="projects/$PROJECT/serviceAccounts/$BUILD" \
   --set-secrets=LENSSTAGE_PROXY_KEY=lensstage-proxy-key:latest \
   --set-env-vars="VERTEX_PROJECT_ID=$PROJECT,VERTEX_PROJECT_NUMBER=$NUMBER,VERTEX_REGION=$REGION" \
-  --no-invoker-iam-check --min-instances=0 --max-instances=1 --concurrency=4 --timeout=80s
+  --no-invoker-iam-check --min=0 --max=1 --concurrency=4 --timeout=80s
 ```
 
 代理 HTTPS 入口可由头显访问。应用层在转发请求前验证凭证，并检查三个固定的媒体接口。实例数上限约束 Cloud Run 扩容。Gemini 与 Veo 生成仍按项目用量计费。[Cloud Run 服务身份](https://docs.cloud.google.com/run/docs/securing/service-identity) · [Cloud Run 访问控制](https://docs.cloud.google.com/run/docs/securing/managing-access)
@@ -44,7 +44,7 @@ gcloud run deploy "$SERVICE" --source=. --project="$PROJECT" --region="$REGION" 
 ```bash
 URL="$(gcloud run services describe "$SERVICE" --project="$PROJECT" \
   --region="$REGION" --format='value(status.url)')"
-curl -fsS "$URL/healthz"
+curl -fsS "$URL/health"
 curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
   -d '{}' "$URL/v1/video"
 ```
