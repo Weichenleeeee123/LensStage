@@ -698,7 +698,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
                 }
                 prop.lamp?.let { settings ->
                     val light = lights.getValue(prop.id)
-                    val rgb = settings.gel.rgb
+                    val rgb = settings.rgb
                     light.color = Color4(rgb.x, rgb.y, rgb.z, 1f)
                     light.intensity = settings.intensity * scale * scale
                     light.attenuationRadius = SPOT_RANGE * scale
@@ -763,7 +763,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
             node.pose.setScaleVector(Vector3(rp.scale))
             val lamp = rp.lamp
             if (lamp != null) {
-                val rgb = old?.lamp?.gel?.rgb?.let { it * (1f - eased) + lamp.gel.rgb * eased } ?: lamp.gel.rgb
+                val rgb = old?.lamp?.rgb?.let { it * (1f - eased) + lamp.rgb * eased } ?: lamp.rgb
                 lights[prop.id]?.let {
                     it.color = Color4(rgb.x, rgb.y, rgb.z, 1f)
                     it.intensity = lamp.intensity * scale * scale
@@ -901,7 +901,7 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
         guide.root.pose.setEulerAngles(prop.rotation.angles())
         guide.root.pose.setScaleVector(Vector3(prop.scale))
 
-        val rgb = tint ?: settings.gel.rgb
+        val rgb = tint ?: settings.rgb
         val intensity = settings.intensity * gain
         val power = (intensity / 15000f).coerceIn(0f, 1f)
         val discGain = if (intensity <= 10f) 0.22f else 0.62f + 0.38f * power

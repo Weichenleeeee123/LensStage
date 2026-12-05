@@ -16,7 +16,7 @@ internal class ImageGeneratorClient(
     private val transport: AiTransport = ArkTransport,
     private val vertex: VertexMediaClient = VertexMediaClient(),
 ) {
-    suspend fun generate(ctx: Context, settings: AiSettings, frame: Still, styleIndex: Int): Still =
+    suspend fun generate(ctx: Context, settings: AiSettings, frame: Still): Still =
         withContext(Dispatchers.IO) {
             val unavailable = settings.mediaUnavailableReason
             val useVertex = settings.mediaProvider != MediaProvider.ARK
@@ -43,8 +43,7 @@ internal class ImageGeneratorClient(
                 if (useVertex) vertexMediaFailure(e, proxy = settings.activeVertexProxy != null)
                 else e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
             }
-            val take = if (styleIndex % 2 == 0) "wide" else "close"
-            frame.copy(image = "asset:" + frame.style.asset(take), source = "离线示例 · $reason")
+            frame.copy(image = frame.guide.absolutePath, source = "离线实拍 · $reason")
         }
 
     private suspend fun arkImage(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray): ByteArray {

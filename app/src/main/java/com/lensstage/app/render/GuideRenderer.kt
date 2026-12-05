@@ -117,7 +117,8 @@ internal class GuideRenderer(assets: AssetManager) {
                 color.mat("lightVP[$j]",light.projection)
                 glUniform3f(color.loc("lightPos[$j]"),p.position.x,p.position.y,p.position.z)
                 glUniform3f(color.loc("axis[$j]"),light.forward.x,light.forward.y,light.forward.z)
-                glUniform4f(color.loc("gel[$j]"),lamp.gel.rgb.x,lamp.gel.rgb.y,lamp.gel.rgb.z,lamp.intensity / 1000f)
+                val rgb = lamp.rgb
+                glUniform4f(color.loc("gel[$j]"),rgb.x,rgb.y,rgb.z,lamp.intensity / 1000f)
             }
             if (start>0) { glEnable(GL_BLEND); glBlendFunc(GL_ONE,GL_ONE) }
             draws.forEach {

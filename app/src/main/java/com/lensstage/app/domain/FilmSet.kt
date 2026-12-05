@@ -18,12 +18,20 @@ enum class Asset(val label: String, val family: Family) {
     AMBER("琥珀灯", Family.LIGHT), CYAN("青蓝灯", Family.LIGHT), SOFT("柔白灯", Family.LIGHT)
 }
 
-enum class Gel(val rgb: V3, val label: String) {
-    WARM(V3(1f,.70f,.42f), "暖琥珀"), COOL(V3(.45f,.72f,1f), "冷青蓝"),
-    WHITE(V3(1f,.96f,.88f), "柔白")
+enum class Gel(val rgb: V3, val label: String, val kelvin: Int) {
+    WARM(V3(1f,.70f,.42f), "暖琥珀", 2900), COOL(V3(.45f,.72f,1f), "冷青蓝", 8000),
+    WHITE(V3(1f,.96f,.88f), "柔白", 5000)
 }
 
-data class Lamp(val gel: Gel, val intensity: Float = 8500f)
+data class Lamp(val gel: Gel, val intensity: Float = 8500f, val temperature: Int? = null) {
+    val kelvin: Int get() = temperature ?: gel.kelvin
+    val rgb: V3 get() {
+        if (temperature == null) return gel.rgb
+        val (lower, upper) = if (kelvin <= Gel.WHITE.kelvin) Gel.WARM to Gel.WHITE else Gel.WHITE to Gel.COOL
+        val mix = ((kelvin - lower.kelvin).toFloat() / (upper.kelvin - lower.kelvin)).coerceIn(0f, 1f)
+        return lower.rgb * (1f - mix) + upper.rgb * mix
+    }
+}
 enum class Solid { GROUP, BOX, CYLINDER, SPHERE, CONE }
 data class Primitive(
     val shape: Solid,

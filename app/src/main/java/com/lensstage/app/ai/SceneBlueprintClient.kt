@@ -98,7 +98,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             if (asset != null) entry.put("asset", asset.name)
             val lamp = prop.lamp
             if (lamp == null) contents.put(entry) else {
-                lights.put(entry.put("gel", lamp.gel.name).put("intensity", lamp.intensity.toDouble()))
+                lights.put(entry.put("gel", lamp.gel.name).put("temperatureK", lamp.kelvin).put("intensity", lamp.intensity.toDouble()))
             }
         }
         scene.put("props", contents).put("lights", lights)

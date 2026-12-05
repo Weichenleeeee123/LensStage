@@ -33,7 +33,9 @@ fun filmPrompt(
     val lighting = key?.let {
         val p = it.position
         val side = if ((p.x-camera.position.x)*cos(yaw)-(p.z-camera.position.z)*sin(yaw)<0) "left" else "right"
-        "Key light camera-$side, ${it.lamp!!.gel.label}, ${it.lamp.intensity.toInt()} lm, height ${p.y}m."
+        val lamp = checkNotNull(it.lamp)
+        val tone = lamp.temperature?.let { k -> "$k K" } ?: lamp.gel.label
+        "Key light camera-$side, $tone, ${lamp.intensity.toInt()} lm, height ${p.y}m."
     } ?: "Soft ambient light."
     val angle = when {
         camera.pitch > 8f -> "Low-angle framing, looking up."

@@ -37,6 +37,7 @@ internal data class ScenePatch(
             val lamp = prop.lamp
             if (lamp != null && (lightGel != null || lightScale != 1f)) {
                 prop = prop.copy(lamp = lamp.copy(gel = lightGel ?: lamp.gel,
+                    temperature = lamp.temperature.takeIf { lightGel == null },
                     intensity = (lamp.intensity * lightScale).coerceIn(0f, 30000f)))
             }
             prop

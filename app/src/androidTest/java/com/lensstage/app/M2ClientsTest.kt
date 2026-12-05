@@ -45,7 +45,7 @@ class M2ClientsTest {
         assertEquals(3,result.props.count { it.lamp!=null })
     }
 
-    @Test fun slowPlannerAndRejectedImageRequestUseLabelledOfflinePacks() = runBlocking {
+    @Test fun slowPlannerAndRejectedImageRequestUseLabelledOfflineResults() = runBlocking {
         val slow=object: Stub() {
             override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
                 if(route=="chat/completions") delay(30_000)
@@ -55,8 +55,8 @@ class M2ClientsTest {
         val result=SceneBlueprintClient(slow).build(ctx,settings,"暖阳下的信使",null,Style.SUN)
         assertTrue(result.source.contains("超时"))
         val shot=frame(Style.SUN)
-        val image=ImageGeneratorClient(slow).generate(ctx,settings,shot,1)
-        assertEquals("asset:"+Style.SUN.asset("close"),image.image)
+        val image=ImageGeneratorClient(slow).generate(ctx,settings,shot)
+        assertEquals(shot.guide.absolutePath,image.image)
         assertTrue(image.source.contains("401"))
     }
 
@@ -85,7 +85,7 @@ class M2ClientsTest {
                 return expected
             }
         })
-        val result=client.generate(ctx,settings,shot,0)
+        val result=client.generate(ctx,settings,shot)
         assertEquals("在线生成",result.source)
         assertArrayEquals(expected,File(result.image!!).readBytes())
     }
@@ -101,18 +101,19 @@ class M2ClientsTest {
                 return JSONObject().put("data",JSONArray().put(JSONObject().put("b64_json",Base64.encodeToString(expected,Base64.NO_WRAP))))
             }
         })
-        val complete=client.generate(ctx,AiSettings(key="test-transport-only",edits=true),shot,1)
+        val complete=client.generate(ctx,AiSettings(key="test-transport-only",edits=true),shot)
         assertArrayEquals(expected,File(complete.image!!).readBytes())
     }
 
     @Test fun imageDeadlineProducesAnOfflineFrame() = runBlocking {
+        val shot = frame(Style.RAIN)
         val result=ImageGeneratorClient(object: Stub() {
             override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
                 delay(30_000)
                 error("Deadline missed")
             }
-        }).generate(ctx,settings,frame(Style.RAIN),0)
-        assertEquals("离线示例 · 25 秒超时",result.source)
-        assertEquals("asset:"+Style.RAIN.asset("wide"),result.image)
+        }).generate(ctx,settings,shot)
+        assertEquals("离线实拍 · 25 秒超时",result.source)
+        assertEquals(shot.guide.absolutePath,result.image)
     }
 }

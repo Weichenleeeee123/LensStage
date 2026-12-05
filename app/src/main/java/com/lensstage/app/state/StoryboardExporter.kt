@@ -37,6 +37,7 @@ object StoryboardExporter {
                     .put("label", prop.label)
                     .put("gel", lamp.gel.name)
                     .put("gelLabel", lamp.gel.label)
+                    .put("temperatureK", lamp.kelvin)
                     .put("intensityLumens", lamp.intensity.toDouble())
                     .put("position", vecJson(prop.position))
                     .put("rotation", vecJson(prop.rotation))

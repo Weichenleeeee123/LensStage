@@ -38,14 +38,13 @@ internal object FilmProduction {
             try {
                 val guide=Shutter.shoot(ctx,snap,pressed)
                 val id=guide.file.nameWithoutExtension.removePrefix("guide-")
-                val board=LensStageStore.state.value.board
                 val frame=Still(id,number,snap.focal,snap.style,snap.script,
                     snap.camera,filmPrompt(snap.props,snap.camera,snap.focal,snap.style,snap.script,snap.aspectScope),
                     guide.file,guide.millis,aspectScope=snap.aspectScope)
                 LensStageStore.publish(frame)
                 pending = frame
                 onGuide("${guide.millis.toInt()} ms")
-                val completed=ImageGeneratorClient().generate(ctx,settings,frame,board.count { it.style==frame.style })
+                val completed=ImageGeneratorClient().generate(ctx,settings,frame)
                 withContext(Dispatchers.IO) { save(completed) }
                 LensStageStore.publish(completed)
                 Log.i("LensStageBoard","Ready shot=${frame.number} source=${completed.source}")
@@ -97,9 +96,8 @@ internal object FilmProduction {
         )
         scope.launch {
             try {
-                val styleIdx = boardSnapshot.count { it.style == startSnap.style }
                 val client = ImageGeneratorClient()
-                val startJob = async { client.generate(ctx, settings, pending, styleIdx) }
+                val startJob = async { client.generate(ctx, settings, pending) }
                 val endSeed = pending.copy(
                     id = "$id-end",
                     camera = endSnap.camera,
@@ -107,7 +105,7 @@ internal object FilmProduction {
                     guide = endGuide.file,
                     millis = endGuide.millis
                 )
-                val endJob = async { client.generate(ctx, settings, endSeed, styleIdx + 1) }
+                val endJob = async { client.generate(ctx, settings, endSeed) }
                 val completedStart = startJob.await()
                 val completedEnd = endJob.await()
                 val completed = completedStart.copy(
