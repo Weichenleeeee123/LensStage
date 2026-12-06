@@ -21,7 +21,7 @@ fun mainApp(scope: SpatialAppScope) = with(scope) {
     Stage(id = STUDIO_ID) { PicoTheme { HomeStage(studio = true) } }
     repeat(3) { slot ->
         WindowContainer(id=boardId(slot),form=Form.Planar,
-            defaultSize=WindowContainerSize(width=760.dp,height=540.dp),enableMaterialBackground=true,
+            defaultSize=WindowContainerSize(width=760.dp,height=540.dp),enableMaterialBackground=false,
             placement={
                 val previous = containers.firstOrNull { it.id == boardId(slot - 1) }
                 if (previous != null) Placement.right(previous, 12.dp)

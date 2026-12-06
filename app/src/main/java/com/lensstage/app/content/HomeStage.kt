@@ -84,6 +84,7 @@ fun HomeStage(studio: Boolean) {
     var renderer by remember { mutableStateOf<FilmSetRenderer?>(null) }
     var osdEntity by remember { mutableStateOf<Entity?>(null) }
     var barEntity by remember { mutableStateOf<Entity?>(null) }
+    var storyboardEntity by remember { mutableStateOf<Entity?>(null) }
     var studioHud by remember { mutableStateOf(false) }
 
     fun showStudioHud(visible: Boolean) {
@@ -91,6 +92,7 @@ fun HomeStage(studio: Boolean) {
         val snapshot = store.state.value
         barEntity?.enabled = visible
         osdEntity?.enabled = visible && snapshot.viewfinderVisible
+        storyboardEntity?.enabled = visible && snapshot.board.isNotEmpty()
         renderer?.showHud(visible, snapshot)
     }
     var returning by remember { mutableStateOf(false) }
@@ -146,7 +148,8 @@ fun HomeStage(studio: Boolean) {
     LaunchedEffect(studio, navigator) {
         store.state.map { it.space to it.board }.distinctUntilChanged().collect { (space, _) ->
             if ((space == Space.STUDIO) != studio) return@collect
-            for (slot in store.storyboardReveals.newSlots(store.state.value)) {
+            for (slot in store.storyboardReveals.newSlots(store.state.value, includePending = studio)) {
+                if (studio) continue // The stage has a fixed wall clear of its central viewfinder.
                 val id = boardId(slot)
                 if (!navigator.restoreWindowContainer(id, tag = "wall")) {
                     navigator.openWindowContainer(id, tag = "wall")
@@ -419,6 +422,13 @@ fun HomeStage(studio: Boolean) {
         AttachmentPanel("osd") {
             if (studio && state.viewfinderVisible) com.lensstage.app.ui.ViewfinderOsd()
         }
+        if (studio) {
+            AttachmentPanel("storyboard") {
+                if (studioHud && state.board.isNotEmpty()) {
+                    Box(Modifier.size(690.dp, 490.dp)) { com.lensstage.app.ui.StoryboardPanel() }
+                }
+            }
+        }
     }, initial = { content, attachments ->
         val scene = FilmSetRenderer(studio, content)
         content.addEntity(scene.root)
@@ -433,6 +443,12 @@ fun HomeStage(studio: Boolean) {
                 osd.enabled = false
                 content.addEntity(osd)
                 osdEntity = osd
+            }
+            attachments.entity("storyboard")?.let { wall ->
+                wall.components.get<TransformComponent>()?.setPosition(Vector3(.98f, 1.64f, -1.70f))
+                wall.enabled = false
+                content.addEntity(wall)
+                storyboardEntity = wall
             }
         }
         val bar = checkNotNull(attachments.entity("director"))
@@ -449,6 +465,7 @@ fun HomeStage(studio: Boolean) {
     }, update = { _, _ ->
         renderer?.sync(state)
         osdEntity?.enabled = studioHud && state.viewfinderVisible
+        storyboardEntity?.enabled = studioHud && state.board.isNotEmpty()
     })
 
     LaunchedEffect(osdEntity, state.recording) {

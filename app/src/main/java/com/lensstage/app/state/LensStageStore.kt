@@ -40,13 +40,13 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
     val miniatureScale by lazy { tableScale(props, miniatureDeck) }
 }
 
-/** Claims a new completed shot once across the table and the full-scale stage. */
+/** Claims each displayed shot once across the table and the full-scale stage. */
 internal class StoryboardReveals {
     private val latestNumbers = IntArray(3)
 
-    fun newSlots(state: SetState): List<Int> = buildList {
+    fun newSlots(state: SetState, includePending: Boolean = false): List<Int> = buildList {
         for (frame in state.board.asReversed()) {
-            if (frame.image == null) continue
+            if (!includePending && frame.image == null) continue
             val slot = state.boardSlot(frame.number)
             if (frame.number <= latestNumbers[slot]) continue
             latestNumbers[slot] = frame.number

@@ -1,20 +1,9 @@
 package com.lensstage.app.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
-import android.view.Surface
-import android.view.TextureView
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,20 +11,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,10 +34,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.lensstage.app.domain.MotionAnalysis
-import com.lensstage.app.domain.MotionType
-import com.lensstage.app.state.ExportResult
 import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.StoryboardExporter
@@ -66,7 +48,9 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class BoardMode { STILL, COMPARE, GUIDE, EXPORT, VIDEO }
+private enum class BoardMode(val title: String) {
+    STILL("电影剧照"), COMPARE("白模对比"), VIDEO("动态视频"),
+}
 
 private suspend fun decodeBoundedBitmap(ctx: Context, path: String?, maxDim: Int = 1280): Bitmap? {
     if (path.isNullOrBlank()) return null
@@ -126,7 +110,7 @@ private fun CompareSplitView(
             guideBitmap?.let { bmp ->
                 Image(
                     bmp.asImageBitmap(),
-                    "Plan B 白模",
+                    "白模",
                     Modifier.fillMaxSize().drawWithContent {
                         clipRect(right = size.width * split) {
                             this@drawWithContent.drawContent()
@@ -163,7 +147,7 @@ private fun CompareSplitView(
                     .border(1.dp, Color(0x45FFFFFF), RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
-                Text("白模 · Plan B", color = GlassMint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("白模", color = GlassMint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
             Box(
                 Modifier.align(Alignment.TopEnd)
@@ -180,262 +164,28 @@ private fun CompareSplitView(
 }
 
 @Composable
-private fun SpatialVideoPlayer(videoPath: String, source: String, modifier: Modifier = Modifier) {
-    var muted by remember { mutableStateOf(true) }
-    val playerHolder = remember { mutableStateOf<MediaPlayer?>(null) }
-
-    DisposableEffect(videoPath) {
-        onDispose {
-            runCatching {
-                playerHolder.value?.stop()
-                playerHolder.value?.release()
-            }
-            playerHolder.value = null
-        }
-    }
-
-    Box(
-        modifier.fillMaxSize()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF070709)),
-        contentAlignment = Alignment.Center
-    ) {
-        AndroidView(
-            factory = { ctx ->
-                TextureView(ctx).apply {
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        private var surface: Surface? = null
-                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
-                            val s = Surface(st)
-                            surface = s
-                            runCatching {
-                                val mp = MediaPlayer().apply {
-                                    setDataSource(videoPath)
-                                    setSurface(s)
-                                    isLooping = true
-                                    setVolume(if (muted) 0f else 1f, if (muted) 0f else 1f)
-                                    setOnPreparedListener { it.start() }
-                                    prepareAsync()
-                                }
-                                playerHolder.value = mp
-                            }
-                        }
-
-                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) = Unit
-
-                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                            runCatching {
-                                playerHolder.value?.stop()
-                                playerHolder.value?.release()
-                            }
-                            playerHolder.value = null
-                            surface?.release()
-                            surface = null
-                            return true
-                        }
-
-                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
-                    }
-                }
-            },
-            update = {
-                val vol = if (muted) 0f else 1f
-                runCatching { playerHolder.value?.setVolume(vol, vol) }
-            },
-            modifier = Modifier.fillMaxHeight().aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
-        )
-
-        Box(
-            Modifier.align(Alignment.TopEnd)
-                .padding(10.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xCC121216))
-                .border(1.dp, Color(0x50FFFFFF), RoundedCornerShape(6.dp))
-                .padding(horizontal = 9.dp, vertical = 4.dp)
-        ) {
-            Text(source, color = GlassMint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
-        Box(Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
-            Control(if (muted) "静音" else "有声", !muted, fontSize = 14.sp, horizontalPadding = 10.dp) {
-                muted = !muted
-            }
-        }
-    }
-}
-
-@Composable
-private fun OfflineMotionPreview(
-    firstBitmap: Bitmap?,
-    lastBitmap: Bitmap?,
-    analysis: MotionAnalysis?,
-    badgeText: String,
-    modifier: Modifier = Modifier
-) {
-    val transition = rememberInfiniteTransition(label = "offline-video")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "video-phase"
-    )
-    val u = phase * phase * (3f - 2f * phase)
-    val motionType = analysis?.primary ?: MotionType.STATIC
-
-    fun cameraLayerModifier(progress: Float): Modifier = Modifier.fillMaxSize().graphicsLayer {
-        val sx: Float
-        val tx: Float
-        val ty: Float
-        when (motionType) {
-            MotionType.DOLLY_IN -> { sx = 1.0f + 0.16f * progress; tx = 0f; ty = 0f }
-            MotionType.DOLLY_OUT -> { sx = 1.16f - 0.16f * progress; tx = 0f; ty = 0f }
-            MotionType.TRUCK_RIGHT, MotionType.ORBIT_RIGHT, MotionType.PAN_RIGHT -> {
-                sx = 1.12f; tx = (0.5f - progress) * 70f; ty = 0f
-            }
-            MotionType.TRUCK_LEFT, MotionType.ORBIT_LEFT, MotionType.PAN_LEFT -> {
-                sx = 1.12f; tx = (progress - 0.5f) * 70f; ty = 0f
-            }
-            MotionType.CRANE_UP, MotionType.TILT_UP -> {
-                sx = 1.12f; tx = 0f; ty = (progress - 0.5f) * 48f
-            }
-            MotionType.CRANE_DOWN, MotionType.TILT_DOWN -> {
-                sx = 1.12f; tx = 0f; ty = (0.5f - progress) * 48f
-            }
-            MotionType.STATIC -> { sx = 1.02f + 0.05f * progress; tx = 0f; ty = 0f }
-        }
-        scaleX = sx
-        scaleY = sx
-        translationX = tx
-        translationY = ty
-    }
-
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.fillMaxHeight()
-                .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
-                .clip(RoundedCornerShape(10.dp))
-                .clipToBounds()
-                .background(Color(0xFF070709))
-        ) {
-            firstBitmap?.let { bmp ->
-                val alphaFirst = if (lastBitmap != null) (1f - u).coerceIn(0f, 1f) else 1f
-                Image(
-                    bmp.asImageBitmap(),
-                    "首帧动态预演",
-                    cameraLayerModifier(u).graphicsLayer { alpha = alphaFirst },
-                    contentScale = ContentScale.Crop
-                )
-            }
-            if (lastBitmap != null && lastBitmap !== firstBitmap) {
-                Image(
-                    lastBitmap.asImageBitmap(),
-                    "尾帧动态预演",
-                    cameraLayerModifier(u - 0.5f).graphicsLayer { alpha = u.coerceIn(0f, 1f) },
-                    contentScale = ContentScale.Crop
-                )
-            }
-
-            Box(
-                Modifier.align(Alignment.TopStart)
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xC40A0A0D))
-                    .border(1.dp, Color(0x45FFFFFF), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    "▶ ${analysis?.summaryZh ?: "5s 电影推演"} · 5.0s",
-                    color = GlassMint,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Box(
-                Modifier.align(Alignment.TopEnd)
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xCC111115))
-                    .border(1.dp, Color(0x40F5F5F7), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(badgeText, color = GlassPaper, fontSize = 12.sp, maxLines = 1)
-            }
-
-            Column(
-                Modifier.align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(Color(0xB808080A))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        String.format(Locale.ROOT, "00:%04.1f / 00:05.0", phase * 5.0f),
-                        color = GlassMint,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        style = MonoNumStyle
-                    )
-                    Text("24fps · 离线预览环回", color = GlassMuted, fontSize = 12.sp)
-                }
-                Box(
-                    Modifier.fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color(0x40FFFFFF))
-                ) {
-                    Box(
-                        Modifier.fillMaxHeight()
-                            .fillMaxWidth(phase.coerceIn(0.02f, 1f))
-                            .background(GlassMint)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun StoryboardPanel(slot: Int) {
+fun StoryboardPanel(slot: Int? = null) {
     val state by LensStageStore.state.collectAsState()
-    val frames = (state.archivedShots + state.board).filter { state.boardSlot(it.number) == slot }
+    val frames = remember(state.archivedShots, state.board, slot) {
+        if (slot == null) state.board else (state.archivedShots + state.board).filter { state.boardSlot(it.number) == slot }
+    }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    val newestCaptured = frames.indexOfLast { it.image != null }
-    val lastId = frames.getOrNull(newestCaptured)?.id
-    var index by remember(lastId) { mutableIntStateOf(newestCaptured.coerceAtLeast(0)) }
+    var index by remember(frames.lastOrNull()?.id) { mutableIntStateOf(frames.lastIndex.coerceAtLeast(0)) }
     val frame = frames.getOrNull(index)
     var mode by remember(frame?.id) { mutableStateOf(BoardMode.STILL) }
     var endFrame by remember(frame?.id) { mutableStateOf(false) }
-    var exporting by remember(frame?.id) { mutableStateOf(false) }
-    var exported by remember(frame?.id) { mutableStateOf<ExportResult?>(null) }
-    var videoBusy by remember(frame?.id) { mutableStateOf(false) }
-    var videoStatus by remember(frame?.id) { mutableStateOf("") }
-    var notice by remember(frame?.id) { mutableStateOf("") }
+    var exporting by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
 
-    fun runExport(target: com.lensstage.app.domain.Still) {
-        if (exporting) return
-        exporting = true
-        val snapProps = state.props
-        scope.launch {
-            try {
-                val res = withContext(Dispatchers.IO) {
-                    StoryboardExporter.export(ctx, target, snapProps)
-                }
-                exported = res
-                notice = "已导出 ${res.files.size} 个文件: ${res.displayPath}"
-            } catch (e: Exception) {
-                notice = "导出失败: ${e.message ?: "未知错误"}"
-            } finally {
-                exporting = false
-            }
+    LaunchedEffect(notice) {
+        if (notice.isNotBlank()) {
+            delay(2600)
+            notice = ""
         }
     }
-
-    val arrival = state.shotArrivals[slot]
+    val arrivalSlot = slot ?: frames.lastOrNull()?.let { state.boardSlot(it.number) }
+    val arrival = state.shotArrivals[arrivalSlot]
     var lastPulsed by remember(slot) { mutableStateOf<String?>(null) }
     var pulseTarget by remember(slot) { mutableFloatStateOf(0f) }
     val pulse by animateFloatAsState(pulseTarget, tween(if (pulseTarget > 0f) 75 else 525), label = "shot-arrival")
@@ -450,16 +200,17 @@ fun StoryboardPanel(slot: Int) {
         pulseTarget = 0f
     }
 
+    val nativeVideo = mode == BoardMode.VIDEO && frame?.videoPath != null
+    val panelBacking = if (nativeVideo) Modifier else Modifier.glassPanel(22.dp)
+    val videoControlBacking = if (nativeVideo) Modifier.glassPanel(9.dp).padding(5.dp) else Modifier
     Column(
-        Modifier.fillMaxSize().glassPanel(22.dp).drawWithContent {
+        Modifier.fillMaxSize().then(panelBacking).drawWithContent {
             drawContent()
             if (pulse > .01f) {
-                drawRoundRect(GlassMint.copy(alpha = pulse * .13f), cornerRadius = CornerRadius(22.dp.toPx()),
-                    style = Stroke(5.dp.toPx()))
-                drawRoundRect(GlassMint.copy(alpha = pulse * .72f), cornerRadius = CornerRadius(22.dp.toPx()),
+                drawRoundRect(GlassPaper.copy(alpha = pulse * .68f), cornerRadius = CornerRadius(22.dp.toPx()),
                     style = Stroke(1.5.dp.toPx()))
             }
-        }.padding(16.dp),
+        }.padding(15.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (frame == null) {
@@ -468,249 +219,107 @@ fun StoryboardPanel(slot: Int) {
         }
 
         val motion = frame.motion
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    String.format(Locale.ROOT, "镜头 %02d · %d mm", frame.number, frame.focal),
-                    color = GlassPaper,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
-                    style = MonoNumStyle
-                )
-                if (motion != null) {
-                    Box(
-                        Modifier.clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xA8242429))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            "${motion.analysis.summaryZh} · ${String.format(Locale.ROOT, "%.1fs", motion.analysis.durationSeconds)}",
-                            color = GlassMint,
-                            fontSize = 14.sp,
-                            style = MonoNumStyle,
-                            maxLines = 1
-                        )
-                    }
-                    Control(
-                        text = if (endFrame) "尾帧" else "首帧",
-                        chosen = endFrame,
-                        fontSize = 14.sp,
-                        horizontalPadding = 10.dp,
-                        minHeight = 34.dp
-                    ) {
-                        if (mode == BoardMode.EXPORT || mode == BoardMode.VIDEO) mode = BoardMode.STILL
-                        endFrame = !endFrame
+        Row(Modifier.fillMaxWidth().then(videoControlBacking), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(String.format(Locale.ROOT, "镜头 %02d · %d mm", frame.number, frame.focal),
+                color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.Bold, style = MonoNumStyle)
+            if (motion != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(String.format(Locale.ROOT, "%s · %.1fs", motion.analysis.summaryZh, motion.analysis.durationSeconds),
+                        color = GlassMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (mode != BoardMode.VIDEO) {
+                        Control(if (endFrame) "尾帧" else "首帧", chosen = endFrame, fontSize = 14.sp) { endFrame = !endFrame }
                     }
                 }
             }
-            val activeSource = when {
-                mode == BoardMode.VIDEO && frame.videoPath != null -> frame.videoSource ?: "在线生成片花"
-                mode == BoardMode.VIDEO && videoStatus.isNotBlank() -> videoStatus
-                motion != null && endFrame -> motion.endSource
-                else -> frame.source
+        }
+        Row(Modifier.fillMaxWidth().then(videoControlBacking), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for (tab in BoardMode.entries) {
+                Control(tab.title, chosen = mode == tab, modifier = Modifier.weight(1f)) { mode = tab }
             }
-            Text(activeSource, color = GlassMint, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
-        val activeGuidePath = if (motion != null && endFrame) motion.endGuide.absolutePath else frame.guide.absolutePath
-        val activeStillPath = if (motion != null && endFrame) {
-            motion.endImage ?: motion.endGuide.absolutePath
-        } else {
-            frame.image ?: frame.guide.absolutePath
-        }
-
-        when (mode) {
-            BoardMode.EXPORT -> {
-                val previewText = remember(frame.id, motion?.analysis?.promptZh, frame.prompt, exported?.files) {
-                    StoryboardExporter.buildPromptText(frame, state.props, exported?.files.orEmpty())
-                }
-                Column(
-                    Modifier.fillMaxWidth().weight(1f)
-                        .glassCard(12.dp)
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        previewText,
-                        color = GlassPaper,
-                        fontSize = 15.sp,
-                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
-                    )
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Control("复制提示词", chosen = true, fontSize = 15.sp, horizontalPadding = 12.dp) {
-                            val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("LensStage Prompt", previewText))
-                            notice = "已复制中英文运镜分镜提示词"
-                        }
-                        Control(
-                            text = if (exporting) "导出中…" else "重新导出分镜包",
-                            fontSize = 15.sp,
-                            horizontalPadding = 12.dp
-                        ) { runExport(frame) }
-                        exported?.let { res ->
-                            Text(
-                                res.displayPath,
-                                color = GlassMint,
-                                fontSize = 13.sp,
-                                style = MonoNumStyle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            BoardMode.COMPARE -> {
-                val guideBmp by produceState<Bitmap?>(null, activeGuidePath) {
-                    value = decodeBoundedBitmap(ctx, activeGuidePath)
-                }
-                val stillBmp by produceState<Bitmap?>(null, activeStillPath) {
-                    value = decodeBoundedBitmap(ctx, activeStillPath)
-                }
-                CompareSplitView(guideBmp, stillBmp, frame.style.label, Modifier.fillMaxWidth().weight(1f))
-            }
-
-            BoardMode.VIDEO -> {
-                val localVideo = frame.videoPath?.takeIf { File(it).isFile }
-                if (localVideo != null) {
-                    SpatialVideoPlayer(localVideo, frame.videoSource ?: "在线生成片花", Modifier.fillMaxWidth().weight(1f))
+        val guidePath = if (motion != null && endFrame) motion.endGuide.absolutePath else frame.guide.absolutePath
+        val image = if (motion != null && endFrame) motion.endImage else frame.image
+        val source = if (motion != null && endFrame) motion.endSource else frame.source
+        val stillPath = image?.takeUnless { it == guidePath }
+        val pending = image == null && source == "生成中"
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            if (mode == BoardMode.VIDEO) {
+                val path = remember(frame.videoPath) { frame.videoPath?.takeIf { File(it).isFile } }
+                if (path != null) {
+                    SpatialVideoPlayer(path, frame.videoSource ?: "动态视频", Modifier.fillMaxSize())
                 } else {
-                    val startRef = frame.image ?: frame.guide.absolutePath
-                    val endRef = motion?.endImage ?: motion?.endGuide?.absolutePath
-                    val firstBmp by produceState<Bitmap?>(null, startRef) {
-                        value = decodeBoundedBitmap(ctx, startRef)
-                    }
-                    val lastBmp by produceState<Bitmap?>(null, endRef) {
-                        value = endRef?.let { decodeBoundedBitmap(ctx, it) }
-                    }
-                    val badge = when {
-                        videoBusy && videoStatus.isNotBlank() -> videoStatus
-                        videoStatus.isNotBlank() -> videoStatus
-                        else -> "离线动态预演"
-                    }
-                    OfflineMotionPreview(firstBmp, lastBmp, motion?.analysis, badge, Modifier.fillMaxWidth().weight(1f))
-                }
-            }
-
-            BoardMode.STILL, BoardMode.GUIDE -> {
-                val path = if (mode == BoardMode.GUIDE) activeGuidePath else activeStillPath
-                val picture by produceState<Bitmap?>(null, path) {
-                    value = decodeBoundedBitmap(ctx, path)
-                }
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    picture?.let {
-                        Image(it.asImageBitmap(), frame.style.label, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                    }
-                }
-            }
-        }
-
-        if (notice.isNotBlank()) {
-            StatusPill(notice, pulsing = exporting, modifier = Modifier.fillMaxWidth())
-        }
-
-        // Streamlined 4-item cinema storyboard bar: 1. 白模/对比  2. 动态片花  3. 导出  4. ‹ ›
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val compareLabel = when (mode) {
-                BoardMode.COMPARE -> "对比 · 纯白模 ›"
-                BoardMode.GUIDE -> "白模 · 看剧照 ›"
-                else -> "白模/对比"
-            }
-            Control(
-                text = compareLabel,
-                chosen = mode == BoardMode.COMPARE || mode == BoardMode.GUIDE,
-                fontSize = 17.sp,
-                horizontalPadding = 14.dp,
-                modifier = Modifier.weight(1f)
-            ) {
-                mode = when (mode) {
-                    BoardMode.STILL -> BoardMode.COMPARE
-                    BoardMode.COMPARE -> BoardMode.GUIDE
-                    else -> BoardMode.STILL
-                }
-            }
-
-            Control(
-                text = if (videoBusy) "片花中…" else "动态片花",
-                chosen = mode == BoardMode.VIDEO,
-                fontSize = 17.sp,
-                horizontalPadding = 14.dp,
-                modifier = Modifier.weight(1f)
-            ) {
-                if (mode == BoardMode.VIDEO && !videoBusy) {
-                    mode = BoardMode.STILL
-                } else {
-                    mode = BoardMode.VIDEO
-                    val hasReal = frame.videoPath?.let { File(it).isFile } == true
-                    if (!hasReal && !videoBusy) {
-                        val cfg = LensStageStore.config
-                        val unavailable = cfg.mediaUnavailableReason
-                        if (unavailable != null) {
-                            videoStatus = "离线动态预演 · $unavailable"
-                        } else {
-                            videoBusy = true
-                            videoStatus = "提交 ${cfg.mediaProvider.videoName} 任务…"
-                            FilmProduction.generateVideo(
-                                ctx = ctx.applicationContext,
-                                frame = frame,
-                                props = state.props,
-                                onProgress = { progressMsg -> videoStatus = progressMsg },
-                                onDone = { res ->
-                                    videoBusy = false
-                                    videoStatus = res.source
+                    val work by FilmProduction.videoWork.collectAsState()
+                    val job = work[frame.id]
+                    val start = frame.image ?: frame.guide.absolutePath
+                    val picture by produceState<Bitmap?>(null, start) { value = decodeBoundedBitmap(ctx, start) }
+                    picture?.let { Image(it.asImageBitmap(), "动态分镜首帧", Modifier.fillMaxSize().alpha(.44f), contentScale = ContentScale.Fit) }
+                    val waitingForStills = (frame.image == null && frame.source == "生成中") ||
+                        (motion != null && motion.endImage == null && motion.endSource == "生成中")
+                    Column(Modifier.glassPanel(14.dp).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when {
+                            job?.active == true -> StatusPill(job.message, pulsing = true)
+                            waitingForStills -> StatusPill("正在准备剧照…", pulsing = true)
+                            else -> {
+                                Control("生成动态分镜", chosen = true,
+                                    fontSize = 17.sp, hapticType = HapticStrong) {
+                                    FilmProduction.generateVideo(ctx.applicationContext, frame, state.props)
                                 }
-                            )
+                                Text(job?.message ?: when {
+                                    motion != null -> "基于首尾帧与录制运镜"
+                                    frame.image == null -> "基于当前白模"
+                                    else -> "基于当前电影剧照"
+                                },
+                                    color = GlassMuted, fontSize = 14.sp)
+                            }
                         }
                     }
                 }
-            }
-
-            Control(
-                text = if (exporting) "导出中…" else "导出",
-                chosen = mode == BoardMode.EXPORT || exported != null,
-                fontSize = 17.sp,
-                horizontalPadding = 14.dp,
-                hapticType = HapticStrong,
-                modifier = Modifier.weight(1f)
-            ) {
-                if (mode == BoardMode.EXPORT) {
-                    mode = BoardMode.STILL
+            } else key(frame.id, endFrame) {
+                val guide by produceState<Bitmap?>(null, guidePath) { value = decodeBoundedBitmap(ctx, guidePath) }
+                val still by produceState<Bitmap?>(null, stillPath) { value = decodeBoundedBitmap(ctx, stillPath) }
+                if (mode == BoardMode.COMPARE && still != null) {
+                    CompareSplitView(guide, still, frame.style.label, Modifier.fillMaxSize())
                 } else {
-                    mode = BoardMode.EXPORT
-                    if (exported == null) runExport(frame)
+                    val blend by animateFloatAsState(if (still == null) 0f else 1f, tween(300), label = "still-reveal")
+                    guide?.let { Image(it.asImageBitmap(), "白模构图", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                    still?.let { Image(it.asImageBitmap(), "电影剧照", Modifier.fillMaxSize().alpha(blend), contentScale = ContentScale.Fit) }
+                    if (still == null) {
+                        val caption = if (pending) "白模构图 · 正在生成电影剧照…" else "白模构图 · $source"
+                        StatusPill(caption, pulsing = pending, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp))
+                    }
                 }
             }
+            if (notice.isNotBlank()) {
+                StatusPill(notice, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp))
+            }
+        }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Control(
-                    text = "‹",
-                    enabled = frames.size > 1,
-                    fontSize = 18.sp,
-                    horizontalPadding = 12.dp
-                ) { index = Math.floorMod(index - 1, frames.size) }
-                Control(
-                    text = "›",
-                    enabled = frames.size > 1,
-                    fontSize = 18.sp,
-                    horizontalPadding = 12.dp
-                ) { index = (index + 1) % frames.size }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (frames.size > 1) {
+                    Control("‹", enabled = index > 0) { index-- }
+                    Text("${index + 1} / ${frames.size}", color = GlassMuted, fontSize = 15.sp, style = MonoNumStyle)
+                    Control("›", enabled = index + 1 < frames.size) { index++ }
+                }
+            }
+            Control(if (exporting) "导出中…" else "导出制片包", chosen = true, enabled = !exporting,
+                fontSize = 16.sp, hapticType = HapticStrong) {
+                exporting = true
+                val props = state.props
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) { StoryboardExporter.export(ctx, frame, props) }
+                        notice = "已导出 ${result.files.size} 个文件"
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        notice = "制片包导出失败"
+                    } finally {
+                        exporting = false
+                    }
+                }
             }
         }
     }

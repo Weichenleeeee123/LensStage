@@ -9,6 +9,9 @@ import com.lensstage.app.domain.*
 import com.lensstage.app.render.Guide
 import com.lensstage.app.render.Shutter
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -18,6 +21,9 @@ import java.util.concurrent.atomic.AtomicInteger
 internal object FilmProduction {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val shotSeq = AtomicInteger(0)
+    internal data class VideoWork(val active: Boolean, val message: String)
+    private val mutableVideo = MutableStateFlow<Map<String, VideoWork>>(emptyMap())
+    internal val videoWork = mutableVideo.asStateFlow()
 
     internal fun allocateShotNumber(board: List<Still>): Int {
         val floor = board.maxOfOrNull { it.number } ?: 0
@@ -125,22 +131,33 @@ internal object FilmProduction {
         }
     }
 
-    fun generateVideo(
-        ctx: Context,
-        frame: Still,
-        props: List<Prop>,
-        onProgress: (String) -> Unit,
-        onDone: (com.lensstage.app.ai.VideoResult) -> Unit
-    ) {
+    fun generateVideo(ctx: Context, frame: Still, props: List<Prop>) {
+        if (mutableVideo.value[frame.id]?.active == true) return
         val settings = LensStageStore.config
+        fun status(active: Boolean, message: String) {
+            mutableVideo.update { it + (frame.id to VideoWork(active, message)) }
+        }
+        status(true, "正在提交${settings.mediaProvider.videoName}任务…")
         scope.launch {
-            val result = com.lensstage.app.ai.VideoGeneratorClient().generate(ctx, settings, frame, props, onProgress)
-            if (result.videoPath != null) {
-                val updated = frame.copy(videoPath = result.videoPath, videoSource = result.source)
-                withContext(Dispatchers.IO) { save(updated) }
-                LensStageStore.publish(updated)
+            try {
+                val result = com.lensstage.app.ai.VideoGeneratorClient().generate(ctx, settings, frame, props) {
+                    status(true, it)
+                }
+                if (result.videoPath != null) {
+                    val updated = frame.copy(videoPath = result.videoPath, videoSource = result.source)
+                    withContext(Dispatchers.IO) { save(updated) }
+                    LensStageStore.publish(updated)
+                    mutableVideo.update { it - frame.id }
+                } else {
+                    status(false, result.source.removePrefix("离线动态预演 · "))
+                }
+            } catch (e: CancellationException) {
+                mutableVideo.update { it - frame.id }
+                throw e
+            } catch (e: Exception) {
+                Log.e("LensStageVideo", "Storyboard video could not be saved", e)
+                status(false, "动态视频保存失败")
             }
-            onDone(result)
         }
     }
 

@@ -96,6 +96,17 @@ class M10OnboardingUxTest {
         assertEquals(listOf(1), reveals.newSlots(captured.copy(board = listOf(first, second))))
     }
 
+    @Test fun studioOpensAtGuideCaptureAndKeepsTheSameWindowWhenTheStillArrives() {
+        val initial = SetState()
+        val guide = File("guide.png")
+        val pending = Still("pending", 1, 24, Style.RAIN, "", initial.camera, "", guide, 48.0)
+        val reveals = StoryboardReveals()
+        assertEquals(listOf(0), reveals.newSlots(initial.copy(board = listOf(pending)), includePending = true))
+        val still = pending.copy(image = "generated.jpg")
+        assertTrue(reveals.newSlots(initial.copy(board = listOf(still)), includePending = true).isEmpty())
+        assertTrue(reveals.newSlots(initial.copy(board = listOf(still))).isEmpty())
+    }
+
     @Test fun temperatureAdjustmentInterpolatesWithoutChangingExistingGels() {
         for (gel in Gel.entries) {
             assertEquals(gel.rgb, Lamp(gel).rgb)
