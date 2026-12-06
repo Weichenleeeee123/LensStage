@@ -1,0 +1,108 @@
+package com.lensstage.app.state
+
+import com.lensstage.app.domain.*
+import com.lensstage.app.render.ProceduralBlueprint
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+
+data class SceneProjectInfo(val projectId: String, val name: String, val updatedAtMs: Long)
+
+internal class SceneProjectStore(filesDir: File) {
+    private val directory = File(filesDir, "projects")
+
+    fun list(): List<SceneProjectInfo> = directory.listFiles { file -> file.extension == "json" }.orEmpty()
+        .mapNotNull { file ->
+            runCatching {
+                val doc = JSONObject(file.readText())
+                doc.takeUnless { it.optBoolean("trashed") }?.let(::info)?.takeIf { it.projectId == file.nameWithoutExtension }
+            }.getOrNull()
+        }.sortedByDescending(SceneProjectInfo::updatedAtMs)
+
+    fun save(state: SetState, name: String): SceneProjectInfo {
+        val id = state.currentProjectId ?: UUID.randomUUID().toString()
+        val summary = SceneProjectInfo(id, name.trim().ifBlank { "未命名场次" }, System.currentTimeMillis())
+        val doc = JSONObject().put("projectId", id).put("name", summary.name).put("updatedAtMs", summary.updatedAtMs)
+            .put("style", state.style.name).put("script", state.script).put("customStylePrompt", state.customStylePrompt)
+            .put("castImagePath", state.castImagePath).put("anchorShotId", state.anchorShotId)
+            .put("camera", JSONObject().put("position", vector(state.camera.position)).put("yaw", state.camera.yaw).put("pitch", state.camera.pitch))
+            .put("focal", state.focal).put("aspectScope", state.aspectScope).put("fullSet", state.fullSet)
+            .put("selected", state.selected).put("props", JSONArray(state.props.map(::encodeProp)))
+        write(id, doc)
+        return summary
+    }
+
+    fun load(id: String): SetState? {
+        val file = projectFile(id)
+        if (!file.isFile) return null
+        val doc = JSONObject(file.readText())
+        require(info(doc).projectId == id)
+        if (doc.optBoolean("trashed")) return null
+        val camera = doc.getJSONObject("camera")
+        val props = doc.getJSONArray("props")
+        return SetState(
+            currentProjectId = id, style = Style.valueOf(doc.getString("style")), script = doc.getString("script"),
+            customStylePrompt = doc.optString("customStylePrompt"), castImagePath = doc.textOrNull("castImagePath"),
+            anchorShotId = doc.textOrNull("anchorShotId"),
+            camera = Camera(camera.getJSONArray("position").vector(), camera.float("yaw"), camera.float("pitch")),
+            focal = doc.getInt("focal"), aspectScope = doc.getBoolean("aspectScope"), fullSet = doc.getBoolean("fullSet"),
+            selected = doc.optInt("selected", -1), props = List(props.length()) { decodeProp(props.getJSONObject(it)) },
+        )
+    }
+
+    fun trash(id: String) {
+        val doc = JSONObject(projectFile(id).readText())
+        write(id, doc.put("trashed", true))
+    }
+
+    private fun projectFile(id: String): File {
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,80}")))
+        return File(directory, "$id.json")
+    }
+
+    private fun write(id: String, doc: JSONObject) {
+        val destination = projectFile(id)
+        check(directory.isDirectory || directory.mkdirs())
+        val pending = File(directory, "$id.pending")
+        pending.writeText(doc.toString())
+        Files.move(pending.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    private fun info(doc: JSONObject) = SceneProjectInfo(doc.getString("projectId"), doc.getString("name"), doc.getLong("updatedAtMs"))
+
+    private fun encodeProp(prop: Prop): JSONObject {
+        val model = when (val value = prop.model) {
+            is Model.Stock -> JSONObject().put("type", "stock").put("asset", value.asset.name)
+            is Model.Blueprint -> JSONObject().put("type", "blueprint").put("blueprint", ProceduralBlueprint.encode(value))
+            is Model.CodeMesh -> JSONObject().put("type", "code").put("title", value.title).put("code", value.code)
+        }
+        val lamp = prop.lamp?.let {
+            JSONObject().put("gel", it.gel.name).put("intensity", it.intensity).put("temperature", it.temperature)
+        }
+        return JSONObject().put("id", prop.id).put("model", model).put("position", vector(prop.position))
+            .put("rotation", vector(prop.rotation)).put("scale", prop.scale).put("lamp", lamp).put("buildRole", prop.buildRole.name)
+    }
+
+    private fun decodeProp(doc: JSONObject): Prop {
+        val model = doc.getJSONObject("model")
+        val value = when (model.getString("type")) {
+            "stock" -> Model.Stock(Asset.valueOf(model.getString("asset")))
+            "blueprint" -> ProceduralBlueprint.decode(model.getJSONObject("blueprint").toString())
+            "code" -> CodeCadEngine.compileToModel(model.getString("title"), model.getString("code")).first
+            else -> error("Unknown scene model")
+        }
+        val lamp = doc.optJSONObject("lamp")?.let {
+            Lamp(Gel.valueOf(it.getString("gel")), it.float("intensity"), if (it.isNull("temperature")) null else it.getInt("temperature"))
+        }
+        return Prop(doc.getInt("id"), value, doc.getJSONArray("position").vector(), doc.getJSONArray("rotation").vector(),
+            doc.float("scale"), lamp, BuildRole.valueOf(doc.getString("buildRole")))
+    }
+
+    private fun vector(value: V3) = JSONArray(listOf(value.x, value.y, value.z))
+    private fun JSONArray.vector() = V3(getDouble(0).toFloat(), getDouble(1).toFloat(), getDouble(2).toFloat())
+    private fun JSONObject.float(key: String) = getDouble(key).toFloat()
+    private fun JSONObject.textOrNull(key: String) = if (isNull(key)) null else getString(key)
+}

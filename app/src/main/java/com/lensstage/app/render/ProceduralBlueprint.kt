@@ -1,10 +1,21 @@
 package com.lensstage.app.render
 
 import com.lensstage.app.domain.*
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Dimensions and offsets are in metres. Child transforms inherit parent scale and rotation. */
 object ProceduralBlueprint {
+    fun encode(model: Model.Blueprint): JSONObject {
+        fun vector(value: V3) = JSONArray(listOf(value.x, value.y, value.z))
+        fun node(value: Primitive): JSONObject = JSONObject()
+            .put("type", value.shape.name).put("position", vector(value.position))
+            .put("rotation", vector(value.rotation)).put("size", vector(value.size))
+            .put("shade", value.shade).put("color", value.color?.let(::vector)).put("emissive", value.emissive)
+            .put("children", JSONArray(value.children.map(::node)))
+        return JSONObject().put("name", model.title).put("root", node(model.root))
+    }
+
     fun decode(json: String): Model.Blueprint {
         val doc = JSONObject(json)
         var remaining = 256

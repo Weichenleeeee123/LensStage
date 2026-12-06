@@ -70,6 +70,7 @@ internal fun SpatialField(
 
 @Composable
 internal fun rememberReferenceImagePicker(
+    pickerId: String = "reference",
     onBytesReady: (ByteArray) -> Unit,
     onError: (String) -> Unit
 ): ActivityResultLauncher<String>? {
@@ -109,7 +110,7 @@ internal fun rememberReferenceImagePicker(
             .filterIsInstance<ComponentActivity>()
             .firstOrNull()
             ?.activityResultRegistry
-            ?.register("lensstage-reference-${System.identityHashCode(ctx)}", ActivityResultContracts.GetContent()) {
+            ?.register("lensstage-$pickerId-${System.identityHashCode(ctx)}", ActivityResultContracts.GetContent()) {
                 onPicked.value(it)
             }
     }
@@ -160,7 +161,7 @@ internal fun SettingsPanel(done: () -> Unit) {
             }
             Box(Modifier.weight(1f)) { SpatialField("LLM 模型 ID", vision) { vision = it } }
         }
-        SpatialField("DeepSeek API Key · 仅本次运行", llmKey, password = true) { llmKey = it }
+        SpatialField("DeepSeek API Key · 加密保存在本机", llmKey, password = true) { llmKey = it }
         Text("生图与生视频服务", color = GlassMuted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Control("火山方舟", chosen = provider == MediaProvider.ARK, fontSize = 16.sp) {
@@ -181,7 +182,7 @@ internal fun SettingsPanel(done: () -> Unit) {
                 if (base != it) key = ""
                 base = it
             }
-            SpatialField("方舟 API Key · 仅本次运行", key, password = true) { key = it }
+            SpatialField("方舟 API Key · 加密保存在本机", key, password = true) { key = it }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) { SpatialField("多图生成模型", image) { image = it } }
                 Box(Modifier.weight(1f)) { SpatialField("视频生成模型", video) { video = it } }
@@ -195,7 +196,7 @@ internal fun SettingsPanel(done: () -> Unit) {
                 Box(Modifier.weight(1f)) { SpatialField("GCP 项目 ID", gcpProject) { gcpProject = it } }
                 Box(Modifier.weight(1f)) { SpatialField("Vertex AI 区域", vertexRegion) { vertexRegion = it } }
             }
-            SpatialField("Vertex AI OAuth 访问令牌 · 仅本次运行", vertexToken, password = true) { vertexToken = it }
+            SpatialField("Vertex AI OAuth 访问令牌 · 加密保存在本机", vertexToken, password = true) { vertexToken = it }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) { SpatialField("Gemini 生图模型", vertexImage) { vertexImage = it } }
                 Box(Modifier.weight(1f)) { SpatialField("Veo 生视频模型", vertexVideo) { vertexVideo = it } }

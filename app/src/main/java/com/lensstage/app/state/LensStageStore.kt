@@ -31,7 +31,10 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val shotArrivals: Map<Int, ShotArrival> = emptyMap(),
                     internal val archivedShots: List<Still> = emptyList(),
                     val castImagePath: String? = null, val customStylePrompt: String = "",
-                    val anchorShotId: String? = null) {
+                    val anchorShotId: String? = null, val currentProjectId: String? = null,
+                    val projects: List<SceneProjectInfo> = emptyList(),
+                    val canUndo: Boolean = false, val canRedo: Boolean = false,
+                    val developerCodeMode: Boolean = false) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     val hasCapturedShot: Boolean get() = board.any { it.image != null }
     internal fun boardSlot(number: Int): Int =
@@ -59,6 +62,77 @@ internal class StoryboardReveals {
 
 /** All window instances and the Stage use the same application-process store. */
 object LensStageStore {
+    private data class SceneSnapshot(
+        val props: List<Prop>, val selected: Int, val style: Style, val script: String, val fullSet: Boolean,
+        val customStylePrompt: String, val castImagePath: String?, val anchorShotId: String?,
+        val camera: Camera, val focal: Int, val aspectScope: Boolean,
+    ) {
+        fun restore(state: SetState) = state.copy(props = props, selected = selected, style = style, script = script,
+            fullSet = fullSet, customStylePrompt = customStylePrompt, castImagePath = castImagePath, anchorShotId = anchorShotId,
+            camera = camera, focal = focal, aspectScope = aspectScope, construction = null, adjustment = null, shot = null)
+    }
+
+    private fun SetState.sceneSnapshot() = SceneSnapshot(props, selected, style, script, fullSet,
+        customStylePrompt, castImagePath, anchorShotId, camera, focal, aspectScope)
+
+    private const val UNDO_LIMIT = 20
+    private val historyLock = Any()
+    private val undoStack = ArrayDeque<SceneSnapshot>()
+    private val redoStack = ArrayDeque<SceneSnapshot>()
+    private var activeGesture: Any? = null
+    private var gestureRecorded = false
+
+    internal fun beginGestureUndo(): Any = synchronized(historyLock) {
+        Any().also { activeGesture = it; gestureRecorded = false }
+    }
+
+    internal fun commitGestureUndo(gesture: Any?) = synchronized(historyLock) {
+        if (gesture != null && activeGesture === gesture) activeGesture = null
+    }
+
+    private fun ArrayDeque<SceneSnapshot>.push(snapshot: SceneSnapshot) {
+        if (size == UNDO_LIMIT) removeFirst()
+        addLast(snapshot)
+    }
+
+    private fun SetState.historyFlags() = copy(canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty())
+
+    private fun sceneChange(gesture: Any? = null, change: (SetState) -> SetState) {
+        synchronized(historyLock) { commitSceneChange(gesture, change) }
+    }
+
+    private fun commitSceneChange(gesture: Any?, change: (SetState) -> SetState) {
+        if (gesture != null && gesture !== activeGesture) return
+        while (true) {
+            val current = mutable.value
+            val next = change(current)
+            val record = current.sceneSnapshot() != next.sceneSnapshot() && (gesture == null || !gestureRecorded)
+            val updated = if (record) next.copy(canUndo = true, canRedo = false) else next.historyFlags()
+            if (!mutable.compareAndSet(current, updated)) continue
+            if (record) {
+                undoStack.push(current.sceneSnapshot())
+                redoStack.clear()
+                if (gesture == null) activeGesture = null else gestureRecorded = true
+            }
+            return
+        }
+    }
+
+    private fun restoreHistory(from: ArrayDeque<SceneSnapshot>, to: ArrayDeque<SceneSnapshot>) = synchronized(historyLock) {
+        activeGesture = null
+        val snapshot = from.removeLastOrNull() ?: return@synchronized
+        while (true) {
+            val current = mutable.value
+            val next = snapshot.restore(current).copy(canUndo = undoStack.isNotEmpty() || to === undoStack,
+                canRedo = redoStack.isNotEmpty() || to === redoStack)
+            if (!mutable.compareAndSet(current, next)) continue
+            to.push(current.sceneSnapshot())
+            break
+        }
+    }
+
+    fun undo() = restoreHistory(undoStack, redoStack)
+    fun redo() = restoreHistory(redoStack, undoStack)
     private val initialConfig = AiSettings(
         key = BuildConfig.DEFAULT_ARK_KEY,
         llmKey = BuildConfig.DEFAULT_LLM_KEY
@@ -85,12 +159,26 @@ object LensStageStore {
         mutable.update { it.copy(onlineReady = value.key.isNotBlank() || value.llmKey.isNotBlank()) }
     }
     private const val MEDIA_PREFS = "media_connection"
+    private const val SCENE_PREFS = "scene_projects"
     private val debugProxy = VertexProxySettings.fromDebugEnv(
         BuildConfig.DEFAULT_VERTEX_PROXY_URL, BuildConfig.DEFAULT_VERTEX_PROXY_ACCESS_TOKEN,
     )
 
     internal fun restoreMediaConnection(context: Context) {
         val prefs = context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE)
+        val savedConfig = runCatching {
+            AiSettings(base = prefs.getString("ark_base", initialConfig.base) ?: initialConfig.base,
+                llmBase = prefs.getString("llm_base", initialConfig.llmBase) ?: initialConfig.llmBase,
+                vision = prefs.getString("vision_model", initialConfig.vision) ?: initialConfig.vision,
+                image = prefs.getString("ark_image_model", initialConfig.image) ?: initialConfig.image,
+                video = prefs.getString("ark_video_model", initialConfig.video) ?: initialConfig.video,
+                edits = prefs.getBoolean("ark_edits", initialConfig.edits))
+        }.getOrDefault(initialConfig)
+        fun secret(tag: String, target: String) = prefs.getString(tag, null)?.let {
+            ProxyCredentialStore.openSecret(tag, "$tag:$target", it)
+        }.orEmpty()
+        val arkBase = if (initialConfig.key.isNotBlank()) initialConfig.base else savedConfig.base
+        val llmBase = if (initialConfig.llmKey.isNotBlank()) initialConfig.llmBase else savedConfig.llmBase
         val defaults = initialConfig.vertex
         val providerName = BuildConfig.DEFAULT_MEDIA_PROVIDER.ifBlank { prefs.getString("provider", null).orEmpty() }
         val provider = MediaProvider.entries.firstOrNull { it.name == providerName } ?: initialConfig.mediaProvider
@@ -108,7 +196,9 @@ object LensStageStore {
                 region = BuildConfig.DEFAULT_VERTEX_REGION.ifBlank { saved.region },
                 imageModel = BuildConfig.DEFAULT_VERTEX_IMAGE_MODEL.ifBlank { saved.imageModel },
                 videoModel = BuildConfig.DEFAULT_VERTEX_VIDEO_MODEL.ifBlank { saved.videoModel },
-                accessToken = BuildConfig.DEFAULT_VERTEX_ACCESS_TOKEN,
+                accessToken = BuildConfig.DEFAULT_VERTEX_ACCESS_TOKEN.ifBlank {
+                    secret("vertex-oauth", BuildConfig.DEFAULT_VERTEX_PROJECT_ID.ifBlank { saved.project })
+                },
             )
         }.getOrElse {
             Log.w("LensStageMedia", "Ignoring invalid local .env Vertex configuration")
@@ -123,13 +213,20 @@ object LensStageStore {
                     .getOrDefault(proxy)
             } ?: proxy
         } else proxy
-        configure(initialConfig.withMedia(provider, vertex, restoredProxy))
+        configure(AiSettings(arkBase, initialConfig.key.ifBlank { secret("ark-key", arkBase) },
+            savedConfig.vision, savedConfig.image, savedConfig.edits, savedConfig.video,
+            llmBase, initialConfig.llmKey.ifBlank { secret("llm-key", llmBase) }, provider, vertex, restoredProxy))
     }
 
     internal fun saveConnection(context: Context, value: AiSettings) {
         val vertex = value.vertex
         val proxy = value.vertexProxy
         val prefs = context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE)
+        fun secret(tag: String, target: String, token: String, default: String, previousTarget: String?): String? = when {
+            token.isBlank() -> null
+            token == default -> prefs.getString(tag, null).takeIf { target == previousTarget }
+            else -> checkNotNull(ProxyCredentialStore.sealSecret(tag, "$tag:$target", token)) { "无法加密访问凭证" }
+        }
         val proxyCredential = when {
             proxy.base.isBlank() || proxy.accessToken.isBlank() -> null
             proxy.base.trimEnd('/') == debugProxy.base && proxy.accessToken == debugProxy.accessToken ->
@@ -145,11 +242,75 @@ object LensStageStore {
             .putString("video_model", vertex.videoModel)
             .putString("proxy_url", proxy.base)
             .putString("proxy_credential", proxyCredential)
+            .putString("ark_base", value.base)
+            .putString("llm_base", value.llmBase)
+            .putString("vision_model", value.vision)
+            .putString("ark_image_model", value.image)
+            .putString("ark_video_model", value.video)
+            .putBoolean("ark_edits", value.edits)
+            .putString("ark-key", secret("ark-key", value.base, value.key, initialConfig.key, prefs.getString("ark_base", null)))
+            .putString("llm-key", secret("llm-key", value.llmBase, value.llmKey, initialConfig.llmKey, prefs.getString("llm_base", null)))
+            .putString("vertex-oauth", secret("vertex-oauth", vertex.project, vertex.accessToken,
+                BuildConfig.DEFAULT_VERTEX_ACCESS_TOKEN, prefs.getString("project", null)))
             .apply()
         configure(value)
     }
 
-    fun style(value: Style) = mutable.update { it.copy(style=value) }
+    private fun scenePrefs(context: Context) = context.getSharedPreferences(SCENE_PREFS, Context.MODE_PRIVATE)
+
+    internal fun restoreProjects(context: Context) {
+        val projects = SceneProjectStore(context.filesDir)
+        val prefs = scenePrefs(context)
+        val saved = prefs.getString("current_project", null)?.let { runCatching { projects.load(it) }.getOrNull() }
+        mutable.update { it.copy(projects = projects.list(), developerCodeMode = prefs.getBoolean("developer_code", false)) }
+        if (saved != null) useScene(saved)
+    }
+
+    internal fun saveProject(context: Context, name: String) {
+        val source = state.value
+        val projects = SceneProjectStore(context.filesDir)
+        val saved = projects.save(source, name)
+        val list = projects.list()
+        mutable.update { it.copy(projects = list, currentProjectId = saved.projectId) }
+        scenePrefs(context).edit().putString("current_project", saved.projectId).apply()
+    }
+
+    internal fun loadProject(context: Context, id: String) {
+        val saved = checkNotNull(SceneProjectStore(context.filesDir).load(id)) { "场次不存在" }
+        useScene(saved)
+        scenePrefs(context).edit().putString("current_project", id).apply()
+    }
+
+    internal fun newProject(context: Context) {
+        useScene(SetState())
+        scenePrefs(context).edit().remove("current_project").apply()
+    }
+
+    internal fun deleteProject(context: Context, id: String) {
+        val projects = SceneProjectStore(context.filesDir)
+        projects.trash(id)
+        val list = projects.list()
+        if (state.value.currentProjectId == id) scenePrefs(context).edit().remove("current_project").apply()
+        mutable.update { it.copy(projects = list, currentProjectId = it.currentProjectId.takeUnless { current -> current == id }) }
+    }
+
+    private fun useScene(scene: SetState) = synchronized(historyLock) {
+        undoStack.clear()
+        redoStack.clear()
+        activeGesture = null
+        mutable.update { scene.sceneSnapshot().restore(it).copy(currentProjectId = scene.currentProjectId).historyFlags() }
+    }
+
+    internal fun setDeveloperCodeMode(context: Context, enabled: Boolean) {
+        scenePrefs(context).edit().putBoolean("developer_code", enabled).apply()
+        mutable.update { it.copy(developerCodeMode = enabled) }
+    }
+
+    fun style(value: Style) = sceneChange { it.copy(style = value) }
+    fun setCastImage(path: String?) = sceneChange { it.copy(castImagePath = path) }
+    internal fun selectBuiltInCast(style: Style) = sceneChange { it.copy(style = style, castImagePath = null) }
+    fun setCustomStylePrompt(text: String, gesture: Any? = null) = sceneChange(gesture) { it.copy(customStylePrompt = text) }
+    fun setAnchorShot(shotId: String?) = sceneChange { it.copy(anchorShotId = shotId) }
     internal fun restoreShotHistory(shots: List<Still>) = mutable.update { s ->
         s.copy(archivedShots = shots.sortedBy { it.number })
     }
@@ -171,7 +332,7 @@ object LensStageStore {
         applyBlueprint(scene.props, OfflineFilmSets.title(style), scene.style, scene.camera)
     }
 
-    fun applyBlueprint(props: List<Prop>, script: String, style: Style? = null, setup: CameraSetup? = null) = mutable.update { s ->
+    fun applyBlueprint(props: List<Prop>, script: String, style: Style? = null, setup: CameraSetup? = null) = sceneChange { s ->
         val start = s.nextPropId()
         val next = props.mapIndexed { i,p -> p.copy(id=start+i) }
         val camera = setup ?: CameraPreset.WIDE.setup(next)
@@ -183,10 +344,10 @@ object LensStageStore {
                 else updated.startConstruction(next.mapTo(mutableSetOf()) { it.id }, fullSet = true)
             }
     }
-    internal fun applyScenePatch(expected: SetState, patch: ScenePatch, refined: Pair<Int, Model.CodeMesh>? = null): Boolean {
-        while (true) {
-            val current = mutable.value
-            if (current.props !== expected.props || current.style != expected.style) return false
+    internal fun applyScenePatch(expected: SetState, patch: ScenePatch, refined: Pair<Int, Model.CodeMesh>? = null): Boolean = synchronized(historyLock) {
+        val baseline = mutable.value
+        if (baseline.props !== expected.props || baseline.style != expected.style || baseline.currentProjectId != expected.currentProjectId) return@synchronized false
+        commitSceneChange(null) { current ->
             val revision = refined?.takeIf { (id, model) -> current.props.any { it.id == id && it.model != model } }
             val next = patch.apply(current.props, revision)
             val oldById = current.props.associateBy(Prop::id)
@@ -203,8 +364,9 @@ object LensStageStore {
                 adjustment = animated.takeIf { it.isNotEmpty() }?.let(::SceneAdjustment)
             )
             if (revision != null && next.any { it.id == revision.first }) updated = updated.startConstruction(setOf(revision.first))
-            if (mutable.compareAndSet(current, updated)) return true
+            updated
         }
+        true
     }
 
     fun finishSceneAdjustment(expected: SceneAdjustment? = null) = mutable.update {
@@ -219,34 +381,34 @@ object LensStageStore {
     fun select(id: Int) = mutable.update { s ->
         if (s.selected != id && s.props.any { it.id == id }) s.copy(selected = id) else s
     }
-    fun edit(id: Int, change: (Prop) -> Prop) = mutable.update { s ->
-        if (s.props.none { it.id == id }) return@update s
+    fun edit(id: Int, gesture: Any? = null, change: (Prop) -> Prop) = sceneChange(gesture) { s ->
+        if (s.props.none { it.id == id }) return@sceneChange s
         s.copy(props = s.props.map { if (it.id == id) change(it) else it }, selected = id, adjustment = null)
     }
-    internal fun dragProp(id: Int, delta: V3) = edit(id) { moveStageProp(it, delta) }
-    fun scaleBy(id: Int, factor: Float) {
+    internal fun dragProp(id: Int, delta: V3, gesture: Any? = null) = edit(id, gesture) { moveStageProp(it, delta) }
+    fun scaleBy(id: Int, factor: Float, gesture: Any? = null) {
         if (!factor.isFinite() || factor <= 0f) return
-        edit(id) {
+        edit(id, gesture) {
             if (it.lamp != null) it else it.copy(scale = SliderMath.clampScale(it.scale * factor))
         }
     }
-    fun rotateYawBy(id: Int, deltaDegrees: Float) {
+    fun rotateYawBy(id: Int, deltaDegrees: Float, gesture: Any? = null) {
         if (!deltaDegrees.isFinite()) return
-        edit(id) {
+        edit(id, gesture) {
             it.copy(rotation = it.rotation.copy(y = SliderMath.normalizeYaw(it.rotation.y + deltaDegrees)))
         }
     }
     fun add(asset: Asset) = append { id -> stock(id, asset, V3(.24f, if (asset.family == Family.LIGHT) 2f else 0f, .65f)) }
     fun add(model: Model.Blueprint) = append { id -> Prop(id, model, V3(-1.32f,0f,.42f)) }
-    fun add(model: Model.CodeMesh) = mutable.update { s ->
+    fun add(model: Model.CodeMesh) = sceneChange { s ->
         val position = freePropPosition(model, s.props)
             ?: throw IllegalStateException("当前片场没有足够空位放置「${model.title}」")
         val prop = Prop(s.nextPropId(), model, position)
         s.copy(props = s.props + prop, selected = prop.id).startConstruction(setOf(prop.id))
     }
-    fun replaceModel(id: Int, model: Model.CodeMesh) = mutable.update { s ->
-        val original = s.props.firstOrNull { it.id == id } ?: return@update s
-        if (original.model == model) return@update s
+    fun replaceModel(id: Int, model: Model.CodeMesh) = sceneChange { s ->
+        val original = s.props.firstOrNull { it.id == id } ?: return@sceneChange s
+        if (original.model == model) return@sceneChange s
         s.copy(props = s.props.map { if (it.id == id) it.copy(model = model) else it }, selected = id)
             .startConstruction(setOf(id))
     }
@@ -266,7 +428,7 @@ object LensStageStore {
     fun buildSound(enabled: Boolean) = mutable.update { it.copy(buildSoundEnabled = enabled) }
     private fun SetState.nextPropId() = (props.maxOfOrNull { it.id } ?: 0) + 1
 
-    private fun append(make: (Int) -> Prop) = mutable.update { s ->
+    private fun append(make: (Int) -> Prop) = sceneChange { s ->
         val prop = make(s.nextPropId())
         s.copy(props = s.props + prop, selected = prop.id)
     }
@@ -307,9 +469,9 @@ object LensStageStore {
     fun setViewfinderVisible(visible: Boolean) = mutable.update { it.copy(viewfinderVisible = visible) }
     fun toggleAspectScope() = mutable.update { it.copy(aspectScope = !it.aspectScope) }
     fun setAspectScope(scope: Boolean) = mutable.update { it.copy(aspectScope = scope) }
-    fun deleteSelected() = mutable.update { s ->
+    fun deleteSelected() = sceneChange { s ->
         val index = s.props.indexOfFirst { it.id == s.selected }
-        if (index < 0) return@update s
+        if (index < 0) return@sceneChange s
         val next = s.props.filterNot { it.id == s.selected }
         val remainingBuild = s.construction?.ids.orEmpty() - s.selected
         s.copy(
@@ -319,12 +481,12 @@ object LensStageStore {
             adjustment = null
         )
     }
-    fun clearSet() = mutable.update {
+    fun clearSet() = sceneChange {
         it.copy(props = emptyList(), selected = NO_SELECTION, fullSet = true, script = "",
             camera = Camera(), focal = 24, shot = null, construction = null, adjustment = null)
     }
 
-    fun resetSet() = mutable.update { s ->
+    fun resetSet() = sceneChange { s ->
         s.copy(props = openingSet, selected = 2, fullSet = false, script = Style.RAIN.example, camera = Camera(), focal = 24, shot = null, construction = null, adjustment = null)
     }
 }

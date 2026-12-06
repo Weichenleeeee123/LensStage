@@ -9,6 +9,7 @@ class SpatialApplication : Application() {
         super.onCreate()
         com.lensstage.app.state.LensStageStore.restoreMediaConnection(this)
         com.lensstage.app.state.FilmProduction.restore(this)
+        com.lensstage.app.state.LensStageStore.restoreProjects(this)
         launch(::mainApp)
     }
 }
