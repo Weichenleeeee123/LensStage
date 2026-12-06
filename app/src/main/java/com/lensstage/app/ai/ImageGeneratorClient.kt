@@ -22,6 +22,7 @@ internal class ImageGeneratorClient(
         ctx: Context, settings: AiSettings, frame: Still,
         castOverridePath: String? = null, continuityRefPath: String? = null,
         builtInCastStyle: Style? = null,
+        outputId: String = frame.id,
     ): Still =
         withContext(Dispatchers.IO) {
             val unavailable = settings.mediaUnavailableReason
@@ -35,7 +36,7 @@ internal class ImageGeneratorClient(
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                     require(bounds.outWidth > 0 && bounds.outHeight > 0)
-                    val dest = File(frame.guide.parentFile, "still-${frame.id}.img")
+                    val dest = File(frame.guide.parentFile, "still-$outputId.img")
                     dest.writeBytes(bytes)
                     val source = if (useVertex) "Vertex AI · Gemini" else "在线生成"
                     frame.copy(image = dest.absolutePath, source = source)

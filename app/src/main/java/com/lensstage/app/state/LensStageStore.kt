@@ -35,16 +35,20 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val projects: List<SceneProjectInfo> = emptyList(),
                     val canUndo: Boolean = false, val canRedo: Boolean = false,
                     val developerCodeMode: Boolean = false, internal val sceneRevision: Long = 0L,
-                    val builtInCastStyle: Style? = null) {
+                    val builtInCastStyle: Style? = null,
+                    internal val boardSlotOffset: Int? = null) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     val hasCapturedShot: Boolean get() = board.any { it.image != null }
     internal fun boardSlot(number: Int): Int =
-        Math.floorMod(number - (archivedShots.lastOrNull()?.number ?: 0) - 1, 3)
+        Math.floorMod(number - (boardSlotOffset ?: archivedShots.maxOfOrNull { it.number } ?: 0) - 1, 3)
 
     val subject: Prop? get() = props.firstOrNull { it.id == selected }
     val miniatureDeck by lazy { tableDeck(props, fullSet) }
     val miniatureScale by lazy { tableScale(props, miniatureDeck) }
 }
+
+internal fun SetState.findShot(id: String): Still? =
+    board.firstOrNull { it.id == id } ?: archivedShots.firstOrNull { it.id == id }
 
 /** Claims each displayed shot once across the table and the full-scale stage. */
 internal class StoryboardReveals {
@@ -317,21 +321,80 @@ object LensStageStore {
     internal fun selectBuiltInCast(style: Style) = sceneChange { it.copy(builtInCastStyle = style, castImagePath = null) }
     fun setCustomStylePrompt(text: String) = sceneChange { it.copy(customStylePrompt = text) }
     fun setAnchorShot(shotId: String?) = sceneChange { it.copy(anchorShotId = shotId) }
-    internal fun restoreShotHistory(shots: List<Still>) = mutable.update { s ->
-        s.copy(archivedShots = shots.sortedBy { it.number })
+    internal fun restoreShotHistory(shots: List<Still>) = synchronized(historyLock) {
+        mutable.update { s -> s.copy(archivedShots = shots, boardSlotOffset = shots.maxOfOrNull { it.number } ?: 0) }
     }
 
-    fun publish(frame: Still) = mutable.update { s ->
-        if (s.archivedShots.any { it.id == frame.id }) {
-            return@update s.copy(archivedShots = s.archivedShots.map { if (it.id == frame.id) frame else it })
+    fun publish(frame: Still) = synchronized(historyLock) {
+        mutable.update { it.withShot(frame) }
+    }
+
+    private fun SetState.withShot(frame: Still): SetState {
+        if (archivedShots.any { it.id == frame.id }) {
+            return copy(archivedShots = archivedShots.map { if (it.id == frame.id) frame else it })
         }
-        val old = s.board.firstOrNull { it.id == frame.id }
+        val old = board.firstOrNull { it.id == frame.id }
         val arrived = old?.image == null && frame.image != null
-        s.copy(
-            board = (s.board.filterNot { it.id == frame.id } + frame).sortedBy { it.number },
-            shotArrivals = if (arrived) s.shotArrivals + (s.boardSlot(frame.number) to ShotArrival(frame.id, System.nanoTime()))
-                else s.shotArrivals
+        return copy(
+            board = if (old == null) board + frame else board.map { if (it.id == frame.id) frame else it },
+            shotArrivals = if (arrived) shotArrivals + (boardSlot(frame.number) to ShotArrival(frame.id, System.nanoTime()))
+                else shotArrivals
         )
+    }
+
+    internal fun updateExistingShot(id: String, persist: Boolean = true, change: (Still) -> Still): Boolean =
+        synchronized(historyLock) {
+            val current = mutable.value.findShot(id) ?: return@synchronized false
+            val updated = change(current)
+            if (current != updated) {
+                if (persist) FilmProduction.save(updated)
+                mutable.update { it.withShot(updated) }
+            }
+            true
+        }
+
+    fun toggleStar(id: String) {
+        updateExistingShot(id) { it.copy(starred = !it.starred) }
+    }
+
+    fun updateShotActionPrompt(id: String, actionPrompt: String) {
+        updateExistingShot(id) { it.copy(actionPrompt = actionPrompt) }
+    }
+
+    fun jumpToShotCamera(frame: Still) {
+        mutable.update { it.copy(camera = frame.camera, focal = frame.focal, aspectScope = frame.aspectScope, shot = null) }
+    }
+
+    fun reorderShot(id: String, delta: Int) = synchronized(historyLock) {
+        val snapshot = mutable.value
+        val index = snapshot.board.indexOfFirst { it.id == id }
+        if (index < 0) return@synchronized
+        val target = (index.toLong() + delta).coerceIn(0, snapshot.board.lastIndex.toLong()).toInt()
+        if (index == target) return@synchronized
+        val ordered = snapshot.board.toMutableList()
+        ordered.add(target, ordered.removeAt(index))
+        FilmProduction.saveShotOrder(snapshot.archivedShots + ordered)
+        mutable.update { it.copy(board = ordered) }
+    }
+
+    fun deleteShot(id: String, ctx: Context? = null) = synchronized(historyLock) {
+        val frame = mutable.value.findShot(id) ?: return@synchronized
+        FilmProduction.deleteShotFiles(ctx, frame)
+        mutable.update { snapshot ->
+            snapshot.copy(
+                board = snapshot.board.filterNot { it.id == id },
+                archivedShots = snapshot.archivedShots.filterNot { it.id == id },
+                anchorShotId = snapshot.anchorShotId.takeUnless { it == id },
+                shotArrivals = snapshot.shotArrivals.filterValues { it.id != id }
+            )
+        }
+        for (stack in listOf(undoStack, redoStack)) {
+            for (index in stack.indices) {
+                val snapshot = stack[index]
+                if (snapshot.anchorShotId == id) stack[index] = snapshot.copy(anchorShotId = null)
+            }
+        }
+        FilmProduction.clearVideoWork(id)
     }
     internal fun pickInspiration(style: Style, expected: SetState? = null): Boolean {
         val scene = OfflineFilmSets.build(style)

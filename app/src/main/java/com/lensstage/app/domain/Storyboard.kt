@@ -20,7 +20,17 @@ enum class Style(val folder: String,val label: String,val direction: String,val 
 data class Still(val id: String,val number: Int,val focal: Int,val style: Style,val script: String,
                  val camera: Camera,val prompt: String,val guide: File,val millis: Double,
                  val image: String? = null,val source: String = "生成中",val motion: MotionClip? = null,
-                 val aspectScope: Boolean = false,val videoPath: String? = null,val videoSource: String? = null)
+                 val aspectScope: Boolean = false,val videoPath: String? = null,val videoSource: String? = null,
+                 val starred: Boolean = false,val actionPrompt: String = "",
+                 val castImagePath: String? = null,val anchorImagePath: String? = null)
+
+internal fun Still.videoPrompts(props: List<Prop>): Pair<String, String> {
+    val (zh, en) = motion?.analysis?.let { it.promptZh to it.promptEn }
+        ?: MotionTranslator.staticPrompts(camera, focal, style, script, props, aspectScope)
+    val action = actionPrompt.trim()
+    if (action.isEmpty()) return zh to en
+    return "$zh\n演员表演与动作：$action" to "$en\nActor performance and action: $action"
+}
 
 fun filmPrompt(
     props: List<Prop>,

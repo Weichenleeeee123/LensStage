@@ -2,9 +2,9 @@ package com.lensstage.app.ai
 
 import android.content.Context
 import android.util.Log
-import com.lensstage.app.domain.MotionTranslator
 import com.lensstage.app.domain.Prop
 import com.lensstage.app.domain.Still
+import com.lensstage.app.domain.videoPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
 data class VideoResult(val videoPath: String?, val source: String)
 
@@ -43,10 +44,7 @@ internal class VideoGeneratorClient(
             val result = withTimeoutOrNull(if (useVertex) vertexTimeoutMs else timeoutMs) {
                 val first = readFrameBytes(ctx, frame.image, frame.guide)
                 val last = frame.motion?.let { readFrameBytes(ctx, it.endImage, it.endGuide) }
-                val prompts = frame.motion?.analysis?.let { it.promptZh to it.promptEn }
-                    ?: MotionTranslator.staticPrompts(
-                        frame.camera, frame.focal, frame.style, frame.script, props, frame.aspectScope
-                    )
+                val prompts = frame.videoPrompts(props)
                 val bytes = if (useVertex) {
                     vertex.video(settings.vertex, prompts.second, first, last, pollIntervalMs, settings.activeVertexProxy, onProgress)
                 } else {
@@ -54,8 +52,9 @@ internal class VideoGeneratorClient(
                 }
                 require(bytes.isNotEmpty())
                 val dir = frame.guide.parentFile ?: File(ctx.filesDir, "storyboard").also { it.mkdirs() }
-                val temp = File(dir, "video-${frame.id}.pending")
-                val dest = File(dir, "video-${frame.id}.mp4")
+                val name = "video-${frame.id}.${UUID.randomUUID()}"
+                val temp = File(dir, "$name.pending")
+                val dest = File(dir, "$name.mp4")
                 temp.writeBytes(bytes)
                 check(temp.renameTo(dest))
                 Log.i("LensStageVideo", "Generated shot=${frame.number} bytes=${bytes.size}")
