@@ -6,10 +6,15 @@ import com.lensstage.app.domain.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 data class ExportResult(
     val packId: String,
@@ -17,6 +22,17 @@ data class ExportResult(
     val files: List<String>,
     val promptText: String,
     val displayPath: String
+)
+
+data class ExportShotSummary(val number: Int, val focal: Int, val aspect: String, val motion: String)
+
+data class SceneExportResult(
+    val directory: File,
+    val zip: File,
+    val manifest: File,
+    val promptText: String,
+    val title: String,
+    val shots: List<ExportShotSummary>,
 )
 
 /** Packages white-model guides, generated stills, 10Hz camera trajectory JSON and Jimeng/Kling prompts. */
@@ -28,6 +44,7 @@ object StoryboardExporter {
         exportedAtIso: String
     ): String {
         val motion = frame.motion
+        val (zh, en) = frame.videoPrompts(props)
         val lamps = JSONArray()
         for (prop in props) {
             val lamp = prop.lamp ?: continue
@@ -80,6 +97,7 @@ object StoryboardExporter {
             .put("startCamera", camJson(frame.camera))
             .put("sampleRateHz", if (motion != null) 10 else 0)
             .put("durationSeconds", round2(motion?.analysis?.durationSeconds ?: 0f))
+        if (frame.actionPrompt.isNotBlank()) root.put("actionPrompt", frame.actionPrompt)
 
         if (motion != null) {
             val a = motion.analysis
@@ -98,13 +116,10 @@ object StoryboardExporter {
                     .put("deltaYawDegrees", round2(a.deltaYawDegrees))
                     .put("deltaPitchDegrees", round2(a.deltaPitchDegrees))
                     .put("pathLengthMeters", round3(a.pathLengthMeters))
-                    .put("promptZh", a.promptZh)
-                    .put("promptEn", a.promptEn)
+                    .put("promptZh", zh)
+                    .put("promptEn", en)
             )
         } else {
-            val (zh, en) = MotionTranslator.staticPrompts(
-                frame.camera, frame.focal, frame.style, frame.script, props, frame.aspectScope
-            )
             root.put(
                 "kinematics",
                 JSONObject()
@@ -127,11 +142,7 @@ object StoryboardExporter {
         files: List<String> = emptyList()
     ): String {
         val motion = frame.motion
-        val (zhPrompt, enPrompt) = if (motion != null) {
-            motion.analysis.promptZh to motion.analysis.promptEn
-        } else {
-            MotionTranslator.staticPrompts(frame.camera, frame.focal, frame.style, frame.script, props, frame.aspectScope)
-        }
+        val (zhPrompt, enPrompt) = frame.videoPrompts(props)
         val summary = motion?.analysis?.let {
             "${it.summaryZh} (${it.summaryEn}) | ${String.format(Locale.ROOT, "%.1fs", it.durationSeconds)} | ${it.sampleCount} samples @ 10Hz"
         } ?: "${MotionType.STATIC.zh} (${MotionType.STATIC.en})"
@@ -143,6 +154,7 @@ object StoryboardExporter {
             appendLine("焦段参数: ${frame.focal} mm (vFOV ${String.format(Locale.ROOT, "%.2f", verticalFov(frame.focal))}°)")
             appendLine("画幅比例: ${if (frame.aspectScope) "2.39:1 宽银幕" else "16:9"}")
             appendLine("运镜解析: $summary")
+            if (frame.actionPrompt.isNotBlank()) appendLine("单镜表演词: ${frame.actionPrompt}")
             if (files.isNotEmpty()) {
                 appendLine("导出文件: ${files.joinToString(", ")}")
             }
@@ -159,19 +171,99 @@ object StoryboardExporter {
     }
 
     fun export(ctx: Context, frame: Still, props: List<Prop>): ExportResult {
-        val base = ctx.getExternalFilesDir("exports") ?: File(ctx.filesDir, "exports")
-        base.mkdirs()
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
-        val shortId = frame.id.filter { it.isLetterOrDigit() }.take(6).ifEmpty { "shot" }
-        val packId = String.format(Locale.ROOT, "shot%02d_%s_%s", frame.number, shortId, stamp)
-        val dir = File(base, packId).apply { mkdirs() }
+        val base = exportDirectory(ctx)
+        val now = Date()
+        val dir = createPackDirectory(base, "${shotFolder(frame.number, frame.id)}_${timestamp(now)}")
+        val result = writeShotPack(dir, frame, props, isoTimestamp(now)) { ctx.assets.open(it).use { stream -> stream.readBytes() } }
+        Log.i("LensStageExport", "Exported pack=${result.packId} dir=${dir.absolutePath} files=${result.files.size}")
+        return result
+    }
 
+    fun exportScenePack(ctx: Context, scene: SetState): SceneExportResult =
+        exportScenePack(exportDirectory(ctx), scene) { ctx.assets.open(it).use { stream -> stream.readBytes() } }
+
+    internal fun exportScenePack(
+        base: File,
+        scene: SetState,
+        readAsset: (String) -> ByteArray? = { null },
+    ): SceneExportResult {
+        require(scene.board.isNotEmpty())
+        val now = Date()
+        val dir = createPackDirectory(base, "scene_${timestamp(now)}")
+        val title = scene.projects.firstOrNull { it.projectId == scene.currentProjectId }?.name
+            ?: scene.script.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "未命名场次" }
+        val exportedAt = isoTimestamp(now)
+        val files = mutableListOf<String>()
+        val shots = JSONArray()
+        val summaries = mutableListOf<ExportShotSummary>()
+        val rows = StringBuilder()
+        val prompts = StringBuilder().appendLine("# $title · 分镜提示词")
+        for ((index, shot) in scene.board.withIndex()) {
+            val folder = shotFolder(index + 1, shot.id)
+            val shotPack = writeShotPack(File(dir, folder), shot, scene.props, exportedAt, readAsset)
+            val media = shotPack.files.associateBy { it.substringBeforeLast('.') }
+            val summary = summary(shot)
+            val (zh, en) = shot.videoPrompts(scene.props)
+            val shotLabel = String.format(Locale.ROOT, "镜头 %02d", shot.number)
+            summaries += summary
+            files += shotPack.files.map { "$folder/$it" }
+            prompts.appendLine()
+                .appendLine("## $shotLabel · ${summary.focal} mm · ${summary.aspect}")
+                .appendLine()
+                .appendLine(summary.motion)
+                .appendLine("单镜表演词 · ${shot.actionPrompt.ifBlank { "—" }}")
+                .appendLine()
+                .appendLine("### 中文").appendLine().appendLine(zh).appendLine()
+                .appendLine("### English").appendLine().appendLine(en)
+            shots.put(JSONObject()
+                .put("sequence", index + 1)
+                .put("number", shot.number)
+                .put("id", shot.id)
+                .put("directory", folder)
+                .put("focalMm", summary.focal)
+                .put("aspectRatio", summary.aspect)
+                .put("style", shot.style.name)
+                .put("motion", summary.motion)
+                .put("actionPrompt", shot.actionPrompt)
+                .put("starred", shot.starred)
+                .put("files", JSONArray(shotPack.files)))
+            rows.appendLine(shotRow(folder, shotLabel, summary, shot.actionPrompt, media))
+        }
+        val promptText = prompts.toString()
+        File(dir, "storyboard_prompts.md").writeText(promptText)
+        File(dir, "storyboard_sheet.html").writeText(sceneSheet(title, scene.board.size, rows.toString()))
+        val manifest = File(dir, "scene_manifest.json").apply {
+            writeText(JSONObject().put("packId", dir.name).put("exportedAt", exportedAt)
+                .put("sceneId", scene.currentProjectId ?: JSONObject.NULL)
+                .put("title", title).put("script", scene.script).put("shotCount", shots.length())
+                .put("shots", shots).toString(2))
+        }
+        files += listOf("storyboard_prompts.md", "storyboard_sheet.html", manifest.name)
+        return SceneExportResult(dir, zipPack(dir, files), manifest, promptText, title, summaries)
+    }
+
+    internal fun zipShot(pack: ExportResult): File = zipPack(pack.directory, pack.files)
+
+    internal fun summary(frame: Still) = ExportShotSummary(
+        frame.number, frame.focal, if (frame.aspectScope) "2.39:1" else "16:9",
+        frame.motion?.analysis?.let { "${it.summaryZh} · ${String.format(Locale.ROOT, "%.1fs", it.durationSeconds)}" }
+            ?: MotionType.STATIC.zh
+    )
+
+    private fun writeShotPack(
+        dir: File,
+        frame: Still,
+        props: List<Prop>,
+        exportedAt: String,
+        readAsset: (String) -> ByteArray?,
+    ): ExportResult {
+        check(dir.isDirectory || dir.mkdirs())
         val files = mutableListOf<String>()
         if (frame.guide.isFile) {
             frame.guide.copyTo(File(dir, "first_frame_guide.png"), overwrite = true)
             files.add("first_frame_guide.png")
         }
-        readImageBytes(ctx, frame.image)?.let { bytes ->
+        readImageBytes(frame.image, readAsset)?.let { bytes ->
             val name = "first_frame_still.${detectExtension(bytes)}"
             File(dir, name).writeBytes(bytes)
             files.add(name)
@@ -182,7 +274,7 @@ object StoryboardExporter {
                 m.endGuide.copyTo(File(dir, "last_frame_guide.png"), overwrite = true)
                 files.add("last_frame_guide.png")
             }
-            readImageBytes(ctx, m.endImage)?.let { bytes ->
+            readImageBytes(m.endImage, readAsset)?.let { bytes ->
                 val name = "last_frame_still.${detectExtension(bytes)}"
                 File(dir, name).writeBytes(bytes)
                 files.add(name)
@@ -197,10 +289,7 @@ object StoryboardExporter {
             }
         }
 
-        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        val motionJson = buildMotionJson(frame, props, packId, isoFmt.format(Date()))
+        val motionJson = buildMotionJson(frame, props, dir.name, exportedAt)
         File(dir, "camera_motion.json").writeText(motionJson, Charsets.UTF_8)
         files.add("camera_motion.json")
 
@@ -208,9 +297,8 @@ object StoryboardExporter {
         File(dir, "jimeng_kling_prompt.txt").writeText(promptText, Charsets.UTF_8)
         files.add("jimeng_kling_prompt.txt")
 
-        Log.i("LensStageExport", "Exported pack=$packId dir=${dir.absolutePath} files=${files.size}")
         return ExportResult(
-            packId = packId,
+            packId = dir.name,
             directory = dir,
             files = files,
             promptText = promptText,
@@ -218,16 +306,102 @@ object StoryboardExporter {
         )
     }
 
-    private fun readImageBytes(ctx: Context, ref: String?): ByteArray? {
+    private fun exportDirectory(ctx: Context): File = ctx.getExternalFilesDir("exports") ?: File(ctx.filesDir, "exports")
+
+    private fun createPackDirectory(base: File, name: String): File {
+        check(base.isDirectory || base.mkdirs())
+        val preferred = File(base, name)
+        if (preferred.mkdir()) return preferred
+        return File(base, "${name}_${UUID.randomUUID().toString().take(8)}").also { check(it.mkdir()) }
+    }
+
+    private fun shotFolder(sequence: Int, id: String): String {
+        val shortId = id.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }.take(6).ifEmpty { "shot" }
+        return String.format(Locale.ROOT, "shot%02d_%s", sequence, shortId)
+    }
+
+    private fun timestamp(now: Date): String = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(now)
+
+    private fun isoTimestamp(now: Date): String =
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(now)
+
+    private fun zipPack(directory: File, files: List<String>): File {
+        val archive = File(directory.parentFile, "${directory.name}.zip")
+        val pending = File(directory.parentFile, "${directory.name}.zip.pending")
+        ZipOutputStream(pending.outputStream().buffered()).use { zip ->
+            for (relative in files) {
+                zip.putNextEntry(ZipEntry(relative))
+                File(directory, relative).inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+        Files.move(pending.toPath(), archive.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        return archive
+    }
+
+    private fun readImageBytes(ref: String?, readAsset: (String) -> ByteArray?): ByteArray? {
         if (ref.isNullOrBlank()) return null
         return runCatching {
             if (ref.startsWith("asset:")) {
-                ctx.assets.open(ref.removePrefix("asset:")).use { it.readBytes() }
+                readAsset(ref.removePrefix("asset:"))
             } else {
                 File(ref).takeIf { it.isFile }?.readBytes()
             }
         }.getOrNull()
     }
+
+    private fun shotRow(
+        folder: String, label: String, shot: ExportShotSummary, action: String, media: Map<String, String>,
+    ): String {
+        val first = media["first_frame_still"] ?: media["first_frame_guide"]
+        val last = media["last_frame_still"] ?: media["last_frame_guide"]
+        val video = media["cinema_clip"]
+        return buildString {
+            append("<tr><th scope=\"row\">$label</th><td class=\"preview\">")
+            if (video != null) {
+                val poster = first?.let { " poster=\"$folder/$it\"" }.orEmpty()
+                append("<video controls preload=\"metadata\" src=\"$folder/$video\"$poster aria-label=\"$label 成片\"></video>")
+            } else if (first != null) append("<img loading=\"lazy\" src=\"$folder/$first\" alt=\"$label 首帧\">")
+            if (last != null) append("<img loading=\"lazy\" src=\"$folder/$last\" alt=\"$label 尾帧\">")
+            if (first == null && last == null && video == null) append("—")
+            append("</td><td>${shot.focal} mm<br>${shot.aspect}</td><td>${htmlEscape(shot.motion)}</td>")
+            append("<td>${htmlEscape(action.ifBlank { "—" })}</td>")
+            append("<td><a href=\"$folder/jimeng_kling_prompt.txt\">提示词</a><br>")
+            append("<a href=\"$folder/camera_motion.json\">运镜</a></td></tr>")
+        }
+    }
+
+    private fun sceneSheet(title: String, shotCount: Int, rows: String): String = """
+        <!doctype html>
+        <html lang="zh-CN">
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>${htmlEscape(title)} · LensStage 分镜表</title>
+        <style>
+        :root { color-scheme: dark; background: #101012; color: #f5f5f7; font: 16px/1.55 "Trebuchet MS", sans-serif; }
+        body { margin: 0; } main { max-width: 1160px; margin: auto; padding: clamp(20px,5vw,64px); }
+        header { border-top: 5px solid #f5f5f7; padding-top: 24px; }
+        h1 { font-size: clamp(30px,5vw,54px); line-height: 1.12; margin: 0 0 12px; }
+        p { color: #bcbcc2; } a { color: inherit; text-underline-offset: 3px; }
+        .sheet { overflow-x: auto; margin-top: 30px; }
+        table { border-collapse: collapse; width: 100%; text-align: left; }
+        th, td { border-bottom: 1px solid #3f3f45; padding: 12px; vertical-align: top; overflow-wrap: anywhere; }
+        thead { background: #232326; } tbody th, td:nth-child(3) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .preview { width: clamp(160px,32vw,350px); } img, video { display: block; width: 100%; min-width: 140px; background: #080809; }
+        .preview :nth-child(2) { margin-top: 7px; }
+        </style>
+        <main>
+        <header><h1>${htmlEscape(title)}</h1>
+        <p>LensStage 分镜表 · $shotCount 镜 · <a href="storyboard_prompts.md">全部提示词</a></p></header>
+        <div class="sheet"><table>
+        <thead><tr><th>镜头</th><th>画面</th><th>焦段与画幅</th><th>运镜</th><th>单镜表演词</th><th>附件</th></tr></thead>
+        <tbody>$rows</tbody>
+        </table></div>
+        </main>
+        </html>
+    """.trimIndent()
 
     private fun detectExtension(bytes: ByteArray): String {
         val isPng = bytes.size >= 4 &&
@@ -246,3 +420,6 @@ object StoryboardExporter {
     private fun round2(v: Float) = (kotlin.math.round(v * 100.0) / 100.0)
     private fun round3(v: Float) = (kotlin.math.round(v * 1000.0) / 1000.0)
 }
+
+internal fun htmlEscape(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;")
+    .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")

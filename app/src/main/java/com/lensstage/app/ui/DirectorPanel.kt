@@ -154,7 +154,12 @@ fun DirectorPanel() {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var projectsOpen by rememberSaveable { mutableStateOf(false) }
     var animatic by remember { mutableStateOf(false) }
+    val export = rememberStoryboardExport()
 
+    export.pack?.let {
+        StoryboardExportSheet(it, close = export::close)
+        return
+    }
     if (animatic) {
         AnimaticPlayer(state.board, close = { animatic = false })
         return
@@ -219,7 +224,7 @@ fun DirectorPanel() {
 
         AiDirectorPanel(visible = !settingsOpen && !projectsOpen && tab == DeskTab.AI)
         if (projectsOpen) {
-            ProjectPanel(state, openAnimatic = { animatic = true }) { projectsOpen = false }
+            ProjectPanel(state, export, openAnimatic = { animatic = true }) { projectsOpen = false }
         } else if (settingsOpen) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsPanel { settingsOpen = false }
@@ -231,7 +236,12 @@ fun DirectorPanel() {
 }
 
 @Composable
-private fun ProjectPanel(state: SetState, openAnimatic: () -> Unit, close: () -> Unit) {
+private fun ProjectPanel(
+    state: SetState,
+    export: StoryboardExportControls,
+    openAnimatic: () -> Unit,
+    close: () -> Unit,
+) {
     val store = LensStageStore
     val context = LocalContext.current
     val navigator = LocalSpatialNavigator.current
@@ -308,7 +318,14 @@ private fun ProjectPanel(state: SetState, openAnimatic: () -> Unit, close: () ->
         }
         Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("分镜与连续性", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            if (state.board.isNotEmpty()) Control("连播预演", fontSize = 15.sp, onClick = openAnimatic)
+            if (state.board.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Control("连播预演", fontSize = 15.sp, onClick = openAnimatic)
+                    Control(if (export.busy) "导出中…" else "整场导出 / 传电脑", chosen = true,
+                        enabled = !export.busy, fontSize = 15.sp) { export.scene(state) }
+                }
+                if (export.problem) StatusPill("制片包导出失败")
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Control("历史分镜", enabled = state.archivedShots.isNotEmpty() && !busy, fontSize = 16.sp) {
                     val slots = state.archivedShots.map { state.boardSlot(it.number) }.distinct().sorted()

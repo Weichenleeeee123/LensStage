@@ -39,14 +39,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.LensStageStore
-import com.lensstage.app.state.StoryboardExporter
 import com.lensstage.app.state.generatedReferencePath
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.graphics.SpatialHoverStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -175,7 +173,7 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
         if (slot == null) state.board else (state.archivedShots + state.board).filter { state.boardSlot(it.number) == slot }
     }
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val export = rememberStoryboardExport()
     val newest = frames.maxByOrNull { it.number }
     var selectedId by remember(slot, newest?.id) { mutableStateOf(newest?.id) }
     val index = frames.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: frames.lastIndex
@@ -185,7 +183,6 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
     var showPrompt by remember(frame?.id) { mutableStateOf(false) }
     var confirmDelete by remember(frame?.id) { mutableStateOf(false) }
     var animatic by remember { mutableStateOf(false) }
-    var exporting by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
 
     LaunchedEffect(confirmDelete) {
@@ -216,6 +213,10 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
         pulseTarget = 0f
     }
 
+    export.pack?.let {
+        StoryboardExportSheet(it, close = export::close)
+        return
+    }
     if (animatic) {
         AnimaticPlayer(state.board, close = { animatic = false })
         return
@@ -372,6 +373,8 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
             }
             if (notice.isNotBlank()) {
                 StatusPill(notice, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp))
+            } else if (export.problem) {
+                StatusPill("制片包导出失败", modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp))
             }
         }
 
@@ -388,24 +391,16 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                     fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (state.board.isNotEmpty()) Control("连播预演", fontSize = 15.sp) { animatic = true }
-                Control(if (exporting) "导出中…" else "导出制片包", chosen = true, enabled = !exporting,
-                fontSize = 16.sp, hapticType = HapticStrong) {
-                exporting = true
-                val props = state.props
-                scope.launch {
-                    try {
-                        val result = withContext(Dispatchers.IO) { StoryboardExporter.export(ctx, frame, props) }
-                        notice = "已导出 ${result.files.size} 个文件"
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        notice = "制片包导出失败"
-                    } finally {
-                        exporting = false
+                if (state.board.isNotEmpty()) {
+                    Control("连播预演", fontSize = 14.sp, horizontalPadding = 8.dp) { animatic = true }
+                    Control("整场导出 / 传电脑", fontSize = 14.sp, enabled = !export.busy, horizontalPadding = 8.dp) {
+                        export.scene(state)
                     }
                 }
-            }
+                Control(if (export.busy) "导出中…" else "导出制片包", chosen = true, enabled = !export.busy,
+                    fontSize = 14.sp, hapticType = HapticStrong, horizontalPadding = 8.dp) {
+                    export.shot(frame, state.props)
+                }
             }
         }
     }
