@@ -29,7 +29,8 @@ internal class SceneProjectStore(filesDir: File) {
             .put("style", state.style.name).put("script", state.script).put("customStylePrompt", state.customStylePrompt)
             .put("castImagePath", state.castImagePath).put("anchorShotId", state.anchorShotId)
             .put("builtInCastStyle", state.builtInCastStyle?.name)
-            .put("camera", JSONObject().put("position", vector(state.camera.position)).put("yaw", state.camera.yaw).put("pitch", state.camera.pitch))
+            .put("camera", JSONObject().put("position", vector(state.camera.position)).put("yaw", state.camera.yaw)
+                .put("pitch", state.camera.pitch).put("roll", state.camera.roll))
             .put("focal", state.focal).put("aspectScope", state.aspectScope).put("fullSet", state.fullSet)
             .put("selected", state.selected).put("props", JSONArray(state.props.map(::encodeProp)))
         write(id, doc)
@@ -49,7 +50,8 @@ internal class SceneProjectStore(filesDir: File) {
             customStylePrompt = doc.optString("customStylePrompt"), castImagePath = doc.textOrNull("castImagePath"),
             anchorShotId = doc.textOrNull("anchorShotId"),
             builtInCastStyle = doc.textOrNull("builtInCastStyle")?.let(Style::valueOf),
-            camera = Camera(camera.getJSONArray("position").vector(), camera.float("yaw"), camera.float("pitch")),
+            camera = Camera(camera.getJSONArray("position").vector(), camera.float("yaw"), camera.float("pitch"),
+                camera.optDouble("roll", 0.0).toFloat()),
             focal = doc.getInt("focal"), aspectScope = doc.getBoolean("aspectScope"), fullSet = doc.getBoolean("fullSet"),
             selected = doc.optInt("selected", -1), props = List(props.length()) { decodeProp(props.getJSONObject(it)) },
         )

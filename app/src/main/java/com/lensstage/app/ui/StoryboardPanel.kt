@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +26,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -40,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.generatedReferencePath
+import com.lensstage.app.domain.SCOPE_ASPECT
+import com.lensstage.app.domain.scopeBarPixels
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.graphics.SpatialHoverStyle
@@ -52,6 +57,26 @@ import kotlin.math.roundToInt
 
 private enum class BoardMode(val title: String) {
     STILL("电影剧照"), COMPARE("白模对比"), VIDEO("动态视频"),
+}
+
+private const val BOARD_FRAME_ASPECT = 16f / 9f
+private const val SCOPE_FRACTION = BOARD_FRAME_ASPECT / SCOPE_ASPECT
+
+@Composable
+private fun BoxScope.ScopeMatte() {
+    Canvas(Modifier.matchParentSize()) {
+        val height = scopeBarPixels(size.width.roundToInt(), size.height.roundToInt()).toFloat()
+        drawRect(Color.Black, size = Size(size.width, height))
+        drawRect(Color.Black, topLeft = Offset(0f, size.height - height), size = Size(size.width, height))
+    }
+}
+
+@Composable
+private fun BoxScope.BoardStill(bitmap: Bitmap, aspectScope: Boolean, alpha: Float = 1f) {
+    // Native widescreen frames occupy the aperture. A 16:9 frame retains its baked guide alignment.
+    val nativeScope = aspectScope && bitmap.width.toFloat() / bitmap.height > 2.2f
+    val frame = Modifier.align(Alignment.Center).fillMaxWidth().fillMaxHeight(if (nativeScope) SCOPE_FRACTION else 1f)
+    Image(bitmap.asImageBitmap(), "电影剧照", frame.alpha(alpha), contentScale = ContentScale.FillBounds)
 }
 
 internal suspend fun decodeBoundedBitmap(ctx: Context, path: String?, maxDim: Int = 1280): Bitmap? {
@@ -76,6 +101,7 @@ private fun CompareSplitView(
     guideBitmap: Bitmap?,
     stillBitmap: Bitmap?,
     styleLabel: String,
+    aspectScope: Boolean,
     modifier: Modifier = Modifier
 ) {
     var split by remember { mutableFloatStateOf(0.5f) }
@@ -85,7 +111,7 @@ private fun CompareSplitView(
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
             Modifier.fillMaxHeight()
-                .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                .aspectRatio(BOARD_FRAME_ASPECT, matchHeightConstraintsFirst = true)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color(0xFF070709))
                 .onSizeChanged { boxWidthPx = it.width.toFloat().coerceAtLeast(1f) }
@@ -101,14 +127,7 @@ private fun CompareSplitView(
                     }
                 }
         ) {
-            stillBitmap?.let { bmp ->
-                Image(
-                    bmp.asImageBitmap(),
-                    "电影剧照",
-                    Modifier.fillMaxSize(),
-                    contentScale = ContentScale.FillBounds
-                )
-            }
+            stillBitmap?.let { BoardStill(it, aspectScope) }
             guideBitmap?.let { bmp ->
                 Image(
                     bmp.asImageBitmap(),
@@ -122,9 +141,11 @@ private fun CompareSplitView(
                 )
             }
 
+            if (aspectScope) ScopeMatte()
             Box(
-                Modifier.offset { IntOffset((boxWidthPx * split - with(density) { 1.25.dp.toPx() }).roundToInt(), 0) }
-                    .fillMaxHeight()
+                Modifier.align(Alignment.CenterStart)
+                    .offset { IntOffset((boxWidthPx * split - with(density) { 1.25.dp.toPx() }).roundToInt(), 0) }
+                    .fillMaxHeight(if (aspectScope) SCOPE_FRACTION else 1f)
                     .width(2.5.dp)
                     .background(GlassMint)
             )
@@ -358,11 +379,20 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                 val guide by produceState<Bitmap?>(null, guidePath) { value = decodeBoundedBitmap(ctx, guidePath) }
                 val still by produceState<Bitmap?>(null, stillPath) { value = decodeBoundedBitmap(ctx, stillPath) }
                 if (mode == BoardMode.COMPARE && still != null) {
-                    CompareSplitView(guide, still, frame.style.label, Modifier.fillMaxSize())
+                    CompareSplitView(guide, still, frame.style.label, frame.aspectScope, Modifier.fillMaxSize())
                 } else {
                     val blend by animateFloatAsState(if (still == null) 0f else 1f, tween(300), label = "still-reveal")
-                    guide?.let { Image(it.asImageBitmap(), "白模构图", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                    still?.let { Image(it.asImageBitmap(), "电影剧照", Modifier.fillMaxSize().alpha(blend), contentScale = ContentScale.Fit) }
+                    if (frame.aspectScope) {
+                        Box(Modifier.fillMaxHeight().aspectRatio(BOARD_FRAME_ASPECT, matchHeightConstraintsFirst = true)
+                            .clip(RoundedCornerShape(10.dp)).background(Color.Black)) {
+                            guide?.let { Image(it.asImageBitmap(), "白模构图", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+                            still?.let { BoardStill(it, aspectScope = true, alpha = blend) }
+                            ScopeMatte()
+                        }
+                    } else {
+                        guide?.let { Image(it.asImageBitmap(), "白模构图", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                        still?.let { Image(it.asImageBitmap(), "电影剧照", Modifier.fillMaxSize().alpha(blend), contentScale = ContentScale.Fit) }
+                    }
                     if (still == null) {
                         val caption = if (pending) "白模构图 · 正在生成电影剧照…" else "白模构图 · $source"
                         StatusPill(caption, pulsing = pending, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp))

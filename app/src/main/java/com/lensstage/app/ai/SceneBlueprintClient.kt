@@ -186,7 +186,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
 示例：
 {"style":"RAIN","stage_shell":{"type":"courtyard","palette":"rain","options":{"corridor_height":2.2,"lanterns":true,"bridge":true}},"hero":{"title":"双层飞檐古亭","brief":"八角台基、双层飞檐、朱红立柱与红灯笼，宽约 3.2m","position":[0,0,-1.8],"yaw":0,"max_width":4.2,"max_depth":4.2},"props":[{"asset":"STANDOFF","position":[-1.4,0,1.4],"rotation":[0,28,0],"scale":1},{"asset":"GLANCE","position":[1.5,0,1.4]},{"asset":"STREETLAMP","position":[-3,0,3]}],"lights":[{"asset":"AMBER","position":[-3.4,4.2,3.2],"rotation":[-28,-32,0],"gel":"WARM","intensity":22000},{"asset":"CYAN","position":[3.6,3.8,-1.8],"rotation":[-24,130,0],"gel":"COOL","intensity":16000}],"camera_preset":{"position":[0,2,6.9],"target":[0,1.4,-1.8],"focal":24}}
 stage_shell.type 是 courtyard、street、terrace、interior、plaza 之一。courtyard 可用 rain/warm/jade，options 有 corridor_height、lanterns、bridge。street 可用 cyber/rain/warm，options 有 street_width（5.5..8）、skybridge、neon。terrace 有 steps、rail_lamps。interior 有 arches。plaza 有 columns（4..10）。style 是 RAIN、NEON、SUN 之一。骨架自动提供左右空间和后景。
-X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.8] 附近，留出前向视线。props 只用已有素材，比如 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STREETLAMP、TABLE。lights 用 AMBER、CYAN、SOFT，y ∈ [2.5,5.5]，旋转单位为度，依次为俯仰、偏航、横滚。focal 为 24/50/85。"""
+X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.8] 附近，留出前向视线。props 只用已有素材，比如 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STREETLAMP、TABLE。lights 用 AMBER、CYAN、SOFT，y ∈ [2.5,5.5]，旋转单位为度，依次为俯仰、偏航、横滚。focal 为 24/35/50/85。"""
 
     private suspend fun assemble(
         plan: JSONObject,
@@ -252,7 +252,7 @@ X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.
         }
         val initial = V3(0f, 2.08f, 7.9f)
         val start = runCatching { hint.vector("position", initial) }.getOrDefault(initial)
-        val focal = hint.optInt("focal", 24).takeIf { it in listOf(24, 50, 85) } ?: 24
+        val focal = hint.optInt("focal", 24).takeIf { it in cinemaFocals } ?: 24
         val camera = CameraSetup(ensureClearCameraSightline(Camera(start), target, props), focal)
         val label = if (source == "在线布景" && sculpture.source.startsWith("离线示范代码")) "$source · 主体使用离线模型" else source
         return BlueprintResult(props, label, style, camera)
@@ -357,7 +357,7 @@ X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.
         val camera = scene.optJSONObject("camera_preset")?.let { cameraJson ->
             runCatching {
                 val position = cameraJson.vector("position")
-                val focal = cameraJson.optInt("focal", 24).also { require(it in listOf(24, 50, 85)) }
+                val focal = cameraJson.optInt("focal", 24).also { require(it in cinemaFocals) }
                 val camera = if (cameraJson.has("target")) {
                     val target = cameraJson.vector("target")
                     ensureClearCameraSightline(Camera(position), target, architecture + props + lights)

@@ -241,7 +241,7 @@ internal object FilmProduction {
         val doc=JSONObject().put("number",f.number).put("id",f.id).put("mm",f.focal).put("style",f.style.name)
             .put("script",f.script).put("prompt",f.prompt).put("guide",f.guide.name).put("millis",f.millis)
             .put("image",f.image).put("source",f.source).put("x",p.x).put("y",p.y).put("z",p.z)
-            .put("yaw",f.camera.yaw).put("pitch",f.camera.pitch).put("aspectScope",f.aspectScope)
+            .put("yaw",f.camera.yaw).put("pitch",f.camera.pitch).put("roll",f.camera.roll).put("aspectScope",f.aspectScope)
             .put("videoPath", f.videoPath).put("videoSource", f.videoSource)
             .put("starred", f.starred).put("actionPrompt", f.actionPrompt)
             .put("castImagePath", f.castImagePath).put("anchorImagePath", f.anchorImagePath)
@@ -253,7 +253,7 @@ internal object FilmProduction {
                 samplesJson.put(
                     JSONObject().put("t", s.timeMs)
                         .put("x", s.camera.position.x).put("y", s.camera.position.y).put("z", s.camera.position.z)
-                        .put("yaw", s.camera.yaw).put("pitch", s.camera.pitch)
+                        .put("yaw", s.camera.yaw).put("pitch", s.camera.pitch).put("roll", s.camera.roll)
                 )
             }
             val analysisJson = JSONObject()
@@ -267,6 +267,7 @@ internal object FilmProduction {
                 .put("localForwardMeters", a.localForwardMeters)
                 .put("deltaYawDegrees", a.deltaYawDegrees)
                 .put("deltaPitchDegrees", a.deltaPitchDegrees)
+                .put("deltaRollDegrees", a.deltaRollDegrees)
                 .put("pathLengthMeters", a.pathLengthMeters)
                 .put("summaryZh", a.summaryZh)
                 .put("summaryEn", a.summaryEn)
@@ -278,6 +279,7 @@ internal object FilmProduction {
                 .put("endSource", m.endSource)
                 .put("endX", ep.x).put("endY", ep.y).put("endZ", ep.z)
                 .put("endYaw", m.endCamera.yaw).put("endPitch", m.endCamera.pitch)
+                .put("endRoll", m.endCamera.roll)
                 .put("samples", samplesJson)
                 .put("analysis", analysisJson)
             doc.put("motion", motionJson)
@@ -345,7 +347,7 @@ internal object FilmProduction {
     private fun readShot(dir: File, file: File): Still? {
         val d=JSONObject(file.readText())
         fun v(k: String)=d.getDouble(k).toFloat()
-        val c=Camera(V3(v("x"),v("y"),v("z")),v("yaw"),v("pitch"))
+        val c=Camera(V3(v("x"),v("y"),v("z")),v("yaw"),v("pitch"),d.optDouble("roll", 0.0).toFloat())
         val guide=File(dir,d.getString("guide"))
         if (!guide.isFile) return null
         val still = d.textOrNull("image")?.takeIf { it.startsWith("asset:") || File(it).isFile }
@@ -355,7 +357,8 @@ internal object FilmProduction {
             if (!endGuide.isFile) return@let null
             val endCam = Camera(
                 V3(m.getDouble("endX").toFloat(), m.getDouble("endY").toFloat(), m.getDouble("endZ").toFloat()),
-                m.getDouble("endYaw").toFloat(), m.getDouble("endPitch").toFloat()
+                m.getDouble("endYaw").toFloat(), m.getDouble("endPitch").toFloat(),
+                m.optDouble("endRoll", 0.0).toFloat()
             )
             val sArr = m.getJSONArray("samples")
             val samples = List(sArr.length()) { idx ->
@@ -364,7 +367,8 @@ internal object FilmProduction {
                     so.getLong("t"),
                     Camera(
                         V3(so.getDouble("x").toFloat(), so.getDouble("y").toFloat(), so.getDouble("z").toFloat()),
-                        so.getDouble("yaw").toFloat(), so.getDouble("pitch").toFloat()
+                        so.getDouble("yaw").toFloat(), so.getDouble("pitch").toFloat(),
+                        so.optDouble("roll", 0.0).toFloat()
                     )
                 )
             }
@@ -384,7 +388,8 @@ internal object FilmProduction {
                 summaryZh = aj.getString("summaryZh"),
                 summaryEn = aj.getString("summaryEn"),
                 promptZh = aj.getString("promptZh"),
-                promptEn = aj.getString("promptEn")
+                promptEn = aj.getString("promptEn"),
+                deltaRollDegrees = aj.optDouble("deltaRollDegrees", 0.0).toFloat()
             )
             MotionClip(samples, analysis, endCam, endGuide, endImg, m.optString("endSource", "离线示例"))
         }

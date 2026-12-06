@@ -2,6 +2,7 @@ package com.lensstage.app.render
 
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.opengl.EGL14.*
 import android.opengl.EGLConfig
 import android.opengl.GLES30.*
@@ -24,6 +25,8 @@ internal class GuideRenderer(assets: AssetManager) {
     private val geometry = GuideGeometry(assets)
     private val pixels = ByteBuffer.allocateDirect(WIDTH*HEIGHT*4).order(ByteOrder.nativeOrder())
     private val bitmap = Bitmap.createBitmap(WIDTH,HEIGHT,Bitmap.Config.ARGB_8888)
+    private val matteHeight = scopeBarPixels(WIDTH, HEIGHT)
+    private val blackMatte by lazy { IntArray(WIDTH * matteHeight) { Color.BLACK } }
     private val encoded = ByteArrayOutputStream(256*1024)
     private var source: List<Prop>? = null
     private var draws = emptyList<Draw>()
@@ -96,7 +99,7 @@ internal class GuideRenderer(assets: AssetManager) {
         // The archived mesh and light settings are the final scene; growth is confined to ECS transforms.
         if (source !== state.props) rebuild(state.props)
         val c = state.camera
-        val view = inverse(transform(c.position,V3(c.pitch,c.yaw,0f)))
+        val view = inverse(transform(c.position,V3(c.pitch,c.yaw,c.roll)))
         val vp = times(projection(verticalFov(state.focal),16f/9, CAMERA_NEAR, CAMERA_FAR),view)
         glViewport(0,0,WIDTH,HEIGHT)
         glClearColor(.025f,.03f,.04f,1f)
@@ -143,6 +146,10 @@ internal class GuideRenderer(assets: AssetManager) {
         check(glGetError()==GL_NO_ERROR) { "OpenGL guide render failed" }
         pixels.rewind()
         bitmap.copyPixelsFromBuffer(pixels)
+        if (state.aspectScope) {
+            bitmap.setPixels(blackMatte, 0, WIDTH, 0, 0, WIDTH, matteHeight)
+            bitmap.setPixels(blackMatte, 0, WIDTH, 0, HEIGHT - matteHeight, WIDTH, matteHeight)
+        }
         encoded.reset()
         check(bitmap.compress(Bitmap.CompressFormat.PNG,100,encoded))
         return encoded.toByteArray()

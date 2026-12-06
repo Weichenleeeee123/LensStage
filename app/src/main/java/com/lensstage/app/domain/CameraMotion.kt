@@ -66,7 +66,9 @@ enum class MotionType(val zh: String, val en: String, val verbZh: String, val ve
     PAN_LEFT("左摇", "Pan Left", "向左摇镜", "pan left smoothly"),
     PAN_RIGHT("右摇", "Pan Right", "向右摇镜", "pan right smoothly"),
     TILT_UP("上仰", "Tilt Up", "向上仰摇", "tilt up smoothly"),
-    TILT_DOWN("下俯", "Tilt Down", "向下俯摇", "tilt down smoothly")
+    TILT_DOWN("下俯", "Tilt Down", "向下俯摇", "tilt down smoothly"),
+    DUTCH_TILT_LEFT("左荷兰角", "Dutch Tilt Left", "向左转至荷兰角", "roll left into a Dutch tilt"),
+    DUTCH_TILT_RIGHT("右荷兰角", "Dutch Tilt Right", "向右转至荷兰角", "roll right into a Dutch tilt")
 }
 
 enum class MotionIntensity(val zh: String, val en: String) {
@@ -90,7 +92,8 @@ data class MotionAnalysis(
     val summaryZh: String,
     val summaryEn: String,
     val promptZh: String,
-    val promptEn: String
+    val promptEn: String,
+    val deltaRollDegrees: Float = 0f,
 )
 
 data class MotionClip(
@@ -154,6 +157,7 @@ object MotionTranslator {
         var localForward = 0f
         var deltaYaw = 0f
         var deltaPitch = 0f
+        var deltaRoll = 0f
         var pathLength = 0f
 
         for (i in 0 until samples.lastIndex) {
@@ -175,6 +179,7 @@ object MotionTranslator {
             localUp += dy
             deltaYaw += stepYaw
             deltaPitch += stepPitch
+            deltaRoll += b.roll - a.roll
             pathLength += sqrt(dx * dx + dy * dy + dz * dz)
         }
 
@@ -230,6 +235,12 @@ object MotionTranslator {
             )
         }
 
+        if (abs(deltaRoll) >= ANGULAR_MIN) {
+            candidates.add(Candidate(
+                if (deltaRoll > 0f) MotionType.DUTCH_TILT_LEFT else MotionType.DUTCH_TILT_RIGHT,
+                abs(deltaRoll) / 12f
+            ))
+        }
         candidates.sortByDescending { it.score }
 
         val primaryCandidate = candidates.firstOrNull()
@@ -284,7 +295,8 @@ object MotionTranslator {
             summaryZh = summaryZh,
             summaryEn = summaryEn,
             promptZh = promptZh,
-            promptEn = promptEn
+            promptEn = promptEn,
+            deltaRollDegrees = deltaRoll,
         )
     }
 
@@ -353,6 +365,9 @@ object MotionTranslator {
         val lightEn = lightSide?.let { "Key light on camera-${it.first}." } ?: "Soft ambient lighting."
         val aspectTagZh = if (aspectScope) " · 2.39:1 宽银幕" else ""
         val aspectTagEn = if (aspectScope) "2.39:1 anamorphic widescreen cinematic shot" else "16:9 cinematic shot"
+        val hasDutchAngle = abs(end.roll - start.roll) >= ANGULAR_MIN || maxOf(abs(start.roll), abs(end.roll)) >= 3f
+        val rollZh = if (hasDutchAngle) String.format(Locale.ROOT, " 荷兰角从 %.0f° 到 %.0f°。", start.roll, end.roll) else ""
+        val rollEn = if (hasDutchAngle) String.format(Locale.ROOT, " Dutch tilt from %.0f° to %.0f°.", start.roll, end.roll) else ""
 
         val promptZh = String.format(
             Locale.ROOT,
@@ -365,6 +380,6 @@ object MotionTranslator {
             start.position.x, start.position.y, start.position.z,
             end.position.x, end.position.y, end.position.z
         )
-        return promptZh to promptEn
+        return (promptZh + rollZh) to (promptEn + rollEn)
     }
 }

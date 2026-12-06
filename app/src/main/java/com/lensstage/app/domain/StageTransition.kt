@@ -35,6 +35,7 @@ internal data class StageTransitionFrame(
     val scale: Float,
     val deck: SetSurface,
     val skyAlpha: Float,
+    val roll: Float = 0f,
 )
 
 internal fun opticalStageScale(startScale: Float, u: Float): Float = when {
@@ -64,7 +65,7 @@ internal fun stageTransitionFrame(
         return StageTransitionFrame(0f, 0f, start, anchor.rotation, anchor.scale, miniatureDeck, 0f)
     }
     if (progress >= 1f) {
-        return StageTransitionFrame(-camera.pitch, -camera.yaw, finish, V3(), 1f, studioDeck, 1f)
+        return StageTransitionFrame(-camera.pitch, -camera.yaw, finish, V3(), 1f, studioDeck, 1f, -camera.roll)
     }
     val u = if (progress < .5f) 4f * progress.pow(3) else 1f - 4f * (1f - progress).pow(3)
     val scale = opticalStageScale(anchor.scale, u)
@@ -77,7 +78,7 @@ internal fun stageTransitionFrame(
     val remaining = 1f - u
     return StageTransitionFrame(-camera.pitch * u, -camera.yaw * u, mix(start, finish, travel),
         V3(shortestAngle(anchor.rotation.x), shortestAngle(anchor.rotation.y), shortestAngle(anchor.rotation.z)) * remaining,
-        scale, deck, stageSkyAlpha(progress))
+        scale, deck, stageSkyAlpha(progress), -camera.roll * u)
 }
 
 private fun V3.isFinite() = x.isFinite() && y.isFinite() && z.isFinite()

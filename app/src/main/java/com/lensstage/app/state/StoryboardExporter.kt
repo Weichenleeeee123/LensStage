@@ -73,6 +73,7 @@ object StoryboardExporter {
                     .put("z", round3(c.position.z))
                     .put("yaw", round2(c.yaw))
                     .put("pitch", round2(c.pitch))
+                    .put("roll", round2(c.roll))
             )
         }
 
@@ -115,6 +116,7 @@ object StoryboardExporter {
                     .put("localForwardMeters", round3(a.localForwardMeters))
                     .put("deltaYawDegrees", round2(a.deltaYawDegrees))
                     .put("deltaPitchDegrees", round2(a.deltaPitchDegrees))
+                    .put("deltaRollDegrees", round2(a.deltaRollDegrees))
                     .put("pathLengthMeters", round3(a.pathLengthMeters))
                     .put("promptZh", zh)
                     .put("promptEn", en)
@@ -416,6 +418,7 @@ object StoryboardExporter {
         .put("position", vecJson(c.position))
         .put("yaw", round2(c.yaw))
         .put("pitch", round2(c.pitch))
+        .put("roll", round2(c.roll))
 
     private fun round2(v: Float) = (kotlin.math.round(v * 100.0) / 100.0)
     private fun round3(v: Float) = (kotlin.math.round(v * 1000.0) / 1000.0)

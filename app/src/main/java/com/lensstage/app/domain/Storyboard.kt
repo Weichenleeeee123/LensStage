@@ -2,6 +2,7 @@ package com.lensstage.app.domain
 
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -86,7 +87,8 @@ fun filmPrompt(
     return listOf(framingPrefix,
         "Follow image 1 precisely for framing, blocking, occlusion and cast shadows. Image 2 fixes cast identity and wardrobe.",
         if (hasContinuityAnchor) CONTINUITY_DIRECTION else "",
-        customStylePrompt.trim().ifBlank { style.direction }, script.trim(), framing, angle, lighting,
+        customStylePrompt.trim().ifBlank { style.direction }, script.trim(), framing, angle,
+        if (abs(camera.roll) >= 3f) String.format(Locale.ROOT, "Dutch tilt %.0f°.", camera.roll) else "", lighting,
         if (actors.isNotEmpty()) "Actor blocking: $actors." else "", shotActionPrompt.trim(), "No lettering or overlays.")
         .filter(String::isNotBlank).joinToString(" ")
 }

@@ -482,12 +482,12 @@ object LensStageStore {
     }
 
     fun lens(mm: Int) {
-        require(mm in listOf(24,50,85))
+        require(mm in cinemaFocals)
         mutable.update { it.copy(focal = mm) }
     }
 
     fun select(id: Int) = mutable.update { s ->
-        if (s.selected != id && s.props.any { it.id == id }) s.copy(selected = id) else s
+        if (s.selected != id && (id == NO_SELECTION || s.props.any { it.id == id })) s.copy(selected = id) else s
     }
     fun edit(id: Int, gesture: Any? = null, change: (Prop) -> Prop) = editProp(id, gesture, change)
 
@@ -598,6 +598,9 @@ object LensStageStore {
     }
     fun look(yaw: Float, pitch: Float) = mutable.update {
         it.copy(camera = it.camera.copy(yaw = it.camera.yaw+yaw, pitch = (it.camera.pitch+pitch).coerceIn(-80f,80f)), shot = null)
+    }
+    fun setCameraRoll(roll: Float) {
+        if (roll.isFinite()) mutable.update { it.copy(camera = it.camera.copy(roll = roll).bounded(), shot = null) }
     }
     fun startShot(shot: Shot) {
         shotStart = state.value.camera

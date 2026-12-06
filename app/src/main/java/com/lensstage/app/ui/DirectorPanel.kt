@@ -60,6 +60,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.abs
 
 private val Ink = GlassInk
 private val Tile = GlassTile
@@ -554,13 +555,19 @@ internal fun ViewfinderOsd() {
     }
     val (focal, scope, elapsed) = readout
     val duration by remember { derivedStateOf { snapshot.value.motionDurationSec } }
+    val rollLabel by remember {
+        derivedStateOf {
+            val roll = snapshot.value.camera.roll
+            if (abs(roll) >= 1f) String.format(Locale.ROOT, "  ·  R %+.0f°", roll) else ""
+        }
+    }
     val crossesAxis by remember { derivedStateOf { snapshot.value.crossesActionAxis } }
     Row(
         Modifier.width(615.dp).height(35.dp).glassPanel(8.dp).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("${focal} mm  ·  ${if (scope) "2.39:1" else "16:9"}", color = Paper, fontSize = 15.sp, style = MonoNumStyle)
+        Text("${focal} mm  ·  ${if (scope) "2.39:1" else "16:9"}$rollLabel", color = Paper, fontSize = 15.sp, style = MonoNumStyle)
         if (crossesAxis) ActionAxisWarning()
         if (elapsed != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -671,6 +678,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
     } }
     val duration by remember { derivedStateOf { snapshot.value.motionDurationSec } }
     val blockingStart by remember { derivedStateOf { snapshot.value.pendingStartKeyframe } }
+    val roll by remember { derivedStateOf { snapshot.value.camera.roll } }
     val ctx = LocalContext.current.applicationContext
     val haptic = LocalHandControllerHaptic.current
     val scope = rememberCoroutineScope()
@@ -744,7 +752,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                for (mm in listOf(24, 50, 85)) {
+                for (mm in cinemaFocals) {
                     Control("$mm", chosen = controls.focal == mm,
                         enabled = studioReady && !controls.recording && blockingStart == null,
                         fontSize = 16.sp, horizontalPadding = 8.dp) { store.lens(mm) }
@@ -815,6 +823,11 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                 }
                 Control("右手柄寻景", chosen = controls.followController, enabled = studioReady, fontSize = 14.sp) {
                     store.toggleFollowControllerPose()
+                }
+                Text("荷兰角", color = Mint, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                for (angle in listOf(-15, 0, 15)) {
+                    Control(if (angle > 0) "+$angle°" else "$angle°", chosen = roll == angle.toFloat(),
+                        enabled = studioReady, fontSize = 14.sp) { store.setCameraRoll(angle.toFloat()) }
                 }
             }
             AndroidView(

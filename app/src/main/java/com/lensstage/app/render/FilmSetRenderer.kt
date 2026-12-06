@@ -219,7 +219,12 @@ internal class FilmSetRenderer(
         val old = lastTravelFrame
         if (frame == old) return
         lastTravelFrame = frame
-        if (old?.pitch != frame.pitch) root.pose.setEulerAngles(EulerAngles(frame.pitch, 0f, 0f))
+        if (old?.pitch != frame.pitch || old?.roll != frame.roll) {
+            // Invert the optical rotation in reverse order. The yaw child applies the last factor.
+            val roll = EulerAngles(0f, 0f, frame.roll).toQuat()
+            val pitch = EulerAngles(frame.pitch, 0f, 0f).toQuat()
+            root.pose.setQuaternion(roll * pitch)
+        }
         if (old?.yaw != frame.yaw) viewYaw.pose.setEulerAngles(EulerAngles(0f, frame.yaw, 0f))
         if (old?.worldPosition != frame.worldPosition) world.pose.setPosition(frame.worldPosition.vector())
         if (old?.worldRotation != frame.worldRotation) world.pose.setEulerAngles(frame.worldRotation.angles())
@@ -532,7 +537,7 @@ internal class FilmSetRenderer(
         val cam = state.camera
         val pos = mrTableCameraPosition(cam.position)
         camRoot.pose.setPosition(pos.vector())
-        camRoot.pose.setEulerAngles(EulerAngles(cam.pitch, cam.yaw, 0f))
+        camRoot.pose.setQuaternion(EulerAngles(0f, cam.yaw, 0f).toQuat() * opticalPitchRoll(cam.pitch, cam.roll))
 
         miniCamStem?.let { stem ->
             val h = pos.y.coerceAtLeast(0.01f)

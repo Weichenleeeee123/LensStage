@@ -4,6 +4,10 @@ import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.sqrt
 import kotlin.math.tan
+import kotlin.math.roundToInt
+
+internal val cinemaFocals = listOf(24, 35, 50, 85)
+internal const val SCOPE_ASPECT = 2.39f
 
 /** 36 mm horizontal sensor, cropped to 16:9. The SDK takes vertical FOV in degrees. */
 fun verticalFov(mm: Int): Float = Math.toDegrees(2 * atan(36.0 * 9 / 16 / (2 * mm))).toFloat()
@@ -27,8 +31,10 @@ fun frustumRayOrientation(dx: Float, dy: Float, dz: Float): RayOrientation {
 }
 
 /** Computes top/bottom letterbox bar height for overlaying an aspect mask onto a 16:9 screen. */
-fun scopeBarHeight(screenWidth: Float, screenHeight: Float, scopeAspect: Float = 2.39f): Float =
+fun scopeBarHeight(screenWidth: Float, screenHeight: Float, scopeAspect: Float = SCOPE_ASPECT): Float =
     ((screenHeight - screenWidth / scopeAspect) / 2f).coerceAtLeast(0f)
+
+internal fun scopeBarPixels(width: Int, height: Int) = scopeBarHeight(width.toFloat(), height.toFloat()).roundToInt()
 
 private const val MR_CAMERA_HEIGHT_SCALE = .65f
 private const val MR_CAMERA_DEPTH_SCALE = .37f

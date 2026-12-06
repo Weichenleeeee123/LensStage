@@ -14,6 +14,10 @@ import com.pico.spatial.core.math.Vector3
 private const val SCREEN_W = 0.88f
 private const val SCREEN_H = 0.495f
 
+/** Pitch, then local roll, under the yaw rig. Matches GuideGeometry.transform's Y · X · Z order. */
+internal fun opticalPitchRoll(pitch: Float, roll: Float) =
+    EulerAngles(pitch, 0f, 0f).toQuat() * EulerAngles(0f, 0f, roll).toQuat()
+
 /** The optical camera and its subjects share set coordinates, independently of the immersion transform. */
 internal class Viewfinder(
     val root: Entity,
@@ -85,10 +89,9 @@ internal class Viewfinder(
             setApplyToneMapping(false)
             setBaseColor(Color4(0.84f, 0.96f, 0.90f, 1f))
         }
-        val scopeMaskMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
-            setDepthWrite(false)
+        val scopeMaskMat = own(UnlitMaterial.create()).apply {
             setApplyToneMapping(false)
-            setBaseColor(Color4(0.01f, 0.014f, 0.018f, 0.97f))
+            setBaseColor(Color4(0f, 0f, 0f, 1f))
         }
         val scopeLineMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
             setDepthWrite(false)
@@ -192,7 +195,7 @@ internal class Viewfinder(
             setPosition(Vector3(pose.position.x, pose.position.y, pose.position.z))
             setEulerAngles(EulerAngles(0f, pose.yaw, 0f))
         }
-        observer.components.get<TransformComponent>()!!.setEulerAngles(EulerAngles(pose.pitch, 0f, 0f))
+        observer.components.get<TransformComponent>()!!.setQuaternion(opticalPitchRoll(pose.pitch, pose.roll))
         lastPose = pose
     }
 
