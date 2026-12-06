@@ -48,6 +48,19 @@ internal fun stageDragInput(delta: V3, tabletop: Boolean): V3? {
     return delta
 }
 
+/** Only an untracked pointer can start in screen space. Spatial input wins for the rest of the gesture. */
+internal class StageDragInput(untrackedPointer: Boolean) {
+    var planar: Boolean = untrackedPointer
+        private set
+
+    fun pixels(delta: V3, tabletop: Boolean, untrackedPointer: Boolean): V3? {
+        planar = planar && untrackedPointer && abs(delta.z) <= .5f
+        val input = stageDragInput(delta, tabletop) ?: return null
+        // View up is positive Y and view forward is negative Z.
+        return if (planar) V3(input.x, 0f, -input.y) else input
+    }
+}
+
 internal fun moveStageProp(prop: Prop, delta: V3): Prop {
     val light = prop.lamp != null
     val target = prop.position + if (light) delta else delta.copy(y = 0f)

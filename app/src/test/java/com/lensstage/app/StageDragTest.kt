@@ -38,6 +38,31 @@ class StageDragTest {
         assertNull(stageDragInput(V3(x = Float.NaN), tabletop = false))
     }
 
+    @Test fun onlyUntrackedPointersMapScreenHeightToDepth() {
+        val pointer = StageDragInput(untrackedPointer = true)
+        assertEquals(V3(3f, 0f, -12f), pointer.pixels(V3(3f, 12f, .1f), tabletop = false, untrackedPointer = true))
+        assertEquals(V3(-3f, 0f, 12f), pointer.pixels(V3(-3f, -12f), tabletop = false, untrackedPointer = true))
+
+        val hand = StageDragInput(untrackedPointer = false)
+        val handMotion = V3(3f, 12f, .1f)
+        assertEquals(handMotion, hand.pixels(handMotion, tabletop = false, untrackedPointer = false))
+        assertEquals(handMotion, hand.pixels(handMotion, tabletop = false, untrackedPointer = true))
+        assertFalse(hand.planar)
+    }
+
+    @Test fun trackingAndGenuineDepthStaySpatialForTheRestOfTheDrag() {
+        val tracked = StageDragInput(untrackedPointer = true)
+        val depth = StageDragInput(untrackedPointer = true)
+        val vertical = V3(y = 12f)
+        val trueDepth = V3(y = 12f, z = 1f)
+        assertEquals(vertical, tracked.pixels(vertical, tabletop = false, untrackedPointer = false))
+        assertEquals(trueDepth, depth.pixels(trueDepth, tabletop = false, untrackedPointer = true))
+        for (input in listOf(tracked, depth)) {
+            assertFalse(input.planar)
+            assertEquals(vertical, input.pixels(vertical, tabletop = false, untrackedPointer = true))
+        }
+    }
+
     @Test fun rayKeepsInitialGrabOffsetAndRejectsGrazingDistantOrRearHits() {
         val start = V3(1f, 1f, -1f)
         val ray = StageDragRay(V3(0f, 3f, 4f), V3(0f, -2f, -4f), 8f)

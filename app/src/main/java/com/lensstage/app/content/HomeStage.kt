@@ -20,7 +20,7 @@ import com.lensstage.app.audio.StudioAudio
 import com.lensstage.app.domain.FloorDragAnchor
 import com.lensstage.app.domain.GestureDeltaFilter
 import com.lensstage.app.domain.PropGestureTarget
-import com.lensstage.app.domain.stageDragInput
+import com.lensstage.app.domain.StageDragInput
 import com.lensstage.app.domain.STAGE_HUD_START
 import com.lensstage.app.domain.STAGE_TRAVEL_NANOS
 import com.lensstage.app.domain.TABLE_DRAG_RESPONSE
@@ -43,6 +43,7 @@ import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.gesture.SpatialDragValue
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.data.InteractionKind
+import com.pico.spatial.ui.foundation.gesture.data.InputDevicePose
 import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
 import com.pico.spatial.ui.foundation.gesture.detectSpatialRotateGesture
 import com.pico.spatial.ui.foundation.gesture.detectSpatialScaleGesture
@@ -58,6 +59,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
+
+private val SpatialDragValue.untrackedPointer: Boolean
+    get() = interactionKind == InteractionKind.Pointer && inputDevicePose == InputDevicePose.identity()
 
 @Composable
 fun HomeStage(studio: Boolean) {
@@ -248,6 +252,7 @@ fun HomeStage(studio: Boolean) {
         val target = PropGestureTarget()
         val motion = GestureDeltaFilter(response = TABLE_DRAG_RESPONSE)
         var anchor: FloorDragAnchor? = null
+        var dragInput: StageDragInput? = null
         var start = V3()
         var lastPosition = V3()
         var hitLimit = false
@@ -261,6 +266,7 @@ fun HomeStage(studio: Boolean) {
             target.clear()
             motion.clear()
             anchor = null
+            dragInput = null
             inputMode = null
             hitLimit = false
         }
@@ -276,6 +282,7 @@ fun HomeStage(studio: Boolean) {
                     store.finishSceneAdjustment()
                     start = prop.position
                     lastPosition = start
+                    dragInput = StageDragInput(untrackedPointer = prop.lamp == null && value.untrackedPointer)
                     if (prop.lamp == null) anchor = ray(value)?.let { FloorDragAnchor.start(start, it) }
                 }
             },
@@ -297,8 +304,6 @@ fun HomeStage(studio: Boolean) {
                 val id = target.id ?: return@dragSample
                 val prop = store.state.value.props.firstOrNull { it.id == id } ?: return@dragSample
                 val scene = renderer ?: return@dragSample
-                val d = value.dragAmount
-                val pixels = stageDragInput(V3(d.x, -d.y, d.z), tabletop = !studio)
                 val absolute = anchor?.let { locked -> ray(value)?.let(locked::target) }
                 val delta = if (inputMode == "ray" ||
                     (inputMode == null && anchor != null &&
@@ -309,9 +314,14 @@ fun HomeStage(studio: Boolean) {
                     if (!studio && abs(offset.x) < .002f && abs(offset.z) < .002f) return@dragSample
                     if (studio) offset else offset * TABLE_DRAG_RESPONSE
                 } else {
-                    val input = pixels ?: return@dragSample
-                    inputMode = "spatial"
-                    val local = scene.stageDelta(Vector3(meters(input.x), meters(input.y), meters(input.z)))
+                    val input = dragInput ?: return@dragSample
+                    val wasPlanar = input.planar
+                    val d = value.dragAmount
+                    val pixels = input.pixels(V3(d.x, -d.y, d.z), tabletop = !studio, untrackedPointer = value.untrackedPointer)
+                    if (wasPlanar && !input.planar) motion.clear()
+                    if (pixels == null) return@dragSample
+                    inputMode = if (input.planar) "planar" else "spatial"
+                    val local = scene.stageDelta(Vector3(meters(pixels.x), meters(pixels.y), meters(pixels.z)))
                     if (studio) local else motion.push(local)
                 }
                 val movement = if (prop.lamp != null) delta else delta.copy(y = 0f)
