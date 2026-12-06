@@ -816,9 +816,10 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                 Control("复位", fontSize = 15.sp) { store.resetCamera() }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CameraPreset.entries.forEach { preset ->
-                    Control(preset.label, fontSize = 14.sp, enabled = studioReady && !controls.recording) {
-                        store.cameraPreset(preset)
+                CameraPreset.entries.forEach { option ->
+                    Control(option.label, chosen = preset == option, fontSize = 14.sp, enabled = studioReady && !controls.recording) {
+                        store.cameraPreset(option)
+                        preset = option
                     }
                 }
                 Control("右手柄寻景", chosen = controls.followController, enabled = studioReady, fontSize = 14.sp) {
