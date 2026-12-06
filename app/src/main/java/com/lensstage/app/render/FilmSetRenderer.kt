@@ -92,6 +92,10 @@ internal class FilmSetRenderer(
     private var frustumRays: List<Pair<Pair<Float, Float>, Entity>> = emptyList()
     private var frustumEdges: List<Pair<Int, Entity>> = emptyList()
     private var appliedFrustumFocal = -1
+    private val shotPins = mutableMapOf<String, ShotPin>()
+    private val shotPinMaterial by lazy { guideMaterial(Color4(.65f, .83f, .93f, .52f)) }
+    private val shotHighlightMaterial by lazy { guideMaterial(Color4(1f, .74f, .35f, .92f)) }
+    private var actionAxisStrip: Entity? = null
 
     private var previous: SetState? = null
     private var lastScale = -1f
@@ -119,6 +123,8 @@ internal class FilmSetRenderer(
         val beamEntity: Entity,
         val beamMat: UnlitMaterial
     )
+
+    private data class ShotPin(val root: Entity, val highlight: Entity)
 
     fun attachMonitor(entity: Entity) {
         val state = LensStageStore.state.value
@@ -694,6 +700,8 @@ internal class FilmSetRenderer(
             old.focal == state.focal && old.aspectScope == state.aspectScope &&
             old.viewfinderVisible == state.viewfinderVisible && old.style == state.style &&
             old.mrPipVisible == state.mrPipVisible && old.space == state.space &&
+            (studio || old.board === state.board && old.anchorShotId == state.anchorShotId &&
+                old.recalledShotId == state.recalledShotId && old.axisGuideVisible == state.axisGuideVisible) &&
             old.fullSet == state.fullSet && old.selected == state.selected &&
             old.construction == state.construction && old.adjustment == state.adjustment
         ) return
@@ -724,6 +732,11 @@ internal class FilmSetRenderer(
         }
         if (previous?.camera != state.camera || previous?.focal != state.focal) syncMiniCamera(state)
         syncFinder(state, scale)
+        if (!studio) {
+            if (old == null || old.board !== state.board || old.anchorShotId != state.anchorShotId ||
+                old.recalledShotId != state.recalledShotId || old.hasScene != state.hasScene) syncShotPins(state)
+            if (old == null || old.props !== state.props || old.axisGuideVisible != state.axisGuideVisible) syncActionAxis(state)
+        }
 
         if (previous?.props !== state.props) {
             val live = state.props.mapTo(mutableSetOf()) { it.id }
@@ -791,6 +804,60 @@ internal class FilmSetRenderer(
         entity.createCollisionShapes(false)
         entity.components.set(InteractableComponent())
         entity.components.set(HoverEffectComponent())
+    }
+
+    private fun guideMaterial(color: Color4): UnlitMaterial =
+        own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(color)
+        }
+
+    private fun guideBox(parent: Entity, position: V3, size: V3, mat: UnlitMaterial): Entity = Entity().also {
+        parent.addChild(it)
+        it.pose.setPosition(position.vector())
+        it.pose.setScaleVector(size.vector())
+        it.components.set(ModelComponent(mesh(Solid.BOX), mat))
+    }
+
+    private fun syncShotPins(state: SetState) {
+        val shotIds = state.board.mapTo(mutableSetOf()) { it.id }
+        for (id in shotPins.keys - shotIds) shotPins.remove(id)?.root?.destroy()
+        val offsets = mutableMapOf<V3, Int>()
+        for (shot in state.board) {
+            val pin = shotPins.getOrPut(shot.id) {
+                val marker = Entity().also { stageGuides.addChild(it) }
+                val body = guideBox(marker, V3(y = .27f), V3(.26f, .17f, .23f), shotPinMaterial)
+                val lens = guideBox(marker, V3(0f, .27f, -.15f), V3(.14f, .12f, .10f), shotPinMaterial)
+                makeGuideInteractive(body, "shot-pin-${shot.id}")
+                makeGuideInteractive(lens, "shot-pin-${shot.id}")
+                val highlight = guideBox(marker, V3(y = .373f), V3(.065f, .04f, .065f), shotHighlightMaterial)
+                ShotPin(marker, highlight)
+            }
+            val position = mrTableCameraPosition(shot.camera.position)
+            val slot = offsets.getOrDefault(position, 0)
+            offsets[position] = slot + 1
+            pin.root.pose.setPosition((position + V3(y = .22f * slot)).vector())
+            pin.root.pose.setEulerAngles(EulerAngles(0f, shot.camera.yaw, 0f))
+            pin.root.enabled = state.hasScene
+            pin.highlight.enabled = shot.id == state.anchorShotId || shot.id == state.recalledShotId
+        }
+    }
+
+    private fun syncActionAxis(state: SetState) {
+        val axis = if (state.axisGuideVisible) computeActionAxis(state.props) else null
+        if (axis == null) {
+            actionAxisStrip?.enabled = false
+            return
+        }
+        val strip = actionAxisStrip ?: guideBox(stageGuides, V3(), V3(1f, 1f, 1f),
+            guideMaterial(Color4(1f, .73f, .37f, .67f))).also { actionAxisStrip = it }
+        val direction = frustumRayOrientation(axis.b.x - axis.a.x, 0f, axis.b.z - axis.a.z)
+        val center = ((axis.a + axis.b) * .5f).copy(y = .009f)
+        strip.pose.setPosition(center.vector())
+        strip.pose.setEulerAngles(EulerAngles(0f, direction.yawDeg, 0f))
+        strip.pose.setScaleVector(Vector3(.035f, .008f, direction.length + .64f))
+        strip.enabled = true
     }
 
     private fun refreshLightScale(state: SetState, scale: Float) {

@@ -43,6 +43,44 @@ fun mrTableCameraPosition(position: V3): V3 = V3(
 fun mrTableDeltaToCameraDelta(mrDelta: V3): V3 =
     V3(mrDelta.x, mrDelta.y / MR_CAMERA_HEIGHT_SCALE, mrDelta.z / MR_CAMERA_DEPTH_SCALE)
 
+data class ActionAxis(val a: V3, val b: V3)
+
+fun computeActionAxis(props: List<Prop>): ActionAxis? {
+    val actors = props.asSequence().filter { (it.model as? Model.Stock)?.asset?.family == Family.ACTOR }
+        .take(2).toList()
+    val first = actors.firstOrNull() ?: return null
+    val second = actors.getOrNull(1)?.position ?: run {
+        val hero = props.firstOrNull { it.id != first.id && it.lamp == null && it.buildRole == BuildRole.HERO }
+            ?: sceneHero(props)
+        hero?.let { propBounds(it).let { bounds -> (bounds.min + bounds.max) * .5f } } ?: V3()
+    }
+    val axis = ActionAxis(first.position, second)
+    return axis.takeIf { it.lengthXZ() > .3f }
+}
+
+private fun ActionAxis.lengthXZ(): Float {
+    val dx = b.x - a.x
+    val dz = b.z - a.z
+    return sqrt(dx * dx + dz * dz)
+}
+
+fun isCrossingActionAxis(
+    axis: ActionAxis,
+    referenceCamera: Camera,
+    currentCamera: Camera,
+    deadzoneMeters: Float = .22f
+): Boolean {
+    val length = axis.lengthXZ()
+    if (length == 0f) return false
+    fun distance(camera: Camera): Float =
+        ((axis.b.x - axis.a.x) * (camera.position.z - axis.a.z) -
+            (axis.b.z - axis.a.z) * (camera.position.x - axis.a.x)) / length
+    val reference = distance(referenceCamera)
+    val current = distance(currentCamera)
+    return (reference > deadzoneMeters && current < -deadzoneMeters) ||
+        (reference < -deadzoneMeters && current > deadzoneMeters)
+}
+
 data class SetSurface(val center: V3, val size: V3, val shade: Float)
 val studioSurfaces = listOf(
     studioDeck,

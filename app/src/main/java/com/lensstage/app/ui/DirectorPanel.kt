@@ -385,6 +385,7 @@ private fun StageTuning(state: SetState) {
                         modifier = Modifier.weight(1f)
                     ) { family = item }
                 }
+                Control("轴线", chosen = state.axisGuideVisible, fontSize = 15.sp) { store.toggleAxisGuide() }
                 Control(if (clearArmed) "确认清空?" else "清空", enabled = state.props.isNotEmpty(), fontSize = 15.sp,
                     accentFill = GlassCrimson.takeIf { clearArmed }, accentText = Paper.takeIf { clearArmed }) {
                     if (clearArmed) {
@@ -473,6 +474,9 @@ private fun PropSliders(prop: Prop) {
 }
 
 @Composable
+internal fun ActionAxisWarning() = StatusPill("⚠ 越轴 (180°)", accent = Color(0xFFFFCC82))
+
+@Composable
 internal fun ViewfinderOsd() {
     val snapshot = LensStageStore.state.collectAsState()
     val readout by remember {
@@ -482,12 +486,14 @@ internal fun ViewfinderOsd() {
         }
     }
     val (focal, scope, elapsed) = readout
+    val crossesAxis by remember { derivedStateOf { snapshot.value.crossesActionAxis } }
     Row(
         Modifier.width(615.dp).height(35.dp).glassPanel(8.dp).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text("${focal} mm  ·  ${if (scope) "2.39:1" else "16:9"}", color = Paper, fontSize = 15.sp, style = MonoNumStyle)
+        if (crossesAxis) ActionAxisWarning()
         if (elapsed != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(GlassCrimson, CircleShape))

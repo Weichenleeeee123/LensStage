@@ -33,6 +33,7 @@ import com.lensstage.app.render.FilmSetRenderer
 import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.Space
+import com.lensstage.app.ui.ActionAxisWarning
 import com.lensstage.app.ui.Control
 import com.lensstage.app.ui.DropIn
 import com.lensstage.app.ui.StudioBar
@@ -261,13 +262,26 @@ fun HomeStage(studio: Boolean) {
         val name = it.getName()
         name.startsWith("prop-") || (!studio && name == "cam-mini")
     }
+    val tapTarget = TargetEntity.any {
+        val name = it.getName()
+        name.startsWith("prop-") || (!studio && (name == "cam-mini" || name.startsWith("shot-pin-")))
+    }
     val tap = if (!canManipulate) Modifier else Modifier.pointerInput(context) {
-        detectSpatialTapGesture(context = context, targetedToEntity = hitCameraOrProps) { hit ->
-            val name = hit.targetEntity?.getName()
-            if (name == "cam-mini") runCatching { haptic.feedback(HapticStep, HandController.Right) }
-            name?.removePrefix("prop-")?.toIntOrNull()?.let { id ->
-                store.select(id)
-                Log.i("LensStage", "${if (studio) "Studio" else "Table"} tap selected prop-$id")
+        detectSpatialTapGesture(context = context, targetedToEntity = tapTarget) { hit ->
+            val name = hit.targetEntity?.getName().orEmpty()
+            when {
+                name.startsWith("shot-pin-") -> {
+                    val id = name.removePrefix("shot-pin-")
+                    store.state.value.board.firstOrNull { it.id == id }?.let {
+                        store.jumpToShotCamera(it)
+                        runCatching { haptic.feedback(HapticStep, HandController.Right) }
+                    }
+                }
+                name == "cam-mini" -> runCatching { haptic.feedback(HapticStep, HandController.Right) }
+                else -> name.removePrefix("prop-").toIntOrNull()?.let { id ->
+                    store.select(id)
+                    Log.i("LensStage", "${if (studio) "Studio" else "Table"} tap selected prop-$id")
+                }
             }
         }
     }
@@ -484,6 +498,8 @@ fun HomeStage(studio: Boolean) {
                 }
                 if (state.hasScene) {
                     Control("取景小窗", chosen = state.mrPipVisible, fontSize = 15.sp) { store.toggleMrPip() }
+                    Control("轴线", chosen = state.axisGuideVisible, fontSize = 15.sp) { store.toggleAxisGuide() }
+                    if (state.crossesActionAxis) ActionAxisWarning()
                     DropIn()
                 }
             }

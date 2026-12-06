@@ -37,9 +37,16 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val developerCodeMode: Boolean = false, internal val sceneRevision: Long = 0L,
                     val builtInCastStyle: Style? = null,
                     internal val boardSlotOffset: Int? = null,
-                    val mrPipVisible: Boolean = false) {
+                    val mrPipVisible: Boolean = false,
+                    val axisGuideVisible: Boolean = true,
+                    internal val recalledShotId: String? = null) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
+    internal val crossesActionAxis: Boolean get() {
+        val reference = anchorShotId?.let(::findShot) ?: board.firstOrNull() ?: return false
+        val axis = computeActionAxis(props) ?: return false
+        return isCrossingActionAxis(axis, reference.camera, camera)
+    }
     val hasCapturedShot: Boolean get() = board.any { it.image != null }
     internal fun boardSlot(number: Int): Int =
         Math.floorMod(number - (boardSlotOffset ?: archivedShots.maxOfOrNull { it.number } ?: 0) - 1, 3)
@@ -314,6 +321,7 @@ object LensStageStore {
                 currentProjectId = scene.currentProjectId,
                 sceneRevision = current.sceneRevision + 1,
                 anchorShotId = anchor,
+                recalledShotId = null,
             ).historyFlags()
         }
     }
@@ -369,7 +377,10 @@ object LensStageStore {
     }
 
     fun jumpToShotCamera(frame: Still) {
-        mutable.update { it.copy(camera = frame.camera, focal = frame.focal, aspectScope = frame.aspectScope, shot = null) }
+        mutable.update {
+            it.copy(camera = frame.camera, focal = frame.focal, aspectScope = frame.aspectScope, shot = null,
+                recalledShotId = frame.id)
+        }
     }
 
     fun reorderShot(id: String, delta: Int) = synchronized(historyLock) {
@@ -392,6 +403,7 @@ object LensStageStore {
                 board = snapshot.board.filterNot { it.id == id },
                 archivedShots = snapshot.archivedShots.filterNot { it.id == id },
                 anchorShotId = snapshot.anchorShotId.takeUnless { it == id },
+                recalledShotId = snapshot.recalledShotId.takeUnless { it == id },
                 shotArrivals = snapshot.shotArrivals.filterValues { it.id != id }
             )
         }
@@ -564,6 +576,7 @@ object LensStageStore {
         if (it.hasScene && it.space == Space.TABLE) it.copy(mrPipVisible = !it.mrPipVisible) else it
     }
     internal fun hideMrPip() = mutable.update { it.copy(mrPipVisible = false) }
+    fun toggleAxisGuide() = mutable.update { it.copy(axisGuideVisible = !it.axisGuideVisible) }
     fun setViewfinderVisible(visible: Boolean) = mutable.update { it.copy(viewfinderVisible = visible) }
     fun toggleAspectScope() = mutable.update { it.copy(aspectScope = !it.aspectScope) }
     fun setAspectScope(scope: Boolean) = mutable.update { it.copy(aspectScope = scope) }
