@@ -304,6 +304,7 @@ internal object FilmProduction {
         Files.move(pending.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
+    @Synchronized
     internal fun deleteShotFiles(ctx: Context?, frame: Still) {
         val dir = ctx?.let { File(it.filesDir, "storyboard") } ?: frame.guide.absoluteFile.parentFile
         val metadata = File(dir, "${frame.id}.json")
@@ -316,8 +317,20 @@ internal object FilmProduction {
         }.orEmpty()
         if (files.isEmpty()) return
         check(trash.isDirectory || trash.mkdirs())
-        for (file in files.sortedBy { it != metadata }) {
-            if (file.isFile) Files.move(file.toPath(), File(trash, file.name).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        val moved = mutableListOf<File>()
+        try {
+            for (file in files.sortedBy { it != metadata }) {
+                if (!file.isFile) continue
+                Files.move(file.toPath(), File(trash, file.name).toPath(), StandardCopyOption.ATOMIC_MOVE)
+                moved += file
+            }
+        } catch (failure: java.io.IOException) {
+            for (file in moved.asReversed()) {
+                runCatching {
+                    Files.move(File(trash, file.name).toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                }.onFailure { failure.addSuppressed(it) }
+            }
+            throw failure
         }
     }
 

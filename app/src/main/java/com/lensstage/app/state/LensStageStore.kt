@@ -306,8 +306,13 @@ object LensStageStore {
         undoStack.clear()
         redoStack.clear()
         activeGestures.clear()
-        mutable.update {
-            scene.sceneSnapshot().restore(it).copy(currentProjectId = scene.currentProjectId, sceneRevision = it.sceneRevision + 1).historyFlags()
+        mutable.update { current ->
+            val anchor = scene.anchorShotId?.takeIf { current.findShot(it) != null }
+            scene.sceneSnapshot().restore(current).copy(
+                currentProjectId = scene.currentProjectId,
+                sceneRevision = current.sceneRevision + 1,
+                anchorShotId = anchor,
+            ).historyFlags()
         }
     }
 
