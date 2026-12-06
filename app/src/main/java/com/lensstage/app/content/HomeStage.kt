@@ -551,7 +551,7 @@ fun HomeStage(studio: Boolean) {
         }
         val bar = checkNotNull(attachments.entity("director"))
         bar.components.get<TransformComponent>()?.apply {
-            setPosition(if (studio) Vector3(0f,1.25f,-1.48f) else Vector3(0f,-.257f,.268f))
+            setPosition(if (studio) Vector3(0f, 1.24f, -1.48f) else Vector3(0f,-.257f,.268f))
         }
         if (studio) {
             bar.enabled = false

@@ -589,6 +589,9 @@ object LensStageStore {
     internal fun toggleFollowControllerPose() = mutable.update {
         it.copy(followHeadPose = false, followControllerPose = !it.followControllerPose, shot = null)
     }
+    internal fun setFollowControllerPose() = mutable.update {
+        it.copy(followHeadPose = false, followControllerPose = true, shot = null)
+    }
     internal fun applyTrackedFraming(delta: V3, yaw: Float, pitch: Float) = mutable.update {
         if (it.space != Space.STUDIO || it.progress != 1f || (!it.followHeadPose && !it.followControllerPose)) it
         else it.copy(camera = it.camera.copy(

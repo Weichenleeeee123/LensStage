@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -577,31 +578,31 @@ private data class StudioControls(
     val focal: Int, val scope: Boolean, val recording: Boolean,
     val finder: Boolean, val style: Style, val shot: Shot?,
     val followHead: Boolean, val followController: Boolean,
+    val canUndo: Boolean, val developerCodeMode: Boolean,
 )
 
 @Composable
-private fun StudioSubjectHud(prop: Prop, lead: Prop?) {
+private fun StudioSubjectHud(prop: Prop, lead: Prop?, status: String) {
     val store = LensStageStore
     val pose = prop.actorAsset
     val lamp = prop.lamp
     Row(
-        Modifier.glassPanel(12.dp).padding(horizontal = 10.dp, vertical = 5.dp),
+        Modifier.fillMaxWidth().glassCard().padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("VR 现场微调", color = Mint, fontSize = 13.sp)
         Text(prop.label, color = Paper, fontSize = 14.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp))
         if (lamp != null) {
             fun brightness(delta: Float) = store.edit(prop.id) { item ->
                 item.copy(lamp = item.lamp?.let { it.copy(intensity = SliderMath.clampIntensity(it.intensity + delta)) })
             }
-            Control("−亮度", fontSize = 14.sp) { brightness(-1000f) }
-            Control("+亮度", fontSize = 14.sp) { brightness(1000f) }
-            Control("瞄准主角", enabled = lead != null, fontSize = 14.sp) {
+            Control("−亮", fontSize = 14.sp, tier = ControlTier.GHOST) { brightness(-1000f) }
+            Control("+亮", fontSize = 14.sp, tier = ControlTier.GHOST) { brightness(1000f) }
+            Control("瞄准", enabled = lead != null, fontSize = 14.sp, tier = ControlTier.GHOST) {
                 lead?.let { store.aimLightAt(prop.id, it.position + V3(y = 1.25f)) }
             }
-            Control("冷/暖切换", fontSize = 14.sp) {
+            Control("冷暖", fontSize = 14.sp, tier = ControlTier.GHOST) {
                 store.edit(prop.id) { item ->
                     item.copy(lamp = item.lamp?.let {
                         it.copy(gel = if (it.kelvin < Gel.WHITE.kelvin) Gel.COOL else Gel.WARM, temperature = null)
@@ -610,22 +611,25 @@ private fun StudioSubjectHud(prop: Prop, lead: Prop?) {
             }
         } else {
             if (pose != null) {
-                Control("换姿", fontSize = 14.sp) {
+                Control("换姿", fontSize = 14.sp, tier = ControlTier.GHOST) {
                     val poses = Asset.entries.filter { it.family == Family.ACTOR }
                     store.changeActorPose(prop.id, poses[(poses.indexOf(pose) + 1) % poses.size])
                 }
             }
-            Control("↺ −15°", fontSize = 14.sp) { store.rotateYawBy(prop.id, -15f) }
-            Control("↻ +15°", fontSize = 14.sp) { store.rotateYawBy(prop.id, 15f) }
+            Control("↺", fontSize = 14.sp, tier = ControlTier.GHOST, modifier = Modifier.semantics { contentDescription = "逆时针旋转 15 度" }) { store.rotateYawBy(prop.id, -15f) }
+            Control("↻", fontSize = 14.sp, tier = ControlTier.GHOST, modifier = Modifier.semantics { contentDescription = "顺时针旋转 15 度" }) { store.rotateYawBy(prop.id, 15f) }
             if (pose != null) {
-                Control("左移", fontSize = 14.sp) { store.dragProp(prop.id, V3(x = -.2f)) }
-                Control("右移", fontSize = 14.sp) { store.dragProp(prop.id, V3(x = .2f)) }
+                Control("←", fontSize = 14.sp, tier = ControlTier.GHOST, modifier = Modifier.semantics { contentDescription = "左移" }) { store.dragProp(prop.id, V3(x = -.2f)) }
+                Control("→", fontSize = 14.sp, tier = ControlTier.GHOST, modifier = Modifier.semantics { contentDescription = "右移" }) { store.dragProp(prop.id, V3(x = .2f)) }
             } else {
-                Control("缩小", fontSize = 14.sp) { store.scaleBy(prop.id, 1f / 1.1f) }
-                Control("放大", fontSize = 14.sp) { store.scaleBy(prop.id, 1.1f) }
+                Control("−", fontSize = 14.sp, tier = ControlTier.GHOST, modifier = Modifier.semantics { contentDescription = "缩小" }) { store.scaleBy(prop.id, 1f / 1.1f) }
+                Control("+", fontSize = 14.sp, tier = ControlTier.GHOST, modifier = Modifier.semantics { contentDescription = "放大" }) { store.scaleBy(prop.id, 1.1f) }
             }
         }
-        Control("完成", fontSize = 14.sp) { store.select(-1) }
+        Control("✕", fontSize = 14.sp, tier = ControlTier.GHOST, modifier = Modifier.semantics { contentDescription = "取消选中" }) { store.select(-1) }
+        if (status.isNotBlank()) {
+            Text(status, color = GlassMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -662,7 +666,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
         derivedStateOf {
             val s = snapshot.value
             StudioControls(s.focal, s.aspectScope, s.recording, s.viewfinderVisible, s.style, s.shot,
-                s.followHeadPose, s.followControllerPose)
+                s.followHeadPose, s.followControllerPose, s.canUndo, s.developerCodeMode)
         }
     }
     val subject by remember { derivedStateOf { snapshot.value.subject } }
@@ -672,16 +676,13 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
     } }
     val duration by remember { derivedStateOf { snapshot.value.motionDurationSec } }
     val blockingStart by remember { derivedStateOf { snapshot.value.pendingStartKeyframe } }
-    val roll by remember { derivedStateOf { snapshot.value.camera.roll } }
     val ctx = LocalContext.current.applicationContext
-    val haptic = LocalHandControllerHaptic.current
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var voiceBusy by remember { mutableStateOf(false) }
-    var preset by remember { mutableStateOf<CameraPreset?>(null) }
     val voice = rememberVoiceInputController { spoken ->
         if (!studioReady || voiceBusy) return@rememberVoiceInputController
         voiceBusy = true
@@ -729,155 +730,213 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
         }
     }
 
+    val editable = studioReady && !controls.recording
+    val readyToCapture = editable && ready && !busy
+    val listening = voiceState.status == VoiceStatus.LISTENING || voiceState.status == VoiceStatus.PROCESSING
+    val status = if (voiceBusy) "正在调度…" else notice.ifBlank {
+        voiceState.message.takeUnless { voiceState.status == VoiceStatus.IDLE }.orEmpty()
+    }
+    fun captureBlocking(start: Boolean) {
+        busy = true
+        scope.launch {
+            try {
+                if (start) notice = MotionRecorder.stageBlockingStart(ctx)
+                else MotionRecorder.captureBlockingEnd(ctx) { notice = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("LensStageMotion", "Blocking capture failed", e)
+                notice = if (start) "起幅 A 拍摄失败" else "落幅 B 拍摄失败"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     Column(
-        Modifier.width(990.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        Modifier.width(780.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        if (studioReady) subject?.let { StudioSubjectHud(it, lead) }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xCC08080A))
-                    .border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp)).padding(3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                for (mm in cinemaFocals) {
-                    Control("$mm", chosen = controls.focal == mm,
-                        enabled = studioReady && !controls.recording && blockingStart == null,
-                        fontSize = 16.sp, horizontalPadding = 8.dp) { store.lens(mm) }
+        val selected = subject
+        if (blockingStart != null) {
+            val shape = RoundedCornerShape(10.dp)
+            Row(Modifier.fillMaxWidth().clip(shape).background(GlassAmber.copy(alpha = .10f))
+                .border(1.dp, GlassAmber.copy(alpha = .45f), shape).padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("起幅 A 已锁定 · 调整机位或演员后拍 B", color = GlassAmber, fontSize = 15.sp, maxLines = 1,
+                    modifier = Modifier.weight(1f))
+                if (status.isNotBlank()) Text(status, color = GlassPaper, fontSize = 13.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 155.dp))
+                Control("拍落幅 (B)", enabled = readyToCapture, fontSize = 15.sp, tier = ControlTier.PRIMARY) {
+                    captureBlocking(start = false)
                 }
-                Text("mm", color = GlassMuted, fontSize = 13.sp, modifier = Modifier.padding(end = 5.dp))
-            }
-            Control(if (controls.scope) "2.39:1" else "16:9", chosen = controls.scope,
-                enabled = studioReady && !controls.recording && blockingStart == null, fontSize = 15.sp) { store.toggleAspectScope() }
-            if (studioReady) {
-                Control("跟头寻景", chosen = controls.followHead, fontSize = 15.sp, horizontalPadding = 8.dp) {
-                    store.toggleFollowHeadPose()
-                }
-                Control("机位: ${preset?.label ?: "预设"}", enabled = !controls.recording,
-                    fontSize = 15.sp, horizontalPadding = 8.dp) {
-                    val next = CameraPreset.entries[((preset?.ordinal ?: -1) + 1) % CameraPreset.entries.size]
-                    store.cameraPreset(next)
-                    preset = next
-                }
-                Control("🎙 调度", enabled = !voiceBusy, chosen = voiceState.status == VoiceStatus.LISTENING,
-                    fontSize = 15.sp, horizontalPadding = 8.dp) {
+                Control("取消 A", enabled = !busy, fontSize = 14.sp, tier = ControlTier.GHOST) {
+                    store.clearBlockingStart()
                     notice = ""
-                    voice.toggle()
                 }
             }
-
-            Spacer(Modifier.weight(1f))
-            Control("拍剧照", enabled = studioReady && ready && !busy && !controls.recording,
-                fontSize = 19.sp, minHeight = 48.dp, horizontalPadding = 18.dp,
-                hapticType = HapticStrong, accentFill = GlassCrimson, accentText = Paper) {
-                val pressed = android.os.SystemClock.elapsedRealtimeNanos()
-                store.finishConstruction()
-                store.finishSceneAdjustment()
-                busy = true
-                com.lensstage.app.state.FilmProduction.expose(ctx, store.state.value, pressed) { result ->
-                    notice = if (result.endsWith(" ms")) "白模已拍摄 · 剧照生成中" else result
-                    busy = false
-                }
-            }
-            StudioRecordControl(
-                active = controls.recording,
-                enabled = studioReady && ready && !busy && blockingStart == null,
-                onRecord = { MotionRecorder.start(ctx) { result ->
-                    if (!store.state.value.recording) notice = result
-                } },
-                onStop = { MotionRecorder.stop() }
-            )
-
-            Spacer(Modifier.weight(1f))
-            Control(if (more) "收起" else "更多", chosen = more, fontSize = 15.sp) { more = !more }
-            Control("返回沙盘", enabled = studioReady, fontSize = 16.sp, hapticType = HapticStrong, onClick = onReturn)
-        }
-        if (more) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Control("取景框", chosen = controls.finder, fontSize = 15.sp) { store.toggleViewfinder() }
-                Shot.entries.forEach { shot ->
-                    Control(shot.label, chosen = controls.shot == shot, fontSize = 15.sp) { store.startShot(shot) }
-                }
-                Control("${controls.style.label} ↻", fontSize = 15.sp) {
-                    store.style(Style.entries[(controls.style.ordinal + 1) % Style.entries.size])
-                }
-                Control("复位", fontSize = 15.sp) { store.resetCamera() }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CameraPreset.entries.forEach { option ->
-                    Control(option.label, chosen = preset == option, fontSize = 14.sp, enabled = studioReady && !controls.recording) {
-                        store.cameraPreset(option)
-                        preset = option
-                    }
-                }
-                Control("右手柄寻景", chosen = controls.followController, enabled = studioReady, fontSize = 14.sp) {
-                    store.toggleFollowControllerPose()
-                }
-                Text("荷兰角", color = Mint, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterVertically))
-                for (angle in listOf(-15, 0, 15)) {
-                    Control(if (angle > 0) "+$angle°" else "$angle°", chosen = roll == angle.toFloat(),
-                        enabled = studioReady, fontSize = 14.sp) { store.setCameraRoll(angle.toFloat()) }
-                }
-            }
-        }
-        if (studioReady && (more || blockingStart != null)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("A→B 走位", color = Mint, fontSize = 15.sp)
-                for (seconds in listOf(3, 5)) {
-                    Control("${seconds}s", chosen = duration == seconds, enabled = !busy && !controls.recording,
-                        fontSize = 14.sp) { store.setMotionDuration(seconds) }
-                }
-                Control(if (blockingStart == null) "设起幅 (A)" else "拍落幅 (B)",
-                    enabled = ready && !busy && !controls.recording, fontSize = 15.sp) {
-                    val captureStart = blockingStart == null
-                    busy = true
-                    scope.launch {
-                        try {
-                            if (captureStart) notice = MotionRecorder.stageBlockingStart(ctx)
-                            else MotionRecorder.captureBlockingEnd(ctx) { notice = it }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            android.util.Log.e("LensStageMotion", "Blocking capture failed", e)
-                            notice = if (captureStart) "起幅 A 拍摄失败" else "落幅 B 拍摄失败"
-                        } finally {
-                            busy = false
-                        }
-                    }
-                }
-                if (blockingStart != null) {
-                    Control("取消 A", enabled = !busy, fontSize = 14.sp) {
-                        store.clearBlockingStart()
-                        notice = ""
-                    }
-                    Text("已设起幅 A · 移机位或调整演员后拍 B", color = Paper, fontSize = 14.sp)
-                }
-            }
-        }
-        if (more) {
-            AndroidView(
-                factory = { context -> CameraPad(context) { runCatching { haptic.feedback(HapticPress, HandController.Right) } } },
-                modifier = Modifier.fillMaxWidth().height(40.dp).spatialHoverEffect(SpatialHoverStyle.Highlight)
-            )
-        }
-        val status = if (voiceBusy) "正在调度…" else notice.ifBlank {
-            voiceState.message.takeUnless { voiceState.status == VoiceStatus.IDLE }.orEmpty()
-        }
-        if (status.isNotBlank()) {
+        } else if (studioReady && selected != null) {
+            StudioSubjectHud(selected, lead, status)
+        } else if (status.isNotBlank()) {
             Text(status, color = Paper, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.CenterHorizontally))
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xCC08080A))
+                    .border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp)).padding(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (mm in cinemaFocals) {
+                    Control("$mm", chosen = controls.focal == mm, enabled = editable && blockingStart == null,
+                        fontSize = 15.sp, horizontalPadding = 6.dp, tier = ControlTier.GHOST,
+                        modifier = Modifier.semantics { contentDescription = "$mm 毫米" }) { store.lens(mm) }
+                }
+            }
+            Control(if (controls.scope) "2.39" else "16:9", chosen = controls.scope, enabled = editable && blockingStart == null,
+                fontSize = 14.sp, horizontalPadding = 8.dp) { store.toggleAspectScope() }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Control("拍剧照", enabled = readyToCapture,
+                    fontSize = 17.sp, minHeight = 48.dp, horizontalPadding = 13.dp,
+                    hapticType = HapticStrong, accentFill = GlassCrimson, accentText = Paper, tier = ControlTier.PRIMARY) {
+                    val pressed = android.os.SystemClock.elapsedRealtimeNanos()
+                    store.finishConstruction()
+                    store.finishSceneAdjustment()
+                    busy = true
+                    com.lensstage.app.state.FilmProduction.expose(ctx, store.state.value, pressed) { result ->
+                        notice = if (result.endsWith(" ms")) "白模已拍摄 · 剧照生成中" else result
+                        busy = false
+                    }
+                }
+                StudioRecordControl(
+                    active = controls.recording, enabled = readyToCapture && blockingStart == null, duration = duration,
+                    onRecord = { MotionRecorder.start(ctx) { result ->
+                        if (!store.state.value.recording) notice = result
+                    } },
+                    onStop = { MotionRecorder.stop() }
+                )
+            }
+
+            Control("🎙 调度", enabled = studioReady && !voiceBusy, chosen = listening,
+                fontSize = 14.sp, horizontalPadding = 7.dp, tier = ControlTier.GHOST, accentText = GlassCyan.takeIf { listening }) {
+                notice = ""
+                voice.toggle()
+            }
+            Control("↶", enabled = editable && controls.canUndo && blockingStart == null, tier = ControlTier.GHOST,
+                horizontalPadding = 6.dp, modifier = Modifier.semantics { contentDescription = "撤销" }) { store.undo() }
+            Control(if (more && blockingStart == null) "收起 ▴" else "工具 ▾", chosen = more && blockingStart == null,
+                enabled = blockingStart == null, fontSize = 14.sp, horizontalPadding = 7.dp, tier = ControlTier.GHOST) { more = !more }
+            Control("退出", enabled = studioReady, fontSize = 14.sp, horizontalPadding = 7.dp,
+                hapticType = HapticStrong, tier = ControlTier.GHOST, onClick = onReturn)
+        }
+        if (more && blockingStart == null) {
+            StudioDrawer(controls, editable, readyToCapture, duration, onStart = { captureBlocking(start = true) })
+        }
+    }
+}
+
+private enum class StudioTool(val label: String) { POSITION("机位"), MOTION("运镜"), FRAME("画面") }
+
+@Composable
+private fun StudioDrawer(
+    controls: StudioControls,
+    editable: Boolean,
+    readyToCapture: Boolean,
+    duration: Int,
+    onStart: () -> Unit
+) {
+    val store = LensStageStore
+    val haptic = LocalHandControllerHaptic.current
+    var tab by rememberSaveable { mutableStateOf(StudioTool.POSITION) }
+    var padVisible by rememberSaveable { mutableStateOf(false) }
+    var preset by remember { mutableStateOf<CameraPreset?>(null) }
+    Column(Modifier.fillMaxWidth().glassCard().padding(horizontal = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            StudioTool.entries.forEach { option ->
+                Control(option.label, chosen = tab == option, fontSize = 14.sp, tier = ControlTier.GHOST) { tab = option }
+            }
+            Spacer(Modifier.weight(1f))
+            Control("复位", enabled = editable, fontSize = 14.sp, tier = ControlTier.GHOST) {
+                store.resetCamera()
+                preset = null
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            when (tab) {
+                StudioTool.POSITION -> {
+                    val presets = listOf(CameraPreset.WIDE to "大全景", CameraPreset.DIALOGUE to "中景",
+                        CameraPreset.OVER_SHOULDER to "过肩", CameraPreset.LOW to "低机位")
+                    for ((option, label) in presets) {
+                        Control(label, chosen = preset == option, enabled = editable, fontSize = 14.sp,
+                            horizontalPadding = 8.dp) {
+                            store.cameraPreset(option)
+                            preset = option
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Control("关", chosen = !controls.followHead && !controls.followController, enabled = editable,
+                        fontSize = 14.sp, horizontalPadding = 7.dp, tier = ControlTier.GHOST) {
+                        store.setFollowHeadPose(false)
+                    }
+                    Control("跟头", chosen = controls.followHead, enabled = editable, fontSize = 14.sp,
+                        horizontalPadding = 7.dp, tier = ControlTier.GHOST, accentText = GlassCyan.takeIf { controls.followHead }) {
+                        store.setFollowHeadPose(true)
+                        preset = null
+                    }
+                    Control("手柄", chosen = controls.followController, enabled = editable, fontSize = 14.sp,
+                        horizontalPadding = 7.dp, tier = ControlTier.GHOST, accentText = GlassCyan.takeIf { controls.followController }) {
+                        store.setFollowControllerPose()
+                        preset = null
+                    }
+                    Control("键鼠", chosen = padVisible || controls.developerCodeMode, fontSize = 14.sp, tier = ControlTier.GHOST,
+                        enabled = !controls.developerCodeMode) { padVisible = !padVisible }
+                }
+                StudioTool.MOTION -> {
+                    Shot.entries.forEach { shot ->
+                        Control(shot.label, chosen = controls.shot == shot, enabled = editable, fontSize = 14.sp) {
+                            store.startShot(shot)
+                            preset = null
+                        }
+                    }
+                    Text("时长 · 录运镜 / A→B", color = GlassMuted, fontSize = 14.sp, modifier = Modifier.padding(start = 5.dp))
+                    for (seconds in listOf(3, 5)) {
+                        Control("${seconds}s", chosen = duration == seconds, enabled = editable, fontSize = 14.sp,
+                            horizontalPadding = 6.dp) { store.setMotionDuration(seconds) }
+                    }
+                    Control("设起幅 (A)", enabled = readyToCapture, fontSize = 14.sp, tier = ControlTier.PRIMARY, onClick = onStart)
+                }
+                StudioTool.FRAME -> {
+                    val snapshot = store.state.collectAsState()
+                    val roll by remember { derivedStateOf { snapshot.value.camera.roll } }
+                    Text("荷兰角", color = GlassMuted, fontSize = 14.sp)
+                    for (angle in listOf(-15, 0, 15)) {
+                        Control(if (angle > 0) "+$angle°" else "$angle°", chosen = roll == angle.toFloat(), enabled = editable,
+                            fontSize = 14.sp) { store.setCameraRoll(angle.toFloat()) }
+                    }
+                    Control("风格：${controls.style.label} ↻", enabled = editable, fontSize = 14.sp) {
+                        store.style(Style.entries[(controls.style.ordinal + 1) % Style.entries.size])
+                    }
+                    Control("监视器", chosen = controls.finder, fontSize = 14.sp) { store.toggleViewfinder() }
+                }
+            }
+        }
+        if (tab == StudioTool.POSITION && (padVisible || controls.developerCodeMode)) {
+            AndroidView(
+                factory = { context -> CameraPad(context) { runCatching { haptic.feedback(HapticPress, HandController.Right) } } },
+                modifier = Modifier.fillMaxWidth().height(36.dp).spatialHoverEffect(SpatialHoverStyle.Highlight)
+            )
         }
     }
 }
 
 @Composable
-private fun StudioRecordControl(active: Boolean, enabled: Boolean, onRecord: () -> Unit, onStop: () -> Unit) {
+private fun StudioRecordControl(active: Boolean, enabled: Boolean, duration: Int, onRecord: () -> Unit, onStop: () -> Unit) {
+    val label = if (active) "结束录制" else "录运镜 · ${duration}s"
     val latestActive by rememberUpdatedState(active)
     val latestEnabled by rememberUpdatedState(enabled)
     val latestRecord by rememberUpdatedState(onRecord)
@@ -889,7 +948,7 @@ private fun StudioRecordControl(active: Boolean, enabled: Boolean, onRecord: () 
             .border(1.dp, if (active) GlassCrimson else GlassTileBorder, RoundedCornerShape(12.dp))
             .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = enabled || active)
             .semantics {
-                if (enabled || active) onClick(label = if (active) "结束录制" else "录运镜") {
+                if (enabled || active) onClick(label = label) {
                     if (latestActive) latestStop() else if (latestEnabled) latestRecord()
                     true
                 }
@@ -907,11 +966,11 @@ private fun StudioRecordControl(active: Boolean, enabled: Boolean, onRecord: () 
                     if (stopping || (up != null && up.uptimeMillis - down.uptimeMillis >= 450L)) latestStop()
                 }
             }
-            .padding(horizontal = 14.dp), contentAlignment = Alignment.Center
+            .padding(horizontal = 9.dp), contentAlignment = Alignment.Center
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).background(GlassCrimson, CircleShape))
-            Text(if (active) "结束录制" else "录运镜", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = Paper, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }
