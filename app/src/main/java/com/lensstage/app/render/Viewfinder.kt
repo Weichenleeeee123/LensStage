@@ -23,7 +23,6 @@ internal class Viewfinder(
     private val resources = mutableListOf<Resource>()
     private val camera = SceneCaptureComponent()
     private var focal = 0
-    private var clipScale = 0f
     private var lastPose: Camera? = null
     private lateinit var cameraYaw: Entity
     private lateinit var observer: Entity
@@ -55,7 +54,7 @@ internal class Viewfinder(
         camera.captureMode = SceneCaptureMode.MANUAL
 
         val group = child(root, "Cinema monitor group",
-            if (tabletop) Vector3(.145f, .144f, -.20f) else Vector3(0f, 1.64f, -1.55f))
+            if (tabletop) Vector3(.145f, .144f, .10f) else Vector3(0f, 1.64f, -1.55f))
         if (tabletop) group.components.get<TransformComponent>()!!.setScaleVector(Vector3(.42f / SCREEN_W))
         group.enabled = false
         screenGroup = group
@@ -197,11 +196,10 @@ internal class Viewfinder(
         lastPose = pose
     }
 
-    fun lens(mm: Int, scale: Float = 1f) {
-        if (mm == focal && scale == clipScale) return
-        camera.setPerspectiveCameraParameters(verticalFov(mm), 16f / 9f, CAMERA_NEAR * scale, CAMERA_FAR * scale)
+    fun lens(mm: Int) {
+        if (mm == focal) return
+        camera.setPerspectiveCameraParameters(verticalFov(mm), 16f / 9f, CAMERA_NEAR, CAMERA_FAR)
         focal = mm
-        clipScale = scale
     }
 
     private fun child(parent: Entity, name: String, position: Vector3) = Entity().also {

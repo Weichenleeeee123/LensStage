@@ -734,7 +734,7 @@ internal class FilmSetRenderer(
             scale
         }
         if (previous?.camera != state.camera || previous?.focal != state.focal) syncMiniCamera(state)
-        syncFinder(state, scale)
+        syncFinder(state)
         if (!studio) {
             if (old == null || old.board !== state.board || old.anchorShotId != state.anchorShotId ||
                 old.recalledShotId != state.recalledShotId || old.hasScene != state.hasScene) syncShotPins(state)
@@ -791,7 +791,7 @@ internal class FilmSetRenderer(
         if (!studio) captureLiveTable()
     }
 
-    private fun syncFinder(state: SetState, scale: Float) {
+    private fun syncFinder(state: SetState) {
         val visible = if (studio) hudVisible && state.viewfinderVisible else state.captureMrPip
         if (!studio && visible && finder == null) {
             val monitor = Entity().also { root.addChild(it) }
@@ -799,7 +799,7 @@ internal class FilmSetRenderer(
         }
         finder?.apply {
             if (studio || visible) {
-                lens(state.focal, if (studio) 1f else scale)
+                lens(state.focal)
                 pose(state.camera)
                 setAspectScope(state.aspectScope)
             }
