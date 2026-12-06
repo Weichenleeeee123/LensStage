@@ -273,12 +273,15 @@ fun HomeStage(studio: Boolean) {
         var lastPosition = V3()
         var hitLimit = false
         var inputMode: String? = null
+        var gesture: Any? = null
         fun meters(pixel: Float) = with(density) { lengths.dpToLength(pixel.toDp(), LengthUnit.Meters) }
         fun ray(value: SpatialDragValue) = when (value.interactionKind) {
             InteractionKind.Pointer, InteractionKind.RayBasedPinch -> renderer?.stageDragRay(value.inputDevicePose)
             else -> null
         }
         fun reset() {
+            store.commitGestureUndo(gesture)
+            gesture = null
             target.clear()
             motion.clear()
             anchor = null
@@ -294,6 +297,7 @@ fun HomeStage(studio: Boolean) {
                 val snapshot = store.state.value
                 val prop = snapshot.props.firstOrNull { it.id == id }
                 if (prop != null && target.lock(prop.id, snapshot.selected, store::select)) {
+                    gesture = store.beginGestureUndo()
                     store.finishConstruction()
                     store.finishSceneAdjustment()
                     start = prop.position
@@ -342,7 +346,7 @@ fun HomeStage(studio: Boolean) {
                 }
                 val movement = if (prop.lamp != null) delta else delta.copy(y = 0f)
                 if (movement != V3()) {
-                    store.dragProp(id, movement)
+                    store.dragProp(id, movement, gesture)
                     lastPosition = store.state.value.props.firstOrNull { it.id == id }?.position ?: lastPosition
                     val correction = (prop.position + movement) + lastPosition * -1f
                     hitLimit = hitLimit || abs(correction.x) > .001f || abs(correction.y) > .001f || abs(correction.z) > .001f
@@ -353,39 +357,51 @@ fun HomeStage(studio: Boolean) {
     val scale = if (studio) Modifier else Modifier.pointerInput(context) {
         val motion = GestureDeltaFilter()
         val target = PropGestureTarget()
+        var gesture: Any? = null
         detectSpatialScaleGesture(context = context, targetedToEntity = hitProps, onScaleEnd = {
             target.id?.let {
                 val tail = motion.drain().x
-                if (tail != 0f) store.scaleBy(it, exp(tail))
+                if (tail != 0f) store.scaleBy(it, exp(tail), gesture)
                 finishGesture()
             }
             target.clear()
+            store.commitGestureUndo(gesture)
+            gesture = null
         }) { value ->
             val id = target.id ?: value.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
             val factor = value.scaleValue
             if (id != null && factor.isFinite() && factor > 0f && factor != 1f) {
-                if (target.lock(id, store.state.value.selected, store::select)) motion.clear()
+                if (target.lock(id, store.state.value.selected, store::select)) {
+                    motion.clear()
+                    gesture = store.beginGestureUndo()
+                }
                 val pass = motion.push(V3(x = ln(factor.coerceIn(.25f, 4f)))).x
-                target.id?.let { store.scaleBy(it, exp(pass)) }
+                target.id?.let { store.scaleBy(it, exp(pass), gesture) }
             }
         }
     }
     val rotate = if (studio) Modifier else Modifier.pointerInput(context) {
         val motion = GestureDeltaFilter()
         val target = PropGestureTarget()
+        var gesture: Any? = null
         detectSpatialRotateGesture(context = context, targetedToEntity = hitProps, onRotateEnd = {
             target.id?.let {
                 val tail = motion.drain().x
-                if (tail != 0f) store.rotateYawBy(it, tail)
+                if (tail != 0f) store.rotateYawBy(it, tail, gesture)
                 finishGesture()
             }
             target.clear()
+            store.commitGestureUndo(gesture)
+            gesture = null
         }) { value ->
             val id = target.id ?: value.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
             val delta = gestureYawDelta(value.rotation.degree, value.rotation.axis.y, value.rotation.axis.z)
             if (id != null && abs(delta) > .01f) {
-                if (target.lock(id, store.state.value.selected, store::select)) motion.clear()
-                target.id?.let { store.rotateYawBy(it, motion.push(V3(x = delta)).x) }
+                if (target.lock(id, store.state.value.selected, store::select)) {
+                    motion.clear()
+                    gesture = store.beginGestureUndo()
+                }
+                target.id?.let { store.rotateYawBy(it, motion.push(V3(x = delta)).x, gesture) }
             }
         }
     }

@@ -113,7 +113,7 @@ internal object ArkTransport : AiTransport {
     internal fun editPayload(boundary: String, model: String, prompt: String, guide: ByteArray, cast: ByteArray, continuity: ByteArray?): ByteArray {
         val body = ByteArrayOutputStream()
         fun line(s: String) { body.write((s + "\r\n").toByteArray()) }
-        for ((key, value) in mapOf("model" to model, "prompt" to prompt, "size" to "auto", "n" to "1")) {
+        for ((key, value) in mapOf("model" to model, "prompt" to prompt.withContinuityReference(continuity != null), "size" to "auto", "n" to "1")) {
             line("--" + boundary); line("Content-Disposition: form-data; name=\"$key\""); line(""); line(value)
         }
         for ((label, bytes) in listOfNotNull("guide" to guide, "cast" to cast, continuity?.let { "continuity" to it })) {

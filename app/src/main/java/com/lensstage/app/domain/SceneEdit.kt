@@ -6,6 +6,9 @@ internal sealed interface SceneIntent {
     data class Patch(val value: ScenePatch) : SceneIntent
 }
 
+internal fun resolveSceneCommand(intent: SceneIntent, allowReplacement: Boolean): SceneIntent? =
+    if (!allowReplacement && intent == SceneIntent.Rebuild) null else intent
+
 class SceneAdjustment(val before: Map<Int, Prop>)
 
 internal data class PropUpdate(

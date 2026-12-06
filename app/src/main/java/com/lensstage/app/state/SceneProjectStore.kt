@@ -28,6 +28,7 @@ internal class SceneProjectStore(filesDir: File) {
         val doc = JSONObject().put("projectId", id).put("name", summary.name).put("updatedAtMs", summary.updatedAtMs)
             .put("style", state.style.name).put("script", state.script).put("customStylePrompt", state.customStylePrompt)
             .put("castImagePath", state.castImagePath).put("anchorShotId", state.anchorShotId)
+            .put("builtInCastStyle", state.builtInCastStyle?.name)
             .put("camera", JSONObject().put("position", vector(state.camera.position)).put("yaw", state.camera.yaw).put("pitch", state.camera.pitch))
             .put("focal", state.focal).put("aspectScope", state.aspectScope).put("fullSet", state.fullSet)
             .put("selected", state.selected).put("props", JSONArray(state.props.map(::encodeProp)))
@@ -47,6 +48,7 @@ internal class SceneProjectStore(filesDir: File) {
             currentProjectId = id, style = Style.valueOf(doc.getString("style")), script = doc.getString("script"),
             customStylePrompt = doc.optString("customStylePrompt"), castImagePath = doc.textOrNull("castImagePath"),
             anchorShotId = doc.textOrNull("anchorShotId"),
+            builtInCastStyle = doc.textOrNull("builtInCastStyle")?.let(Style::valueOf),
             camera = Camera(camera.getJSONArray("position").vector(), camera.float("yaw"), camera.float("pitch")),
             focal = doc.getInt("focal"), aspectScope = doc.getBoolean("aspectScope"), fullSet = doc.getBoolean("fullSet"),
             selected = doc.optInt("selected", -1), props = List(props.length()) { decodeProp(props.getJSONObject(it)) },

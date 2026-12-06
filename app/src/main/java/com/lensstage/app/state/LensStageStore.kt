@@ -34,7 +34,8 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val anchorShotId: String? = null, val currentProjectId: String? = null,
                     val projects: List<SceneProjectInfo> = emptyList(),
                     val canUndo: Boolean = false, val canRedo: Boolean = false,
-                    val developerCodeMode: Boolean = false) {
+                    val developerCodeMode: Boolean = false, internal val sceneRevision: Long = 0L,
+                    val builtInCastStyle: Style? = null) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     val hasCapturedShot: Boolean get() = board.any { it.image != null }
     internal fun boardSlot(number: Int): Int =
@@ -65,29 +66,32 @@ object LensStageStore {
     private data class SceneSnapshot(
         val props: List<Prop>, val selected: Int, val style: Style, val script: String, val fullSet: Boolean,
         val customStylePrompt: String, val castImagePath: String?, val anchorShotId: String?,
-        val camera: Camera, val focal: Int, val aspectScope: Boolean,
+        val camera: Camera, val focal: Int, val aspectScope: Boolean, val builtInCastStyle: Style?,
     ) {
         fun restore(state: SetState) = state.copy(props = props, selected = selected, style = style, script = script,
             fullSet = fullSet, customStylePrompt = customStylePrompt, castImagePath = castImagePath, anchorShotId = anchorShotId,
-            camera = camera, focal = focal, aspectScope = aspectScope, construction = null, adjustment = null, shot = null)
+            camera = camera, focal = focal, aspectScope = aspectScope, builtInCastStyle = builtInCastStyle,
+            construction = null, adjustment = null, shot = null)
     }
 
     private fun SetState.sceneSnapshot() = SceneSnapshot(props, selected, style, script, fullSet,
-        customStylePrompt, castImagePath, anchorShotId, camera, focal, aspectScope)
+        customStylePrompt, castImagePath, anchorShotId, camera, focal, aspectScope, builtInCastStyle)
 
     private const val UNDO_LIMIT = 20
     private val historyLock = Any()
     private val undoStack = ArrayDeque<SceneSnapshot>()
     private val redoStack = ArrayDeque<SceneSnapshot>()
-    private var activeGesture: Any? = null
+    private val activeGestures = mutableSetOf<Any>()
     private var gestureRecorded = false
 
     internal fun beginGestureUndo(): Any = synchronized(historyLock) {
-        Any().also { activeGesture = it; gestureRecorded = false }
+        if (activeGestures.isEmpty()) gestureRecorded = false
+        Any().also { activeGestures.add(it) }
     }
 
     internal fun commitGestureUndo(gesture: Any?) = synchronized(historyLock) {
-        if (gesture != null && activeGesture === gesture) activeGesture = null
+        if (gesture != null) activeGestures.remove(gesture)
+        Unit
     }
 
     private fun ArrayDeque<SceneSnapshot>.push(snapshot: SceneSnapshot) {
@@ -102,7 +106,7 @@ object LensStageStore {
     }
 
     private fun commitSceneChange(gesture: Any?, change: (SetState) -> SetState) {
-        if (gesture != null && gesture !== activeGesture) return
+        if (gesture != null && gesture !in activeGestures) return
         while (true) {
             val current = mutable.value
             val next = change(current)
@@ -112,14 +116,14 @@ object LensStageStore {
             if (record) {
                 undoStack.push(current.sceneSnapshot())
                 redoStack.clear()
-                if (gesture == null) activeGesture = null else gestureRecorded = true
+                if (gesture == null) activeGestures.clear() else gestureRecorded = true
             }
             return
         }
     }
 
     private fun restoreHistory(from: ArrayDeque<SceneSnapshot>, to: ArrayDeque<SceneSnapshot>) = synchronized(historyLock) {
-        activeGesture = null
+        activeGestures.clear()
         val snapshot = from.removeLastOrNull() ?: return@synchronized
         while (true) {
             val current = mutable.value
@@ -297,8 +301,10 @@ object LensStageStore {
     private fun useScene(scene: SetState) = synchronized(historyLock) {
         undoStack.clear()
         redoStack.clear()
-        activeGesture = null
-        mutable.update { scene.sceneSnapshot().restore(it).copy(currentProjectId = scene.currentProjectId).historyFlags() }
+        activeGestures.clear()
+        mutable.update {
+            scene.sceneSnapshot().restore(it).copy(currentProjectId = scene.currentProjectId, sceneRevision = it.sceneRevision + 1).historyFlags()
+        }
     }
 
     internal fun setDeveloperCodeMode(context: Context, enabled: Boolean) {
@@ -308,8 +314,8 @@ object LensStageStore {
 
     fun style(value: Style) = sceneChange { it.copy(style = value) }
     fun setCastImage(path: String?) = sceneChange { it.copy(castImagePath = path) }
-    internal fun selectBuiltInCast(style: Style) = sceneChange { it.copy(style = style, castImagePath = null) }
-    fun setCustomStylePrompt(text: String, gesture: Any? = null) = sceneChange(gesture) { it.copy(customStylePrompt = text) }
+    internal fun selectBuiltInCast(style: Style) = sceneChange { it.copy(builtInCastStyle = style, castImagePath = null) }
+    fun setCustomStylePrompt(text: String) = sceneChange { it.copy(customStylePrompt = text) }
     fun setAnchorShot(shotId: String?) = sceneChange { it.copy(anchorShotId = shotId) }
     internal fun restoreShotHistory(shots: List<Still>) = mutable.update { s ->
         s.copy(archivedShots = shots.sortedBy { it.number })
@@ -327,9 +333,12 @@ object LensStageStore {
                 else s.shotArrivals
         )
     }
-    internal fun pickInspiration(style: Style) {
+    internal fun pickInspiration(style: Style, expected: SetState? = null): Boolean {
         val scene = OfflineFilmSets.build(style)
-        applyBlueprint(scene.props, OfflineFilmSets.title(style), scene.style, scene.camera)
+        val title = OfflineFilmSets.title(style)
+        if (expected != null) return replaceSceneIfUnchanged(expected, scene.props, title, scene.style, scene.camera)
+        applyBlueprint(scene.props, title, scene.style, scene.camera)
+        return true
     }
 
     fun applyBlueprint(props: List<Prop>, script: String, style: Style? = null, setup: CameraSetup? = null) = sceneChange { s ->
@@ -344,9 +353,20 @@ object LensStageStore {
                 else updated.startConstruction(next.mapTo(mutableSetOf()) { it.id }, fullSet = true)
             }
     }
+
+    internal fun replaceSceneIfUnchanged(expected: SetState, props: List<Prop>, script: String, style: Style, setup: CameraSetup?): Boolean =
+        synchronized(historyLock) {
+            val current = state.value
+            if (current.sceneRevision != expected.sceneRevision || current.props !== expected.props || current.style != expected.style ||
+                current.script != expected.script || current.castImagePath != expected.castImagePath ||
+                current.customStylePrompt != expected.customStylePrompt) return@synchronized false
+            applyBlueprint(props, script, style, setup)
+            true
+        }
+
     internal fun applyScenePatch(expected: SetState, patch: ScenePatch, refined: Pair<Int, Model.CodeMesh>? = null): Boolean = synchronized(historyLock) {
         val baseline = mutable.value
-        if (baseline.props !== expected.props || baseline.style != expected.style || baseline.currentProjectId != expected.currentProjectId) return@synchronized false
+        if (baseline.props !== expected.props || baseline.style != expected.style || baseline.sceneRevision != expected.sceneRevision) return@synchronized false
         commitSceneChange(null) { current ->
             val revision = refined?.takeIf { (id, model) -> current.props.any { it.id == id && it.model != model } }
             val next = patch.apply(current.props, revision)

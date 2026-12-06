@@ -170,7 +170,7 @@ internal fun SpatialSlider(
     max: Float,
     step: Float = 0f,
     modifier: Modifier = Modifier,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float, Any?) -> Unit
 ) {
     val fraction = SliderMath.valueToFraction(value, min, max)
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
@@ -184,14 +184,14 @@ internal fun SpatialSlider(
         dragFraction = fraction
     }
 
-    fun emitValue(targetFraction: Float) {
+    fun emitValue(targetFraction: Float, gesture: Any? = null) {
         val mapped = SliderMath.fractionToValue(targetFraction, min, max, step)
         val stepThreshold = if (step > 0f) step * 0.5f else (max - min) * 0.05f
         if (abs(mapped - lastHapticVal) >= stepThreshold) {
             lastHapticVal = mapped
             runCatching { haptic.feedback(HapticStep, HandController.Right) }
         }
-        onChangeState(mapped)
+        onChangeState(mapped, gesture)
     }
 
     Row(
@@ -226,16 +226,27 @@ internal fun SpatialSlider(
                     }
                 }
                 .pointerInput(min, max, step) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            dragFraction = if (trackWidthPx > 1f) (offset.x / trackWidthPx).coerceIn(0f, 1f) else currentFraction
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            dragFraction = (dragFraction + dragAmount / trackWidthPx).coerceIn(0f, 1f)
-                            emitValue(dragFraction)
-                        }
-                    )
+                    val store = com.lensstage.app.state.LensStageStore
+                    var gesture: Any? = null
+                    fun endGesture() {
+                        store.commitGestureUndo(gesture)
+                        gesture = null
+                    }
+                    try {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                gesture = store.beginGestureUndo()
+                                dragFraction = if (trackWidthPx > 1f) (offset.x / trackWidthPx).coerceIn(0f, 1f) else currentFraction
+                            },
+                            onDragEnd = ::endGesture,
+                            onDragCancel = ::endGesture,
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragFraction = (dragFraction + dragAmount / trackWidthPx).coerceIn(0f, 1f)
+                                emitValue(dragFraction, gesture)
+                            }
+                        )
+                    } finally { endGesture() }
                 },
             contentAlignment = Alignment.CenterStart
         ) {

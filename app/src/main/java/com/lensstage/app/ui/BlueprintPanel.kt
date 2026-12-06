@@ -139,6 +139,7 @@ internal fun SettingsPanel(done: () -> Unit) {
     var video by remember { mutableStateOf(store.config.video) }
     var edits by remember { mutableStateOf(store.config.edits) }
     var buildSound by remember { mutableStateOf(store.state.value.buildSoundEnabled) }
+    var developerCode by remember { mutableStateOf(store.state.value.developerCodeMode) }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -210,6 +211,7 @@ internal fun SettingsPanel(done: () -> Unit) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Control("建造音效", chosen = buildSound, fontSize = 16.sp) { buildSound = !buildSound }
+            Control("开发者源码编辑", chosen = developerCode, fontSize = 16.sp) { developerCode = !developerCode }
             Spacer(Modifier.weight(1f))
             Control("返回", fontSize = 16.sp, onClick = done)
             Control("保存", chosen = true, fontSize = 16.sp, hapticType = HapticStrong) {
@@ -242,6 +244,7 @@ internal fun SettingsPanel(done: () -> Unit) {
                         context, settings
                     )
                     store.buildSound(buildSound)
+                    store.setDeveloperCodeMode(context, developerCode)
                     done()
                 } catch (_: Exception) {
                     error = "无法保存模型连接设置"

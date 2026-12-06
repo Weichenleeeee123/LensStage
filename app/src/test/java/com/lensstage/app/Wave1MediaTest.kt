@@ -109,6 +109,28 @@ class Wave1MediaTest {
         assertArrayEquals(png, ImageGeneratorClient(vertex = vertex).render(settings, sampleFrame(guide), cast.path, anchor.path) { error(it) })
     }
 
+    @Test fun explicitlySelectedBuiltInCastIsIndependentOfSceneStyle() = runBlocking {
+        val dir = fixture()
+        val guide = File(dir, "guide.png").apply { writeBytes(png) }
+        val transport = object : Transport() {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                assertEquals(2, body.getJSONArray("image").length())
+                assertFalse(body.getString("prompt").contains(CONTINUITY_DIRECTION))
+                return response
+            }
+        }
+        val scene = SetState(style = Style.RAIN, builtInCastStyle = Style.SUN)
+        val frame = sampleFrame(guide).copy(prompt = scene.exposurePrompt("asset:missing.jpg"))
+        assertTrue(frame.prompt.contains(Style.SUN.direction))
+        assertArrayEquals(byteArrayOf(1, 2, 3), ImageGeneratorClient(transport).render(
+            AiSettings(), frame, null, "asset:missing.jpg", scene.builtInCastStyle
+        ) { asset ->
+            if (asset == "missing.jpg") throw java.io.FileNotFoundException(asset)
+            assertEquals(Style.SUN.asset("cast"), asset)
+            jpeg
+        })
+    }
+
     @Test fun motionWaitsForRenderedStartAndNeverAnchorsToAnOfflineGuide() = runBlocking {
         val dir = fixture()
         val guide = File(dir, "guide.png").apply { writeBytes(png) }

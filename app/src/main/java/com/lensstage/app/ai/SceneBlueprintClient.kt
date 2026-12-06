@@ -28,7 +28,16 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         script: String,
         reference: ByteArray?,
         style: Style,
-        useCustomDirection: Boolean = false,
+        onProgress: suspend (ScenePhase) -> Unit = {},
+    ): BlueprintResult = build(ctx, config, script, reference, style, false, onProgress)
+
+    suspend fun build(
+        ctx: Context,
+        config: AiSettings,
+        script: String,
+        reference: ByteArray?,
+        style: Style,
+        useCustomDirection: Boolean,
         onProgress: suspend (ScenePhase) -> Unit = {}
     ): BlueprintResult = build(config, script, reference, style, useCustomDirection, onProgress)
 

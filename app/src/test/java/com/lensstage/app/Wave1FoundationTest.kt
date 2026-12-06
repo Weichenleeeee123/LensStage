@@ -11,6 +11,17 @@ import java.io.File
 import java.nio.file.Files
 
 class Wave1FoundationTest {
+    @Test fun sceneCommandNeverRebuildsInTweakModeWithoutConfirmation() {
+        val descriptive = SceneEdit.intent("一座蓝色宫殿立在山岗上", openingSet, 2)
+        assertEquals(SceneIntent.Rebuild, descriptive)
+        assertNull(resolveSceneCommand(descriptive, allowReplacement = false))
+        assertEquals(SceneIntent.Rebuild, resolveSceneCommand(descriptive, allowReplacement = true))
+        val localPatch = SceneEdit.intent("把灯调暗一点", openingSet, 2)
+        assertTrue(localPatch is SceneIntent.Patch)
+        assertEquals(localPatch, resolveSceneCommand(localPatch, allowReplacement = false))
+        assertEquals(SceneIntent.AskOnline, resolveSceneCommand(SceneIntent.AskOnline, allowReplacement = false))
+    }
+
     @Test fun historyRetainsOnlyTwentyDiscreteChangesAndInvalidatesRedoOnEdit() {
         val store = LensStageStore
         val initial = store.state.value
@@ -49,7 +60,10 @@ class Wave1FoundationTest {
             val before = store.state.value
             val id = requireNotNull(before.subject).id
             val gesture = store.beginGestureUndo()
+            val simultaneous = store.beginGestureUndo()
             repeat(60) { index -> store.edit(id, gesture) { it.copy(rotation = V3(y = index + 1f)) } }
+            store.edit(id, simultaneous) { it.copy(scale = 1.5f) }
+            store.commitGestureUndo(simultaneous)
             store.commitGestureUndo(gesture)
             store.undo()
             assertEquals(before.props, store.state.value.props)
@@ -82,7 +96,7 @@ class Wave1FoundationTest {
         )))
         val mesh = CodeCadEngine.compileToModel("Step", "grounded { box(2,.4,2) }").first
         val scene = SetState(
-            style = Style.SUN, script = "Act two", customStylePrompt = "Watercolor", castImagePath = "/cast/a.jpg",
+            style = Style.SUN, script = "Act two", customStylePrompt = "Watercolor", castImagePath = "/cast/a.jpg", builtInCastStyle = Style.NEON,
             anchorShotId = "approved", camera = Camera(V3(2f, 3f, 4f), -22f, 12f), selected = 2,
             focal = 85, aspectScope = true, fullSet = false,
             props = listOf(stock(1, Asset.CYAN, V3(0f, 3f, 2f)).copy(lamp = Lamp(Gel.COOL, 2300f, 6400)),

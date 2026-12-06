@@ -51,7 +51,7 @@ internal object FilmProduction {
                 LensStageStore.publish(frame)
                 pending = frame
                 onGuide("${guide.millis.toInt()} ms")
-                val completed=ImageGeneratorClient().generate(ctx,settings,frame,snap.castImagePath,anchor)
+                val completed=ImageGeneratorClient().generate(ctx,settings,frame,snap.castImagePath,anchor,snap.builtInCastStyle)
                 withContext(Dispatchers.IO) { save(completed) }
                 LensStageStore.publish(completed)
                 Log.i("LensStageBoard","Ready shot=${frame.number} source=${completed.source}")
@@ -110,7 +110,7 @@ internal object FilmProduction {
                     millis = endGuide.millis
                 )
                 val completed = generateMotionFrames(pending, endSeed, startSnap, endSnap) { frame, cast, continuity ->
-                    client.generate(ctx, settings, frame, cast, continuity)
+                    client.generate(ctx, settings, frame, cast, continuity, startSnap.builtInCastStyle)
                 }
                 withContext(Dispatchers.IO) { save(completed) }
                 LensStageStore.publish(completed)
@@ -130,7 +130,7 @@ internal object FilmProduction {
         val completedStart = generate(start, startSnap.castImagePath, startSnap.continuityAnchorPath())
         val continuity = completedStart.generatedReferencePath()
         val endDirection = endSnap.copy(style = startSnap.style, castImagePath = startSnap.castImagePath,
-            customStylePrompt = startSnap.customStylePrompt, aspectScope = startSnap.aspectScope)
+            customStylePrompt = startSnap.customStylePrompt, aspectScope = startSnap.aspectScope, builtInCastStyle = startSnap.builtInCastStyle)
         val completedEnd = generate(end.copy(prompt = endDirection.exposurePrompt(continuity)), startSnap.castImagePath, continuity)
         return completedStart.copy(motion = start.motion?.copy(endImage = completedEnd.image, endSource = completedEnd.source))
     }
@@ -292,7 +292,7 @@ internal fun SetState.exposurePrompt(continuity: String?): String = filmPrompt(
     props, camera, focal, style, script, aspectScope,
     customStylePrompt.ifBlank {
         if (castImagePath?.let(::File)?.isFile == true) "Match the cast reference for appearance and wardrobe; take visual direction from the scene description."
-        else ""
+        else builtInCastStyle?.direction.orEmpty()
     },
     hasContinuityAnchor = continuity != null,
 )

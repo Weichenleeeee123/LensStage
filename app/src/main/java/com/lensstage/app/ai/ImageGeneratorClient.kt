@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import com.lensstage.app.domain.CONTINUITY_DIRECTION
 import com.lensstage.app.domain.Still
+import com.lensstage.app.domain.Style
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,6 +21,7 @@ internal class ImageGeneratorClient(
     suspend fun generate(
         ctx: Context, settings: AiSettings, frame: Still,
         castOverridePath: String? = null, continuityRefPath: String? = null,
+        builtInCastStyle: Style? = null,
     ): Still =
         withContext(Dispatchers.IO) {
             val unavailable = settings.mediaUnavailableReason
@@ -27,7 +29,7 @@ internal class ImageGeneratorClient(
             val reason = if (unavailable != null) unavailable else try {
                 val timeoutSeconds = if (useVertex) 80 else 25
                 val result = withTimeoutOrNull(timeoutSeconds * 1_000L) {
-                    val bytes = render(settings, frame, castOverridePath, continuityRefPath) { path ->
+                    val bytes = render(settings, frame, castOverridePath, continuityRefPath, builtInCastStyle) { path ->
                         ctx.assets.open(path).use { it.readBytes() }
                     }
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -51,17 +53,18 @@ internal class ImageGeneratorClient(
 
     internal suspend fun render(
         settings: AiSettings, frame: Still, castOverridePath: String?, continuityRefPath: String?,
+        builtInCastStyle: Style? = null,
         readAsset: (String) -> ByteArray,
     ): ByteArray {
-        val cast = castOverridePath?.let(::File)?.takeIf(File::isFile)?.readBytes() ?: readAsset(frame.style.asset("cast"))
+        val cast = castOverridePath?.let(::File)?.takeIf(File::isFile)?.readBytes()
+            ?: readAsset((builtInCastStyle ?: frame.style).asset("cast"))
         val continuity = continuityRefPath?.let { path ->
             runCatching {
                 if (path.startsWith("asset:")) readAsset(path.removePrefix("asset:"))
                 else File(path).takeIf(File::isFile)?.readBytes()
             }.getOrNull()
         }
-        val basePrompt = frame.prompt.replace(CONTINUITY_DIRECTION, "").trim()
-        val prompt = if (continuity != null) "$basePrompt $CONTINUITY_DIRECTION" else basePrompt
+        val prompt = frame.prompt.withContinuityReference(continuity != null)
         val guide = frame.guide.readBytes()
         return if (settings.mediaProvider != MediaProvider.ARK) {
             vertex.image(settings.vertex, prompt, guide, cast, settings.activeVertexProxy, continuity)
@@ -81,4 +84,10 @@ internal class ImageGeneratorClient(
         return if (data.has("b64_json")) Base64.getMimeDecoder().decode(data.getString("b64_json"))
             else transport.download(data.getString("url"))
     }
+}
+
+internal fun String.withContinuityReference(present: Boolean) = when {
+    present && !contains(CONTINUITY_DIRECTION) -> "$this $CONTINUITY_DIRECTION".trim()
+    !present && contains(CONTINUITY_DIRECTION) -> replace(" $CONTINUITY_DIRECTION", "").replace(CONTINUITY_DIRECTION, "").trim()
+    else -> this
 }

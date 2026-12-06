@@ -39,6 +39,7 @@ import com.lensstage.app.ai.presetRailing
 import com.lensstage.app.domain.*
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.SetState
+import com.lensstage.app.state.generatedReferencePath
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.haptic.controllerHapticFeedback
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
@@ -51,6 +52,9 @@ import com.pico.spatial.ui.platform.containers.OpenStageResult
 import com.pico.spatial.ui.platform.containers.StageStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private val Ink = GlassInk
@@ -146,9 +150,9 @@ private enum class DeskTab(val label: String) { AI("AI 造景"), STAGE("布景�
 fun DirectorPanel() {
     val store = LensStageStore
     val state by store.state.collectAsState()
-    val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(DeskTab.AI) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var projectsOpen by rememberSaveable { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().glassPanel(22.dp).padding(horizontal = 20.dp, vertical = 16.dp),
@@ -170,19 +174,26 @@ fun DirectorPanel() {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
+                    .weight(1f)
                     .clip(pill)
                     .background(GlassTile)
                     .border(1.dp, GlassSectionBorder, pill)
                     .padding(horizontal = 12.dp, vertical = 5.dp)
             )
-            Spacer(Modifier.weight(1f))
+            Control("↶", enabled = state.canUndo && !projectsOpen, horizontalPadding = 8.dp) { store.undo() }
+            Control("↷", enabled = state.canRedo && !projectsOpen, horizontalPadding = 8.dp) { store.redo() }
+            Control("场次", chosen = projectsOpen, fontSize = 16.sp, minHeight = 46.dp) {
+                projectsOpen = !projectsOpen
+                settingsOpen = false
+            }
             Control("⚙ 设置", chosen = settingsOpen, fontSize = 16.sp, minHeight = 46.dp) {
                 settingsOpen = !settingsOpen
+                projectsOpen = false
             }
             DropIn(enabled = state.hasScene)
         }
 
-        if (!settingsOpen) {
+        if (!settingsOpen && !projectsOpen) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DeskTab.entries.forEach { item ->
                     val active = tab == item
@@ -199,24 +210,11 @@ fun DirectorPanel() {
             }
         }
 
-        AiDirectorPanel(visible = !settingsOpen && tab == DeskTab.AI)
-        if (settingsOpen) {
-            val navigator = LocalSpatialNavigator.current
+        AiDirectorPanel(visible = !settingsOpen && !projectsOpen && tab == DeskTab.AI)
+        if (projectsOpen) {
+            ProjectPanel(state) { projectsOpen = false }
+        } else if (settingsOpen) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (state.archivedShots.isNotEmpty()) {
-                    Control("历史分镜", fontSize = 16.sp) {
-                        val slots = state.archivedShots.map { state.boardSlot(it.number) }.distinct().sorted()
-                        scope.launch {
-                            for (slot in slots) {
-                                val id = boardId(slot)
-                                if (!navigator.restoreWindowContainer(id, tag = "wall")) {
-                                    navigator.openWindowContainer(id, tag = "wall")
-                                }
-                            }
-                        }
-                        settingsOpen = false
-                    }
-                }
                 SettingsPanel { settingsOpen = false }
             }
         } else if (tab == DeskTab.STAGE) {
@@ -226,10 +224,122 @@ fun DirectorPanel() {
 }
 
 @Composable
+private fun ProjectPanel(state: SetState, close: () -> Unit) {
+    val store = LensStageStore
+    val context = LocalContext.current
+    val navigator = LocalSpatialNavigator.current
+    val scope = rememberCoroutineScope()
+    val current = state.projects.firstOrNull { it.projectId == state.currentProjectId }
+    var name by remember(state.sceneRevision, current?.name) {
+        mutableStateOf(current?.name ?: state.script.lineSequence().firstOrNull().orEmpty().take(24))
+    }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf<String?>(null) }
+    var chooseAnchor by remember { mutableStateOf(false) }
+    val anchors = remember(state.board, state.archivedShots) {
+        (state.board + state.archivedShots).distinctBy { it.id }.sortedByDescending { it.number }
+            .filter { it.generatedReferencePath() != null }
+    }
+
+    fun runProjectAction(message: String, action: () -> Unit) {
+        if (busy) return
+        busy = true
+        confirmation = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { action() }
+                notice = message
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                notice = "操作失败，原有场次未替换"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("场次管理", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            SpatialField("场次名称", name) { name = it.take(80) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Control("保存当前场次", chosen = true, enabled = !busy, fontSize = 16.sp) {
+                    val title = name
+                    runProjectAction("场次已保存") { store.saveProject(context, title) }
+                }
+                Control(if (confirmation == "new") "确认新建" else "新建空场次", enabled = !busy, fontSize = 16.sp) {
+                    if (confirmation == "new" || (!state.hasScene && state.props.isEmpty() && state.castImagePath == null &&
+                            state.customStylePrompt.isBlank() && state.anchorShotId == null && state.script.isBlank())) {
+                        runProjectAction("已新建空场次") { store.newProject(context) }
+                    } else confirmation = "new"
+                }
+            }
+            if (confirmation == "new" || confirmation?.startsWith("load:") == true) {
+                Text("未保存的修改不会保留。可先保存当前场次。", color = GlassMuted, fontSize = 14.sp)
+            }
+            if (notice.isNotBlank()) StatusPill(notice)
+            if (state.projects.isEmpty()) Text("暂无已保存的场次", color = GlassMuted, fontSize = 14.sp)
+            state.projects.forEach { project ->
+                val id = project.projectId
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (id == state.currentProjectId) "${project.name} · 当前" else project.name,
+                        modifier = Modifier.weight(1f), color = GlassPaper, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Control(if (confirmation == "load:$id") "确认加载" else "加载", enabled = !busy, fontSize = 14.sp) {
+                        if (confirmation == "load:$id") runProjectAction("已加载「${project.name}」") { store.loadProject(context, id) }
+                        else confirmation = "load:$id"
+                    }
+                    val removing = confirmation == "trash:$id"
+                    Control(if (removing) "确认移除" else "移除", enabled = !busy, fontSize = 14.sp, accentFill = GlassCrimson.takeIf { removing },
+                        accentText = GlassPaper.takeIf { removing }) {
+                        if (removing) runProjectAction("场次已从列表移除，文件保留") { store.deleteProject(context, id) }
+                        else confirmation = "trash:$id"
+                    }
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("分镜与连续性", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Control("历史分镜", enabled = state.archivedShots.isNotEmpty() && !busy, fontSize = 16.sp) {
+                    val slots = state.archivedShots.map { state.boardSlot(it.number) }.distinct().sorted()
+                    scope.launch {
+                        for (slot in slots) {
+                            val id = boardId(slot)
+                            if (!navigator.restoreWindowContainer(id, tag = "wall")) navigator.openWindowContainer(id, tag = "wall")
+                        }
+                        close()
+                    }
+                }
+                Control(if (chooseAnchor) "收起连续性锚点" else "选择连续性锚点", chosen = chooseAnchor,
+                    enabled = anchors.isNotEmpty() && !busy, fontSize = 16.sp) { chooseAnchor = !chooseAnchor }
+                if (state.anchorShotId != null) Control("清除锚点", enabled = !busy, fontSize = 16.sp) { store.setAnchorShot(null) }
+            }
+            anchors.firstOrNull { it.id == state.anchorShotId }?.let {
+                Text("当前锚点：镜头 ${it.number}", color = GlassMint, fontSize = 14.sp)
+            }
+            if (chooseAnchor) anchors.forEach { frame ->
+                Control("使用镜头 ${frame.number} · ${frame.style.label}", chosen = frame.id == state.anchorShotId, enabled = !busy, fontSize = 15.sp) {
+                    store.setAnchorShot(frame.id)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StageTuning(state: SetState) {
     val store = LensStageStore
     val assets = LocalContext.current.assets
     var family by rememberSaveable { mutableStateOf(Family.ACTOR) }
+    var clearArmed by remember(state.sceneRevision) { mutableStateOf(false) }
+    LaunchedEffect(clearArmed) {
+        if (clearArmed) {
+            delay(3000)
+            clearArmed = false
+        }
+    }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -249,7 +359,13 @@ private fun StageTuning(state: SetState) {
                         modifier = Modifier.weight(1f)
                     ) { family = item }
                 }
-                Control("清空", enabled = state.props.isNotEmpty(), fontSize = 15.sp) { store.clearSet() }
+                Control(if (clearArmed) "确认清空?" else "清空", enabled = state.props.isNotEmpty(), fontSize = 15.sp,
+                    accentFill = GlassCrimson.takeIf { clearArmed }, accentText = Paper.takeIf { clearArmed }) {
+                    if (clearArmed) {
+                        clearArmed = false
+                        store.clearSet()
+                    } else clearArmed = true
+                }
             }
             Asset.entries.filter { it.family == family }.chunked(4).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -307,25 +423,25 @@ private fun PropSliders(prop: Prop) {
     val lamp = prop.lamp
     if (lamp != null) {
         SpatialSlider("色温", "${lamp.kelvin} K", lamp.kelvin.toFloat(),
-            Gel.WARM.kelvin.toFloat(), Gel.COOL.kelvin.toFloat(), 100f) { next ->
-            store.edit(prop.id) { it.copy(lamp = it.lamp?.copy(temperature = next.toInt())) }
+            Gel.WARM.kelvin.toFloat(), Gel.COOL.kelvin.toFloat(), 100f) { next, gesture ->
+            store.edit(prop.id, gesture) { it.copy(lamp = it.lamp?.copy(temperature = next.toInt())) }
         }
-        SpatialSlider("亮度", "${lamp.intensity.toInt()} lm", lamp.intensity, 0f, 25000f, 250f) { next ->
-            store.edit(prop.id) { it.copy(lamp = it.lamp?.copy(intensity = SliderMath.clampIntensity(next))) }
+        SpatialSlider("亮度", "${lamp.intensity.toInt()} lm", lamp.intensity, 0f, 25000f, 250f) { next, gesture ->
+            store.edit(prop.id, gesture) { it.copy(lamp = it.lamp?.copy(intensity = SliderMath.clampIntensity(next))) }
         }
-        SpatialSlider("俯仰", "${prop.rotation.x.toInt()}°", prop.rotation.x, -80f, 0f, 1f) { next ->
-            store.edit(prop.id) { it.copy(rotation = it.rotation.copy(x = SliderMath.clampPitch(next))) }
+        SpatialSlider("俯仰", "${prop.rotation.x.toInt()}°", prop.rotation.x, -80f, 0f, 1f) { next, gesture ->
+            store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(x = SliderMath.clampPitch(next))) }
         }
     } else {
         val yaw = SliderMath.normalizeYaw(prop.rotation.y)
-        SpatialSlider("旋转", "${yaw.toInt()}°", yaw, -180f, 180f, 2f) { next ->
-            store.edit(prop.id) { it.copy(rotation = it.rotation.copy(y = next)) }
+        SpatialSlider("旋转", "${yaw.toInt()}°", yaw, -180f, 180f, 2f) { next, gesture ->
+            store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(y = next)) }
         }
-        SpatialSlider("缩放", String.format(Locale.ROOT, "%.2fx", prop.scale), prop.scale, .3f, 2.5f, .05f) { next ->
-            store.edit(prop.id) { it.copy(scale = SliderMath.clampScale(next)) }
+        SpatialSlider("缩放", String.format(Locale.ROOT, "%.2fx", prop.scale), prop.scale, .3f, 2.5f, .05f) { next, gesture ->
+            store.edit(prop.id, gesture) { it.copy(scale = SliderMath.clampScale(next)) }
         }
-        SpatialSlider("高度", String.format(Locale.ROOT, "%.2f m", prop.position.y), prop.position.y, 0f, 2.2f, .05f) { next ->
-            store.edit(prop.id) { it.copy(position = it.position.copy(y = SliderMath.clampHeight(next, isLamp = false))) }
+        SpatialSlider("高度", String.format(Locale.ROOT, "%.2f m", prop.position.y), prop.position.y, 0f, 2.2f, .05f) { next, gesture ->
+            store.edit(prop.id, gesture) { it.copy(position = it.position.copy(y = SliderMath.clampHeight(next, isLamp = false))) }
         }
     }
 }
