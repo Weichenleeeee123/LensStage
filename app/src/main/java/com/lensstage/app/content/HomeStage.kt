@@ -36,6 +36,7 @@ import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.Space
 import com.lensstage.app.ui.ActionAxisWarning
 import com.lensstage.app.ui.Control
+import com.lensstage.app.ui.ControlTier
 import com.lensstage.app.ui.DropIn
 import com.lensstage.app.ui.StudioBar
 import com.lensstage.app.ui.glassPanel
@@ -499,18 +500,18 @@ fun HomeStage(studio: Boolean) {
             ) {
                 val hint = when {
                     !state.hasScene -> "① 在左侧说一句场景，或选一张灵感片场开始造景"
-                    !state.hasCapturedShot -> "可直接手抓摆景"
+                    !state.hasCapturedShot -> "可直接拖拽道具与沙盘相机"
                     else -> null
                 }
                 hint?.let { Text(it, color = GlassPaper, fontSize = 16.sp, maxLines = 1) }
-                Control("布景台") {
+                Control("布景台", tier = ControlTier.GHOST) {
                     if (!navigator.restoreWindowContainer(DESK_ID, tag = "controls")) {
                         navigator.openWindowContainer(DESK_ID, tag = "controls")
                     }
                 }
                 if (state.hasScene) {
-                    Control("取景小窗", chosen = state.mrPipVisible, fontSize = 15.sp) { store.toggleMrPip() }
-                    Control("轴线", chosen = state.axisGuideVisible, fontSize = 15.sp) { store.toggleAxisGuide() }
+                    Control("取景小窗", chosen = state.mrPipVisible, fontSize = 15.sp, tier = ControlTier.SECONDARY) { store.toggleMrPip() }
+                    Control("轴线", chosen = state.axisGuideVisible, fontSize = 15.sp, tier = ControlTier.SECONDARY) { store.toggleAxisGuide() }
                     if (state.crossesActionAxis) ActionAxisWarning()
                     DropIn()
                 }

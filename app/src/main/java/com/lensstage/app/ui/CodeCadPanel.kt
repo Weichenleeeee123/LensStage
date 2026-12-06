@@ -55,8 +55,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-private enum class AiMode(val label: String) { SCENE("整套片场"), CODECAD("定制道具") }
-
 @Composable
 internal fun AiDirectorPanel(visible: Boolean) {
     val store = LensStageStore
@@ -64,20 +62,18 @@ internal fun AiDirectorPanel(visible: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
-
-    val selectedProp = state.subject
-    val selectedMesh = selectedProp?.model as? Model.CodeMesh
-    var mode by rememberSaveable { mutableStateOf(AiMode.SCENE) }
     var sceneInput by rememberSaveable { mutableStateOf("") }
-    var propInput by rememberSaveable { mutableStateOf("") }
-    var advanced by rememberSaveable { mutableStateOf(false) }
-    var refineMode by remember { mutableStateOf(false) }
-    var replaceScene by remember(state.sceneRevision, state.hasScene) { mutableStateOf(false) }
+    var castOpen by rememberSaveable { mutableStateOf(false) }
     var replaceRequest by remember(state.sceneRevision) { mutableStateOf<String?>(null) }
     var pickerRevision by remember { mutableLongStateOf(-1L) }
-    var propReference by remember(state.sceneRevision) { mutableStateOf<ByteArray?>(null) }
-    var showCode by remember { mutableStateOf(false) }
-    var source by remember(selectedProp?.id, selectedMesh?.code) { mutableStateOf(selectedMesh?.code.orEmpty()) }
+    var directionGesture by remember(state.sceneRevision) { mutableStateOf<Any?>(null) }
+
+    fun commitDirection() {
+        store.commitGestureUndo(directionGesture)
+        directionGesture = null
+    }
+    DisposableEffect(state.sceneRevision, visible) { onDispose { commitDirection() } }
+
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
@@ -108,13 +104,14 @@ internal fun AiDirectorPanel(visible: Boolean) {
     }
 
     fun executeScene(text: String, confirmedReplacement: Boolean = false) {
+        commitDirection()
         val instruction = text.trim()
         replaceRequest = null
         val baseline = store.state.value
         val castFile = baseline.castImagePath?.let(::File)?.takeIf(File::isFile)
         if (instruction.isEmpty() && castFile == null) return
         val config = store.config
-        val allowRebuild = !baseline.hasScene || replaceScene || confirmedReplacement
+        val allowRebuild = !baseline.hasScene || confirmedReplacement
         val intent = resolveSceneCommand(if (allowRebuild || instruction.isEmpty()) SceneIntent.Rebuild
             else SceneEdit.intent(instruction, baseline.props, baseline.selected), allowRebuild)
         if (intent == null) {
@@ -146,7 +143,6 @@ internal fun AiDirectorPanel(visible: Boolean) {
                         report("片场已更新，请重新提交造景", error = true)
                         return@runOperation
                     }
-                    replaceScene = false
                     report(result.source)
                 }
                 is SceneIntent.Patch -> {
@@ -175,6 +171,192 @@ internal fun AiDirectorPanel(visible: Boolean) {
                 SceneIntent.AskOnline -> error("微调方案缺失")
             }
             sceneInput = ""
+        }
+    }
+
+    val voice = rememberVoiceInputController { spoken ->
+        if (visible) {
+            sceneInput = spoken
+            executeScene(spoken)
+        }
+    }
+    val voiceState by voice.state.collectAsState()
+    val castPicker = rememberReferenceImagePicker(
+        pickerId = "cast-reference",
+        onBytesReady = {
+            val revision = pickerRevision
+            runOperation("正在保存定妆照…") {
+                val path = withContext(Dispatchers.IO) {
+                    val directory = File(context.filesDir, "cast")
+                    check(directory.isDirectory || directory.mkdirs())
+                    File(directory, "${UUID.randomUUID()}.jpg").apply { writeBytes(it) }.absolutePath
+                }
+                if (store.state.value.sceneRevision == revision) {
+                    store.setCastImage(path)
+                    report("参考图已设为剧照定妆照")
+                }
+            }
+        },
+        onError = { report(it, error = true) }
+    )
+    LaunchedEffect(notice, failed) {
+        if (notice.isNotEmpty() && !failed) {
+            delay(if (notice.contains("参考图")) 6000 else 2800)
+            notice = ""
+        }
+    }
+
+    if (!visible) return
+
+    val listening = voiceState.status == VoiceStatus.LISTENING || voiceState.status == VoiceStatus.PROCESSING
+    val voiceError = voiceState.status == VoiceStatus.ERROR || voiceState.status == VoiceStatus.UNAVAILABLE
+    val status = when {
+        busy -> progress
+        listening || voiceError -> voiceState.message
+        state.construction?.fullSet == true -> ScenePhase.BUILD.label
+        else -> notice
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().glassCard(16.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            AiCommandRow(
+                input = sceneInput,
+                placeholder = if (state.hasScene) "微调当前片场，或描述一个新场景" else "说你想拍的场景，如“雨夜东方古亭庭院”",
+                actionLabel = "生成", busy = busy, listening = listening, partial = voiceState.partialText,
+                allowEmpty = state.castImagePath != null, onVoice = { voice.toggle() },
+                onEdit = { sceneInput = it; replaceRequest = null }, onSubmit = { executeScene(sceneInput) }
+            )
+            replaceRequest?.let { request ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("检测到新场景描述", color = GlassAmber, fontSize = 15.sp)
+                    Control("新建并替换", enabled = !busy && !listening, tier = ControlTier.DANGER, fontSize = 15.sp) {
+                        executeScene(request, confirmedReplacement = true)
+                    }
+                    Control("取消", tier = ControlTier.GHOST, fontSize = 15.sp) { replaceRequest = null }
+                }
+            }
+            if (status.isNotBlank()) StatusPill(status, accent = when {
+                voiceError || (!busy && !listening && failed) -> GlassAmber
+                busy || listening -> GlassCyan
+                else -> GlassMint
+            }, pulsing = busy || listening || state.construction != null, modifier = Modifier.fillMaxWidth())
+            if (notice == "已切换片场 · 可按 ↶ 撤销" && status != notice) {
+                StatusPill(notice)
+            }
+        }
+
+        val castPath = state.castImagePath
+        val castStyle = state.builtInCastStyle ?: state.style
+        val preview by produceState<android.graphics.Bitmap?>(null, castStyle, castPath) {
+            value = withContext(Dispatchers.IO) {
+                castPath?.let(BitmapFactory::decodeFile)
+                    ?: context.assets.open(castStyle.asset("cast")).use(BitmapFactory::decodeStream)
+            }
+        }
+        Column(Modifier.fillMaxWidth().glassCard().padding(horizontal = 10.dp)) {
+            Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp, 30.dp).clip(RoundedCornerShape(6.dp)).background(GlassTile)) {
+                    preview?.let {
+                        Image(it.asImageBitmap(), "定妆照预览", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
+                }
+                val castLabel = if (castPath != null) "自定义照片" else castStyle.label
+                val styleLabel = if (state.customStylePrompt.isNotBlank()) " · 自定义画风" else ""
+                Text("定妆：$castLabel$styleLabel", color = GlassPaper, fontSize = 15.sp, modifier = Modifier.weight(1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Control(if (castOpen) "定妆/画风 ▴" else "定妆/画风 ▾", chosen = castOpen, tier = ControlTier.GHOST,
+                    fontSize = 15.sp) {
+                    if (castOpen) commitDirection()
+                    castOpen = !castOpen
+                }
+            }
+            if (castOpen) {
+                Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Control("上传定妆照", enabled = !busy, fontSize = 15.sp) {
+                            commitDirection()
+                            pickerRevision = state.sceneRevision
+                            openPicker(castPicker) { report(it, error = true) }
+                        }
+                        Control("定妆卡 · ${castStyle.label} ↻", enabled = !busy, fontSize = 15.sp) {
+                            commitDirection()
+                            store.selectBuiltInCast(Style.entries[(castStyle.ordinal + 1) % Style.entries.size])
+                        }
+                        if (castPath != null) {
+                            Control("清除定妆照", enabled = !busy, fontSize = 15.sp) {
+                                commitDirection()
+                                store.setCastImage(null)
+                            }
+                        }
+                    }
+                    SpatialField("自定义画风/服装词（可选）", state.customStylePrompt) {
+                        if (!store.isGestureUndoActive(directionGesture)) directionGesture = store.beginGestureUndo()
+                        store.setCustomStylePrompt(it, directionGesture)
+                    }
+                }
+            }
+        }
+        Text("灵感片场", color = GlassPaper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Style.entries.forEach { style ->
+                InspirationCard(style, state.hasScene && state.script == OfflineFilmSets.title(style),
+                    enabled = !busy && !listening, modifier = Modifier.weight(1f)) {
+                    commitDirection()
+                    val baseline = store.state.value
+                    runOperation(ScenePhase.BUILD.label) {
+                        val applied = withContext(Dispatchers.Default) { store.pickInspiration(style, baseline) }
+                        if (applied) {
+                            sceneInput = ""
+                            replaceRequest = null
+                            if (baseline.hasScene) report("已切换片场 · 可按 ↶ 撤销")
+                        } else report("片场已更新，请重新选择灵感片场", error = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CodeCadPropSection(visible: Boolean) {
+    val store = LensStageStore
+    val state by store.state.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val selectedProp = state.subject
+    val selectedMesh = selectedProp?.model as? Model.CodeMesh
+    var propInput by rememberSaveable { mutableStateOf("") }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    var refineMode by remember(selectedProp?.id) { mutableStateOf(false) }
+    var propReference by remember(state.sceneRevision) { mutableStateOf<ByteArray?>(null) }
+    var showCode by remember { mutableStateOf(false) }
+    var source by remember(selectedProp?.id, selectedMesh?.code) { mutableStateOf(selectedMesh?.code.orEmpty()) }
+    var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf("") }
+    var failed by remember { mutableStateOf(false) }
+
+    fun report(message: String, error: Boolean = false) {
+        notice = message
+        failed = error
+    }
+
+    fun runOperation(label: String, operation: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        progress = label
+        report("")
+        scope.launch {
+            try {
+                operation()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                report("${label.removeSuffix("…")}失败 · ${e.message ?: "未知错误"}", error = true)
+            } finally {
+                progress = ""
+                busy = false
+            }
         }
     }
 
@@ -210,46 +392,16 @@ internal fun AiDirectorPanel(visible: Boolean) {
     }
 
     val voice = rememberVoiceInputController { spoken ->
-        if (!visible) return@rememberVoiceInputController
-        if (mode == AiMode.SCENE) {
-            sceneInput = spoken
-            executeScene(spoken)
-        } else {
+        if (visible) {
             propInput = spoken
             executeCodeCad(spoken)
         }
     }
     val voiceState by voice.state.collectAsState()
-    val castPicker = rememberReferenceImagePicker(
-        pickerId = "cast-reference",
-        onBytesReady = {
-            val revision = pickerRevision
-            runOperation("正在保存定妆照…") {
-                val path = withContext(Dispatchers.IO) {
-                    val directory = File(context.filesDir, "cast")
-                    check(directory.isDirectory || directory.mkdirs())
-                    File(directory, "${UUID.randomUUID()}.jpg").apply { writeBytes(it) }.absolutePath
-                }
-                if (store.state.value.sceneRevision == revision) {
-                    store.setCastImage(path)
-                    report("参考图已设为剧照定妆照")
-                }
-            }
-        },
-        onError = { report(it, error = true) }
-    )
     val propPicker = rememberReferenceImagePicker(
         pickerId = "prop-reference", onBytesReady = { propReference = it; report("道具参考图已加载") },
         onError = { report(it, error = true) },
     )
-
-    fun openPicker(picker: androidx.activity.result.ActivityResultLauncher<String>?) {
-        try {
-            if (picker != null) picker.launch("image/*") else report("当前窗口无法打开选图器", error = true)
-        } catch (_: ActivityNotFoundException) {
-            report("系统未安装选图器", error = true)
-        }
-    }
 
     LaunchedEffect(notice, failed) {
         if (notice.isNotEmpty() && !failed) {
@@ -261,213 +413,49 @@ internal fun AiDirectorPanel(visible: Boolean) {
     if (!visible) return
 
     val listening = voiceState.status == VoiceStatus.LISTENING || voiceState.status == VoiceStatus.PROCESSING
-    val sceneMode = mode == AiMode.SCENE
-    val refining = !sceneMode && refineMode && selectedMesh != null
-    val input = if (sceneMode) sceneInput else propInput
-    val placeholder = when {
-        refining -> "说说想怎么修改「${selectedMesh?.title}」"
-        !sceneMode -> "说你想造的道具，如“螺旋楼梯”"
-        state.hasScene && !replaceScene -> "继续微调，如“把灯调暗一点”或“换暖阳风格”"
-        else -> "说你想拍的场景，如“雨夜东方古亭庭院”"
-    }
+    val voiceError = voiceState.status == VoiceStatus.ERROR || voiceState.status == VoiceStatus.UNAVAILABLE
+    val refining = refineMode && selectedMesh != null
     val status = when {
         busy -> progress
-        listening -> voiceState.message
-        state.construction?.fullSet == true -> ScenePhase.BUILD.label
-        voiceState.status == VoiceStatus.ERROR || voiceState.status == VoiceStatus.UNAVAILABLE -> voiceState.message
+        listening || voiceError -> voiceState.message
         else -> notice
     }
-
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(scroll),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Column(
-            Modifier.fillMaxWidth().glassCard(16.dp).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xCC070709)).padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                AiMode.entries.forEach { item ->
-                    val active = mode == item
-                    Control(
-                        item.label, chosen = active, enabled = !busy && !listening,
-                        fontSize = 16.sp, horizontalPadding = 16.dp,
-                        accentFill = if (active) Color(0xFF28282E) else null,
-                        accentText = if (active) GlassPaper else GlassMuted
-                    ) {
-                        mode = item
-                        refineMode = false
-                        report("")
-                    }
-                }
-            }
-            if (sceneMode && state.hasScene) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Control("微调当前片场", chosen = !replaceScene, enabled = !busy && !listening, fontSize = 15.sp) {
-                        replaceScene = false
-                        replaceRequest = null
-                    }
-                    Control("新建片场", chosen = replaceScene, enabled = !busy && !listening, fontSize = 15.sp) {
-                        replaceScene = true
-                        replaceRequest = null
-                    }
-                }
-            }
-            val commandFocus = remember { FocusRequester() }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AiCommandRow(
+            input = propInput,
+            placeholder = if (refining) "说说想怎么修改「${selectedMesh?.title}」" else "说你想造的道具，如“螺旋楼梯”",
+            actionLabel = if (refining) "改模" else "生成",
+            busy = busy, listening = listening, partial = voiceState.partialText,
+            onVoice = { voice.toggle() }, onEdit = { propInput = it }, onSubmit = { executeCodeCad(propInput) }
+        )
+        if (status.isNotBlank()) StatusPill(status, accent = when {
+            voiceError || (!busy && !listening && failed) -> GlassAmber
+            busy || listening -> GlassCyan
+            else -> GlassMint
+        }, pulsing = busy || listening)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CodeCadClient.PRESETS.forEach { preset ->
                 Control(
-                    if (listening) "停止" else "🎙 语音", chosen = listening, enabled = !busy,
-                    minHeight = 54.dp, horizontalPadding = 14.dp, hapticType = HapticStrong
-                ) { voice.toggle() }
-                val shape = RoundedCornerShape(12.dp)
-                val interactions = remember { MutableInteractionSource() }
-                BasicTextField(
-                    value = voiceState.partialText.takeIf { listening && it.isNotEmpty() } ?: input,
-                    onValueChange = {
-                        if (sceneMode) {
-                            sceneInput = it
-                            replaceRequest = null
-                        } else propInput = it
-                    },
-                    singleLine = true,
-                    readOnly = busy || listening,
-                    modifier = Modifier.weight(1f).height(54.dp).clip(shape)
-                        .background(Color(0xE60B0B0E))
-                        .border(1.dp, GlassTileBorder, shape)
-                        .focusRequester(commandFocus)
-                        .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = !busy && !listening)
-                        .controllerHapticFeedback(type = HapticPress, interactionSource = interactions),
-                    interactionSource = interactions,
-                    textStyle = TextStyle(color = GlassPaper, fontSize = 17.sp),
-                    cursorBrush = SolidColor(GlassMint),
-                    decorationBox = { field ->
-                        Box(Modifier.fillMaxSize().padding(horizontal = 13.dp), contentAlignment = Alignment.CenterStart) {
-                            if (input.isEmpty() && (!listening || voiceState.partialText.isEmpty())) {
-                                Text(placeholder, color = GlassMuted, fontSize = 17.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            field()
-                        }
-                    }
-                )
-                Control(
-                    if (refining) "改模" else "生成", chosen = true,
-                    enabled = !busy && !listening,
-                    fontSize = 19.sp, minHeight = 54.dp, horizontalPadding = 20.dp, hapticType = HapticStrong
+                    preset.shortLabel, chosen = selectedMesh?.title == preset.title,
+                    enabled = !busy && !listening, fontSize = 16.sp, modifier = Modifier.weight(1f)
                 ) {
-                    when {
-                        input.isBlank() && (!sceneMode || state.castImagePath == null) -> commandFocus.requestFocus()
-                        sceneMode -> executeScene(sceneInput)
-                        else -> executeCodeCad(propInput)
-                    }
-                }
-            }
-            if (sceneMode && state.hasScene && replaceRequest != null) {
-                StatusPill("检测到整景描述，请选择新建片场或改用微调指令", accent = GlassCrimson)
-                Control("新建并替换", enabled = !busy && !listening, accentFill = GlassCrimson, accentText = GlassPaper, fontSize = 15.sp) {
-                    replaceRequest?.let { executeScene(it, confirmedReplacement = true) }
-                }
-            }
-            if (status.isNotBlank()) {
-                StatusPill(
-                    status,
-                    accent = if (failed || voiceState.status == VoiceStatus.ERROR ||
-                        voiceState.status == VoiceStatus.UNAVAILABLE) Color(0xFFF6C270) else GlassMint,
-                    pulsing = busy || listening || state.construction != null,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        if (sceneMode) {
-            val castPath = state.castImagePath
-            val castStyle = state.builtInCastStyle ?: state.style
-            val preview by produceState<android.graphics.Bitmap?>(null, castStyle, castPath) {
-                value = withContext(Dispatchers.IO) {
-                    castPath?.let(BitmapFactory::decodeFile)
-                        ?: context.assets.open(castStyle.asset("cast")).use(BitmapFactory::decodeStream)
-                }
-            }
-            Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("定妆与风格参考", color = GlassPaper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    preview?.let { image ->
-                        Image(image.asImageBitmap(), "定妆照预览", Modifier.size(74.dp, 44.dp).clip(RoundedCornerShape(8.dp)),
-                            contentScale = ContentScale.Crop)
-                    }
-                    Control("上传定妆照", enabled = !busy, fontSize = 15.sp) {
-                        pickerRevision = state.sceneRevision
-                        openPicker(castPicker)
-                    }
-                    Control("定妆卡 · ${castStyle.label} ↻", enabled = !busy, fontSize = 15.sp) {
-                        store.selectBuiltInCast(Style.entries[(castStyle.ordinal + 1) % Style.entries.size])
-                    }
-                    if (castPath != null) {
-                        Control("清除定妆照", enabled = !busy, fontSize = 15.sp) { store.setCastImage(null) }
-                    }
-                }
-                var direction by remember(state.sceneRevision, state.customStylePrompt) { mutableStateOf(state.customStylePrompt) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                    Box(Modifier.weight(1f)) {
-                        SpatialField("自定义画风/服装词（可选）", direction) { direction = it }
-                    }
-                    Control("应用", enabled = direction != state.customStylePrompt && !busy, fontSize = 15.sp) {
-                        store.setCustomStylePrompt(direction)
-                    }
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("或直接选一座灵感片场", color = GlassPaper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                if (state.hasScene && !replaceScene) Text("切换至「新建片场」后可选用预设替换当前布景", color = GlassMuted, fontSize = 14.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Style.entries.forEach { style ->
-                        InspirationCard(style, state.hasScene && state.script == OfflineFilmSets.title(style),
-                            enabled = !busy && !listening && (!state.hasScene || replaceScene), modifier = Modifier.weight(1f)) {
-                            val baseline = store.state.value
-                            runOperation(ScenePhase.BUILD.label) {
-                                val applied = withContext(Dispatchers.Default) { store.pickInspiration(style, baseline) }
-                                if (applied) {
-                                    sceneInput = ""
-                                    replaceScene = false
-                                } else report("片场已更新，请重新选择灵感片场", error = true)
-                            }
+                    val baseline = store.state.value
+                    runOperation("正在编译道具…") {
+                        val (model) = withContext(Dispatchers.Default) {
+                            CodeCadEngine.compileToModel(preset.title, preset.code)
                         }
-                    }
-                }
-            }
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CodeCadClient.PRESETS.forEach { preset ->
-                    Control(
-                        preset.shortLabel, chosen = selectedMesh?.title == preset.title,
-                        enabled = !busy && !listening, fontSize = 16.sp, modifier = Modifier.weight(1f)
-                    ) {
-                        val baseline = store.state.value
-                        runOperation("正在编译道具…") {
-                            val (model) = withContext(Dispatchers.Default) {
-                                CodeCadEngine.compileToModel(preset.title, preset.code)
-                            }
-                            if (store.state.value.sceneRevision != baseline.sceneRevision) {
-                                report("场次已切换，请重新选择道具", error = true)
-                                return@runOperation
-                            }
-                            store.add(model)
-                            propInput = ""
-                            refineMode = false
+                        if (store.state.value.sceneRevision != baseline.sceneRevision) {
+                            report("场次已切换，请重新选择道具", error = true)
+                            return@runOperation
                         }
+                        store.add(model)
+                        propInput = ""
+                        refineMode = false
                     }
                 }
             }
         }
-
-        if (!sceneMode) Column(
+        Column(
             Modifier.fillMaxWidth().glassCard(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -482,11 +470,10 @@ internal fun AiDirectorPanel(visible: Boolean) {
                 Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Control("上传道具参考图", enabled = !busy, fontSize = 15.sp) { openPicker(propPicker) }
+                        Control("上传道具参考图", enabled = !busy, fontSize = 15.sp) { openPicker(propPicker) { report(it, error = true) } }
                         if (propReference != null) Control("清除参考图", enabled = !busy, fontSize = 15.sp) { propReference = null }
                         Control("对话改模", chosen = refining,
                             enabled = selectedMesh != null && !busy && !listening, fontSize = 15.sp) {
-                            mode = AiMode.CODECAD
                             refineMode = !refining
                         }
                         if (state.developerCodeMode) {
@@ -532,6 +519,63 @@ internal fun AiDirectorPanel(visible: Boolean) {
 }
 
 @Composable
+private fun AiCommandRow(
+    input: String,
+    placeholder: String,
+    actionLabel: String,
+    busy: Boolean,
+    listening: Boolean,
+    partial: String,
+    allowEmpty: Boolean = false,
+    onVoice: () -> Unit,
+    onEdit: (String) -> Unit,
+    onSubmit: () -> Unit
+) {
+    val focus = remember { FocusRequester() }
+    val shape = RoundedCornerShape(12.dp)
+    val interactions = remember { MutableInteractionSource() }
+    val displayed = partial.takeIf { listening && it.isNotEmpty() } ?: input
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Control(if (listening) "停止" else "🎙 语音", chosen = listening, enabled = !busy,
+            accentText = GlassCyan.takeIf { listening }, minHeight = 48.dp, hapticType = HapticStrong, onClick = onVoice)
+        BasicTextField(
+            value = displayed,
+            onValueChange = onEdit,
+            singleLine = true,
+            readOnly = busy || listening,
+            modifier = Modifier.weight(1f).height(48.dp).clip(shape)
+                .background(Color(0xE60B0B0E)).border(1.dp, GlassTileBorder, shape)
+                .focusRequester(focus)
+                .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = !busy && !listening)
+                .controllerHapticFeedback(type = HapticPress, interactionSource = interactions),
+            interactionSource = interactions,
+            textStyle = TextStyle(color = GlassPaper, fontSize = 17.sp),
+            cursorBrush = SolidColor(GlassMint),
+            decorationBox = { field ->
+                Box(Modifier.fillMaxSize().padding(horizontal = 13.dp), contentAlignment = Alignment.CenterStart) {
+                    if (displayed.isEmpty()) Text(placeholder, color = GlassMuted, fontSize = 17.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    field()
+                }
+            }
+        )
+        Control(actionLabel, enabled = !busy && !listening, fontSize = 18.sp, minHeight = 48.dp,
+            horizontalPadding = 20.dp, hapticType = HapticStrong, tier = ControlTier.PRIMARY) {
+            if (input.isBlank() && !allowEmpty) focus.requestFocus() else onSubmit()
+        }
+    }
+}
+
+private fun openPicker(picker: androidx.activity.result.ActivityResultLauncher<String>?, onError: (String) -> Unit) {
+    try {
+        if (picker != null) picker.launch("image/*") else onError("当前窗口无法打开选图器")
+    } catch (_: ActivityNotFoundException) {
+        onError("系统未安装选图器")
+    }
+}
+
+@Composable
 private fun InspirationCard(style: Style, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val assets = LocalContext.current.assets
     val image = remember(style) {
@@ -548,8 +592,8 @@ private fun InspirationCard(style: Style, selected: Boolean, enabled: Boolean, m
             .border(if (selected) 1.5.dp else 1.dp, if (selected) GlassMint else GlassTileBorder, shape)
             .spatialClickable(enabled = enabled, onClick = onClick)
     ) {
-        Image(image, null, Modifier.fillMaxWidth().height(115.dp), contentScale = ContentScale.Crop)
-        Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 10.dp),
+        Image(image, null, Modifier.fillMaxWidth().height(102.dp), contentScale = ContentScale.Crop)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(OfflineFilmSets.title(style), color = if (selected) GlassMint else GlassPaper,
                 fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

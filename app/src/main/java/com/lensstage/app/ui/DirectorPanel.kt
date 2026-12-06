@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -43,7 +44,6 @@ import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.MotionRecorder
 import com.lensstage.app.state.SetState
-import com.lensstage.app.state.generatedReferencePath
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.haptic.controllerHapticFeedback
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
@@ -67,6 +67,8 @@ private val Tile = GlassTile
 private val Mint = GlassMint
 private val Paper = GlassPaper
 
+internal enum class ControlTier { PRIMARY, SECONDARY, GHOST, DANGER }
+
 @Composable
 internal fun Control(
     text: String,
@@ -79,16 +81,22 @@ internal fun Control(
     accentFill: Color? = null,
     accentText: Color? = null,
     modifier: Modifier = Modifier,
+    tier: ControlTier = ControlTier.SECONDARY,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(12.dp)
     val interactionSource = remember { MutableInteractionSource() }
-    val fillColor = accentFill ?: if (chosen) Mint else Tile
-    val textColor = accentText ?: if (chosen) Ink else Paper
-    val borderColor = when {
-        accentFill != null -> accentFill.copy(alpha = 0.8f)
-        chosen -> Mint
-        else -> GlassTileBorder
+    val fillColor = accentFill ?: when (tier) {
+        ControlTier.PRIMARY -> Mint
+        ControlTier.SECONDARY -> if (chosen) Color(0xFF2C2C34) else Tile
+        ControlTier.GHOST -> if (chosen) Color(0x28FFFFFF) else Color.Transparent
+        ControlTier.DANGER -> if (chosen) GlassCrimson else Color(0x38E53935)
+    }
+    val textColor = accentText ?: if (tier == ControlTier.PRIMARY && accentFill == null) Ink else Paper
+    val borderColor = when (tier) {
+        ControlTier.PRIMARY -> fillColor
+        ControlTier.SECONDARY -> if (chosen) Mint else GlassTileBorder
+        ControlTier.GHOST, ControlTier.DANGER -> Color.Transparent
     }
     Box(
         modifier
@@ -112,7 +120,7 @@ internal fun Control(
             text = text,
             fontSize = fontSize,
             color = textColor,
-            fontWeight = if (chosen || accentFill != null) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (tier == ControlTier.PRIMARY || chosen || accentFill != null) FontWeight.SemiBold else FontWeight.Normal,
             style = MonoNumStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -133,7 +141,8 @@ internal fun DropIn(enabled: Boolean = true) {
         fontSize = 17.sp,
         horizontalPadding = 16.dp,
         minHeight = 46.dp,
-        hapticType = HapticStrong
+        hapticType = HapticStrong,
+        tier = ControlTier.PRIMARY
     ) {
         if (!opening && LensStageStore.state.value.hasScene) scope.launch {
             LensStageStore.finishConstruction()
@@ -159,56 +168,32 @@ fun DirectorPanel() {
     var tab by rememberSaveable { mutableStateOf(DeskTab.AI) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var projectsOpen by rememberSaveable { mutableStateOf(false) }
-    var animatic by remember { mutableStateOf(false) }
-    val export = rememberStoryboardExport()
-
-    export.pack?.let {
-        StoryboardExportSheet(it, close = export::close)
-        return
-    }
-    if (animatic) {
-        AnimaticPlayer(state.board, close = { animatic = false })
-        return
-    }
-
     Column(
-        Modifier.fillMaxSize().glassPanel(22.dp).padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxSize().glassPanel(22.dp).padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("造景台", color = Paper, fontWeight = FontWeight.Bold, fontSize = 29.sp)
-            val name = state.script.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "手搭片场" }
+            Text("造景台", color = Paper, fontWeight = FontWeight.Bold, fontSize = 26.sp)
+            val name = state.projects.firstOrNull { it.projectId == state.currentProjectId }?.name
+                ?: state.script.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "手搭片场" }
             val shortName = if (name.length > 14) name.take(13) + "…" else name
-            val pill = RoundedCornerShape(50)
-            Text(
-                if (state.hasScene) "$shortName · ${state.props.size} 件" else "等待造景",
-                color = if (state.hasScene) Mint else GlassMuted,
-                fontSize = 15.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(pill)
-                    .background(GlassTile)
-                    .border(1.dp, GlassSectionBorder, pill)
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
-            )
-            Control("↶", enabled = state.canUndo && !projectsOpen, horizontalPadding = 8.dp) { store.undo() }
-            Control("↷", enabled = state.canRedo && !projectsOpen, horizontalPadding = 8.dp) { store.redo() }
-            if (state.board.isNotEmpty()) Control("连播预演", fontSize = 14.sp, horizontalPadding = 8.dp) { animatic = true }
-            Control("场次", chosen = projectsOpen, fontSize = 16.sp, minHeight = 46.dp) {
+            Control(
+                if (state.hasScene) "$shortName · ${state.props.size}件 ▾" else "未建景 · 场次 ▾",
+                chosen = projectsOpen, fontSize = 15.sp, modifier = Modifier.weight(1f)
+            ) {
                 projectsOpen = !projectsOpen
                 settingsOpen = false
             }
-            Control("⚙ 设置", chosen = settingsOpen, fontSize = 16.sp, minHeight = 46.dp) {
+            Control("↶", enabled = state.canUndo && !projectsOpen, tier = ControlTier.GHOST) { store.undo() }
+            Control("↷", enabled = state.canRedo && !projectsOpen, tier = ControlTier.GHOST) { store.redo() }
+            Control("⚙", chosen = settingsOpen, tier = ControlTier.GHOST) {
                 settingsOpen = !settingsOpen
                 projectsOpen = false
             }
-            DropIn(enabled = state.hasScene)
         }
 
         if (!settingsOpen && !projectsOpen) {
@@ -230,7 +215,7 @@ fun DirectorPanel() {
 
         AiDirectorPanel(visible = !settingsOpen && !projectsOpen && tab == DeskTab.AI)
         if (projectsOpen) {
-            ProjectPanel(state, export, openAnimatic = { animatic = true }) { projectsOpen = false }
+            ProjectPanel(state) { projectsOpen = false }
         } else if (settingsOpen) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsPanel { settingsOpen = false }
@@ -244,8 +229,6 @@ fun DirectorPanel() {
 @Composable
 private fun ProjectPanel(
     state: SetState,
-    export: StoryboardExportControls,
-    openAnimatic: () -> Unit,
     close: () -> Unit,
 ) {
     val store = LensStageStore
@@ -259,10 +242,13 @@ private fun ProjectPanel(
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf<String?>(null) }
-    var chooseAnchor by remember { mutableStateOf(false) }
-    val anchors = remember(state.board, state.archivedShots) {
-        (state.board + state.archivedShots).distinctBy { it.id }.sortedByDescending { it.number }
-            .filter { it.generatedReferencePath() != null }
+    fun openBoard(history: Boolean) {
+        if (history) store.requestOpenHistory()
+        scope.launch {
+            val id = boardId(0)
+            if (!navigator.restoreWindowContainer(id, tag = "wall")) navigator.openWindowContainer(id, tag = "wall")
+            close()
+        }
     }
 
     fun runProjectAction(message: String, action: () -> Unit) {
@@ -288,7 +274,7 @@ private fun ProjectPanel(
             Text("场次管理", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             SpatialField("场次名称", name) { name = it.take(80) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Control("保存当前场次", chosen = true, enabled = !busy, fontSize = 16.sp) {
+                Control("保存当前场次", tier = ControlTier.PRIMARY, enabled = !busy, fontSize = 16.sp) {
                     val title = name
                     runProjectAction("场次已保存") { store.saveProject(context, title) }
                 }
@@ -314,56 +300,37 @@ private fun ProjectPanel(
                         else confirmation = "load:$id"
                     }
                     val removing = confirmation == "trash:$id"
-                    Control(if (removing) "确认移除" else "移除", enabled = !busy, fontSize = 14.sp, accentFill = GlassCrimson.takeIf { removing },
-                        accentText = GlassPaper.takeIf { removing }) {
+                    Control(if (removing) "确认移除" else "移除", enabled = !busy, fontSize = 14.sp, chosen = removing, tier = ControlTier.DANGER) {
                         if (removing) runProjectAction("场次已从列表移除，文件保留") { store.deleteProject(context, id) }
                         else confirmation = "trash:$id"
                     }
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("分镜与连续性", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            if (state.board.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Control("连播预演", fontSize = 15.sp, onClick = openAnimatic)
-                    Control(if (export.busy) "导出中…" else "整场导出 / 传电脑", chosen = true,
-                        enabled = !export.busy, fontSize = 15.sp) { export.scene(state) }
-                }
-                if (export.problem) StatusPill("制片包导出失败")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Control("历史分镜", enabled = state.archivedShots.isNotEmpty() && !busy, fontSize = 16.sp) {
-                    val slots = state.archivedShots.map { state.boardSlot(it.number) }.distinct().sorted()
-                    scope.launch {
-                        for (slot in slots) {
-                            val id = boardId(slot)
-                            if (!navigator.restoreWindowContainer(id, tag = "wall")) navigator.openWindowContainer(id, tag = "wall")
-                        }
-                        close()
-                    }
-                }
-                Control(if (chooseAnchor) "收起连续性锚点" else "选择连续性锚点", chosen = chooseAnchor,
-                    enabled = anchors.isNotEmpty() && !busy, fontSize = 16.sp) { chooseAnchor = !chooseAnchor }
-                if (state.anchorShotId != null) Control("清除锚点", enabled = !busy, fontSize = 16.sp) { store.setAnchorShot(null) }
-            }
-            anchors.firstOrNull { it.id == state.anchorShotId }?.let {
-                Text("当前锚点：镜头 ${it.number}", color = GlassMint, fontSize = 14.sp)
-            }
-            if (chooseAnchor) anchors.forEach { frame ->
-                Control("使用镜头 ${frame.number} · ${frame.style.label}", chosen = frame.id == state.anchorShotId, enabled = !busy, fontSize = 15.sp) {
-                    store.setAnchorShot(frame.id)
-                }
-            }
+        Row(
+            Modifier.fillMaxWidth().glassCard().padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("分镜入口", color = Paper, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            Control("打开分镜台", enabled = state.board.isNotEmpty() && !busy, fontSize = 16.sp) { openBoard(false) }
+            Control("历史分镜 (${state.archivedShots.size})", enabled = state.archivedShots.isNotEmpty() && !busy,
+                fontSize = 16.sp, tier = ControlTier.GHOST) { openBoard(true) }
         }
     }
+}
+
+private enum class Catalog(val label: String, val family: Family? = null) {
+    ACTORS("人物", Family.ACTOR), SETS("建筑", Family.SET), LIGHTS("灯光", Family.LIGHT), CUSTOM("AI 定制")
 }
 
 @Composable
 private fun StageTuning(state: SetState) {
     val store = LensStageStore
     val assets = LocalContext.current.assets
-    var family by rememberSaveable { mutableStateOf(Family.ACTOR) }
+    var catalog by rememberSaveable { mutableStateOf(Catalog.ACTORS) }
+    val hasSelection = state.subject != null
+    var catalogOpen by remember(hasSelection, state.sceneRevision) { mutableStateOf(!hasSelection) }
     var clearArmed by remember(state.sceneRevision) { mutableStateOf(false) }
     LaunchedEffect(clearArmed) {
         if (clearArmed) {
@@ -381,50 +348,53 @@ private fun StageTuning(state: SetState) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("添置道具", color = Paper, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                Family.entries.forEach { item ->
-                    Control(
-                        text = if (item == Family.ACTOR) "人物" else item.label,
-                        chosen = item == family,
-                        fontSize = 16.sp,
-                        modifier = Modifier.weight(1f)
-                    ) { family = item }
+                Control(if (catalogOpen) "＋ 添加道具 / AI 定制 ▴" else "＋ 添加道具 / AI 定制 ▾",
+                    chosen = catalogOpen, fontSize = 16.sp, modifier = Modifier.weight(1f), tier = ControlTier.GHOST) {
+                    catalogOpen = !catalogOpen
                 }
-                Control("轴线", chosen = state.axisGuideVisible, fontSize = 15.sp) { store.toggleAxisGuide() }
                 Control(if (clearArmed) "确认清空?" else "清空", enabled = state.props.isNotEmpty(), fontSize = 15.sp,
-                    accentFill = GlassCrimson.takeIf { clearArmed }, accentText = Paper.takeIf { clearArmed }) {
+                    chosen = clearArmed, tier = ControlTier.DANGER) {
                     if (clearArmed) {
                         clearArmed = false
                         store.clearSet()
                     } else clearArmed = true
                 }
             }
-            Asset.entries.filter { it.family == family }.chunked(4).forEach { group ->
+            if (catalogOpen) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    group.forEach { asset ->
-                        Control("＋ ${asset.label}", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(asset) }
+                    Catalog.entries.forEach { item ->
+                        Control(item.label, chosen = item == catalog, fontSize = 16.sp, modifier = Modifier.weight(1f),
+                            tier = ControlTier.GHOST) { catalog = item }
                     }
-                    repeat(4 - group.size) { Spacer(Modifier.weight(1f)) }
                 }
-            }
-            if (family == Family.LIGHT) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("布光预设", color = GlassMuted, fontSize = 15.sp)
-                    LightingPreset.entries.forEach { preset ->
-                        Control(preset.label, fontSize = 15.sp, modifier = Modifier.weight(1f)) {
-                            store.applyLightingPreset(preset)
+                Asset.entries.filter { it.family == catalog.family }.chunked(4).forEach { group ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        group.forEach { asset ->
+                            Control("＋ ${asset.label}", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(asset) }
+                        }
+                        repeat(4 - group.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                if (catalog == Catalog.LIGHTS) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("布光预设", color = GlassMuted, fontSize = 15.sp)
+                        LightingPreset.entries.forEach { preset ->
+                            Control(preset.label, fontSize = 15.sp, modifier = Modifier.weight(1f)) {
+                                store.applyLightingPreset(preset)
+                            }
                         }
                     }
                 }
-            }
-            if (family == Family.SET) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Control("＋ 阶梯台", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(loadSteps(assets)) }
-                    Control("＋ 霓虹牌", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(presetNeonSign()) }
-                    Control("＋ 护栏", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(presetRailing()) }
-                    Control("＋ 卡座", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(presetBooth()) }
+                if (catalog == Catalog.SETS) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Control("＋ 阶梯台", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(loadSteps(assets)) }
+                        Control("＋ 霓虹牌", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(presetNeonSign()) }
+                        Control("＋ 护栏", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(presetRailing()) }
+                        Control("＋ 卡座", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(presetBooth()) }
+                    }
                 }
+                CodeCadPropSection(visible = catalog == Catalog.CUSTOM)
             }
         }
 
@@ -449,24 +419,13 @@ private fun StageTuning(state: SetState) {
                     Text(prop.label, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Mint,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Control("›", enabled = state.props.size > 1) { selectRelative(1) }
-                    Control("删除", fontSize = 15.sp, accentFill = Color(0x662B1417), accentText = Color(0xFFFF9B9B)) {
+                    Control("删除", fontSize = 15.sp, tier = ControlTier.DANGER) {
                         store.deleteSelected()
                     }
                 }
                 key(prop.id) {
-                    PropSliders(prop)
                     prop.actorAsset?.let { ActorControls(prop, it) }
-                    if (prop.lamp != null) {
-                        val lead = primaryActorLightTarget(state.props)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Control("瞄准主角", enabled = lead != null, fontSize = 15.sp) {
-                                lead?.let { store.aimLightAt(prop.id, it) }
-                            }
-                            Control("瞄准中心", fontSize = 15.sp) {
-                                store.aimLightAt(prop.id, lightingSubjectCenter(store.state.value.props))
-                            }
-                        }
-                    }
+                    PropSliders(prop, state.props)
                 }
             }
         }
@@ -476,56 +435,91 @@ private fun StageTuning(state: SetState) {
 @Composable
 private fun ActorControls(prop: Prop, activePose: Asset) {
     val store = LensStageStore
-    var name by remember(prop.actorName) { mutableStateOf(prop.actorName.orEmpty()) }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (tag in listOf("主角 A", "对手 B", "路人")) {
-            Control(tag, chosen = prop.actorName == tag, fontSize = 15.sp) { store.renameActor(prop.id, tag) }
-        }
-        Control("清除名", enabled = name.isNotEmpty() || prop.actorName != null, fontSize = 15.sp) {
-            name = ""
-            store.renameActor(prop.id, "")
-        }
+    var actorGesture by remember(prop.id) { mutableStateOf<Any?>(null) }
+    var name by remember(prop.id) { mutableStateOf(prop.actorName.orEmpty()) }
+    fun commitName() {
+        store.commitGestureUndo(actorGesture)
+        actorGesture = null
+    }
+    DisposableEffect(prop.id) { onDispose { commitName() } }
+    LaunchedEffect(prop.actorName) {
+        if (!store.isGestureUndoActive(actorGesture)) name = prop.actorName.orEmpty()
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.Bottom) {
-        Box(Modifier.weight(1f)) { SpatialField("角色名", name) { name = it } }
-        Control("保存名", enabled = name.trim() != prop.actorName.orEmpty(), fontSize = 15.sp) {
-            store.renameActor(prop.id, name)
+        for (tag in listOf("主角 A", "对手 B", "路人", "清除")) {
+            val clearing = tag == "清除"
+            Control(tag, chosen = prop.actorName == tag, enabled = !clearing || name.isNotEmpty(),
+                fontSize = 15.sp, tier = ControlTier.GHOST) {
+                commitName()
+                name = if (clearing) "" else tag
+                store.renameActor(prop.id, name)
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            SpatialField("角色名", name) {
+                if (!store.isGestureUndoActive(actorGesture)) actorGesture = store.beginGestureUndo()
+                name = it
+                store.renameActor(prop.id, it, actorGesture)
+            }
         }
     }
-    Text("原地换姿态", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-    Asset.entries.filter { it.family == Family.ACTOR }.chunked(4).forEach { poses ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            poses.forEach { pose ->
-                Control(pose.label, chosen = pose == activePose, fontSize = 15.sp, modifier = Modifier.weight(1f)) {
-                    store.changeActorPose(prop.id, pose)
-                }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("原地换姿", color = GlassMuted, fontSize = 15.sp)
+        Asset.entries.filter { it.family == Family.ACTOR }.forEach { pose ->
+            Control(pose.label, chosen = pose == activePose, fontSize = 15.sp) {
+                commitName()
+                name = prop.actorName.orEmpty()
+                store.changeActorPose(prop.id, pose)
             }
         }
     }
 }
 
 @Composable
-private fun PropSliders(prop: Prop) {
+private fun PropSliders(prop: Prop, props: List<Prop>) {
     val store = LensStageStore
     val lamp = prop.lamp
     if (lamp != null) {
-        SpatialSlider("色温", "${lamp.kelvin} K", lamp.kelvin.toFloat(),
-            Gel.WARM.kelvin.toFloat(), Gel.COOL.kelvin.toFloat(), 100f) { next, gesture ->
-            store.edit(prop.id, gesture) { it.copy(lamp = it.lamp?.copy(temperature = next.toInt())) }
+        var positionOpen by remember(prop.id) { mutableStateOf(false) }
+        val lead = primaryActorLightTarget(props)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Control("瞄准主角", enabled = lead != null, fontSize = 15.sp) {
+                lead?.let { store.aimLightAt(prop.id, it) }
+            }
+            Control("瞄准中心", fontSize = 15.sp) {
+                store.aimLightAt(prop.id, lightingSubjectCenter(store.state.value.props))
+            }
+            for ((label, gel) in listOf("暖" to Gel.WARM, "白" to Gel.WHITE, "冷" to Gel.COOL)) {
+                Control(label, chosen = lamp.kelvin == gel.kelvin, fontSize = 15.sp, tier = ControlTier.GHOST) {
+                    store.edit(prop.id) { it.copy(lamp = it.lamp?.copy(gel = gel, temperature = null)) }
+                }
+            }
         }
         SpatialSlider("亮度", "${lamp.intensity.toInt()} lm", lamp.intensity, 0f, 25000f, 250f) { next, gesture ->
             store.edit(prop.id, gesture) { it.copy(lamp = it.lamp?.copy(intensity = SliderMath.clampIntensity(next))) }
         }
-        SpatialSlider("俯仰", "${prop.rotation.x.toInt()}°", prop.rotation.x, -80f, 0f, 1f) { next, gesture ->
-            store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(x = SliderMath.clampPitch(next))) }
+        SpatialSlider("色温", "${lamp.kelvin} K", lamp.kelvin.toFloat(),
+            Gel.WARM.kelvin.toFloat(), Gel.COOL.kelvin.toFloat(), 100f) { next, gesture ->
+            store.edit(prop.id, gesture) { it.copy(lamp = it.lamp?.copy(temperature = next.toInt())) }
         }
-        val yaw = SliderMath.normalizeYaw(prop.rotation.y)
-        SpatialSlider("方向", "${yaw.toInt()}°", yaw, -180f, 180f, 1f) { next, gesture ->
-            store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(y = next)) }
-        }
-        SpatialSlider("高度", String.format(Locale.ROOT, "%.2f m", prop.position.y), prop.position.y, 1.8f, 6f, .05f) { next, gesture ->
-            store.edit(prop.id, gesture) { it.copy(position = it.position.copy(y = next.coerceIn(1.8f, 6f))) }
+        Control(if (positionOpen) "灯位与角度 ▴" else "灯位与角度 ▾", chosen = positionOpen,
+            fontSize = 15.sp, tier = ControlTier.GHOST) { positionOpen = !positionOpen }
+        if (positionOpen) {
+            SpatialSlider("俯仰", "${prop.rotation.x.toInt()}°", prop.rotation.x, -80f, 0f, 1f) { next, gesture ->
+                store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(x = SliderMath.clampPitch(next))) }
+            }
+            val yaw = SliderMath.normalizeYaw(prop.rotation.y)
+            SpatialSlider("方向", "${yaw.toInt()}°", yaw, -180f, 180f, 1f) { next, gesture ->
+                store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(y = next)) }
+            }
+            SpatialSlider("高度", String.format(Locale.ROOT, "%.2f m", prop.position.y), prop.position.y, 1.8f, 6f, .05f) { next, gesture ->
+                store.edit(prop.id, gesture) { it.copy(position = it.position.copy(y = next.coerceIn(1.8f, 6f))) }
+            }
         }
     } else {
         val yaw = SliderMath.normalizeYaw(prop.rotation.y)

@@ -44,7 +44,8 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val followHeadPose: Boolean = false,
                     internal val followControllerPose: Boolean = false,
                     val motionDurationSec: Int = 5,
-                    val pendingStartKeyframe: BlockingKeyframe? = null) {
+                    val pendingStartKeyframe: BlockingKeyframe? = null,
+                    internal val openHistorySeq: Long = 0L) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
     internal val crossesActionAxis: Boolean get() {
@@ -105,6 +106,10 @@ object LensStageStore {
     internal fun beginGestureUndo(): Any = synchronized(historyLock) {
         if (activeGestures.isEmpty()) gestureRecorded = false
         Any().also { activeGestures.add(it) }
+    }
+
+    internal fun isGestureUndoActive(gesture: Any?): Boolean = synchronized(historyLock) {
+        gesture != null && gesture in activeGestures
     }
 
     internal fun commitGestureUndo(gesture: Any?) = synchronized(historyLock) {
@@ -340,7 +345,9 @@ object LensStageStore {
     fun style(value: Style) = sceneChange { it.copy(style = value) }
     fun setCastImage(path: String?) = sceneChange { it.copy(castImagePath = path) }
     internal fun selectBuiltInCast(style: Style) = sceneChange { it.copy(builtInCastStyle = style, castImagePath = null) }
-    fun setCustomStylePrompt(text: String) = sceneChange { it.copy(customStylePrompt = text) }
+    fun setCustomStylePrompt(text: String, gesture: Any? = null) = sceneChange(gesture) { it.copy(customStylePrompt = text) }
+
+    internal fun requestOpenHistory() = mutable.update { it.copy(openHistorySeq = it.openHistorySeq + 1L) }
     fun setAnchorShot(shotId: String?) = sceneChange { it.copy(anchorShotId = shotId) }
     internal fun restoreShotHistory(shots: List<Still>) = synchronized(historyLock) {
         mutable.update { s -> s.copy(archivedShots = shots, boardSlotOffset = shots.maxOfOrNull { it.number } ?: 0) }
@@ -502,7 +509,7 @@ object LensStageStore {
         editProp(id) { prop -> prop.takeIf { it.actorAsset != null }?.copy(model = Model.Stock(asset)) }
     }
 
-    fun renameActor(id: Int, name: String) = editProp(id) { prop ->
+    fun renameActor(id: Int, name: String, gesture: Any? = null) = editProp(id, gesture) { prop ->
         prop.takeIf { it.actorAsset != null }?.copy(actorName = name.trim().ifEmpty { null })
     }
 

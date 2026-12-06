@@ -57,6 +57,8 @@ internal val GlassPaper = Color(0xFFF5F5F7)
 internal val GlassMuted = Color(0xFF8E8E93)
 internal val GlassOnline = Color(0xFFF5F5F7)
 internal val GlassCrimson = Color(0xFFE53935)
+internal val GlassAmber = Color(0xFFFFC56D)
+internal val GlassCyan = Color(0xFF6CD4FF)
 
 internal val HapticPress: HandControllerHapticType = HandControllerHapticType.Press
 internal val HapticStrong: HandControllerHapticType = HandControllerHapticType(level = 200, frequency = 420, duration = 28)
