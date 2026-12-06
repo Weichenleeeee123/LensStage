@@ -14,7 +14,18 @@ data class TableAnchor(val position: V3, val rotation: V3, val scale: Float) {
 
 internal const val STAGE_EYE_HEIGHT = 1.43f
 internal const val STAGE_TRAVEL_NANOS = 1_050_000_000L
-internal const val STAGE_HUD_START = .82f
+internal const val MAX_STAGE_FRAME_NANOS = 33_000_000L
+
+/** Keeps one delayed display callback from skipping a large portion of the handoff. */
+internal class StageTravelClock {
+    var elapsedNanos: Long = 0
+        private set
+
+    fun advance(frameDeltaNanos: Long) {
+        elapsedNanos = (elapsedNanos + frameDeltaNanos.coerceIn(0L, MAX_STAGE_FRAME_NANOS))
+            .coerceAtMost(STAGE_TRAVEL_NANOS)
+    }
+}
 
 internal data class StageTransitionFrame(
     val pitch: Float,

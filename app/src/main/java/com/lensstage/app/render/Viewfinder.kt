@@ -46,7 +46,7 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
         camera.backgroundColor = Color4(.025f, .03f, .04f, 1f)
         check(camera.setColorRenderTarget(target))
         camera.captureIntervalSeconds = .05f
-        camera.captureMode = SceneCaptureMode.LOOP
+        camera.captureMode = SceneCaptureMode.MANUAL
 
         val group = child(root, "Cinema monitor group", Vector3(0f, 1.64f, -1.55f))
         screenGroup = group
@@ -157,6 +157,7 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
         if (visibleState == visible) return
         visibleState = visible
         screenGroup?.enabled = visible
+        camera.captureMode = if (visible) SceneCaptureMode.LOOP else SceneCaptureMode.MANUAL
     }
 
     fun setAspectScope(scope: Boolean) {

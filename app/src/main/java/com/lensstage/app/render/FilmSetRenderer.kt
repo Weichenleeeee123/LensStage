@@ -190,7 +190,7 @@ internal class FilmSetRenderer(
         travelProgress = progress
         val frame = stageTransitionFrame(progress,
             handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.camera, state.miniatureDeck)
-        applyStageFrame(state, frame)
+        applyStageFrame(frame)
         if (lastScale != frame.scale) {
             if (previous?.props === state.props) refreshLightScale(state, frame.scale)
             syncConstruction(state, frame.scale)
@@ -199,16 +199,18 @@ internal class FilmSetRenderer(
         }
     }
 
-    private fun applyStageFrame(state: SetState, frame: StageTransitionFrame) {
-        applySky(state.style, frame.skyAlpha)
-        if (frame == lastTravelFrame) return
+    private fun applyStageFrame(frame: StageTransitionFrame) {
+        val old = lastTravelFrame
+        if (frame == old) return
         lastTravelFrame = frame
-        root.pose.setEulerAngles(EulerAngles(frame.pitch, 0f, 0f))
-        viewYaw.pose.setEulerAngles(EulerAngles(0f, frame.yaw, 0f))
-        world.pose.setPosition(frame.worldPosition.vector())
-        world.pose.setEulerAngles(frame.worldRotation.angles())
-        world.pose.setScaleVector(Vector3(frame.scale))
+        if (old?.pitch != frame.pitch) root.pose.setEulerAngles(EulerAngles(frame.pitch, 0f, 0f))
+        if (old?.yaw != frame.yaw) viewYaw.pose.setEulerAngles(EulerAngles(0f, frame.yaw, 0f))
+        if (old?.worldPosition != frame.worldPosition) world.pose.setPosition(frame.worldPosition.vector())
+        if (old?.worldRotation != frame.worldRotation) world.pose.setEulerAngles(frame.worldRotation.angles())
+        if (old?.scale != frame.scale) world.pose.setScaleVector(Vector3(frame.scale))
         syncDeck(frame.deck)
+        setSkyFade(frame.skyAlpha)
+        if (old?.skyAlpha == frame.skyAlpha && old.deck == frame.deck) return
         val miniatureGuide = 1f - (frame.skyAlpha * 5f).coerceAtMost(1f)
         miniCamRoot?.let {
             it.enabled = miniatureGuide > 0f
@@ -652,7 +654,7 @@ internal class FilmSetRenderer(
         appliedDeckStyle = style
     }
 
-    private fun applySky(style: Style, fade: Float) {
+    private fun prepareSky(style: Style) {
         val mat = skyMaterial ?: return
         if (appliedSkyStyle != style) {
             val tex = skyTextures.getOrPut(style) {
@@ -666,6 +668,10 @@ internal class FilmSetRenderer(
             appliedSkyStyle = style
             appliedSkyFade = -1f
         }
+    }
+
+    private fun setSkyFade(fade: Float) {
+        val mat = skyMaterial ?: return
         if (appliedSkyFade != fade) {
             mat.setBaseColor(Color4(1f, 1f, 1f, fade))
             skyDome?.enabled = fade > 0f
@@ -674,6 +680,14 @@ internal class FilmSetRenderer(
     }
 
     fun sync(state: SetState) {
+        val old = previous
+        if (old != null && old.props === state.props && old.camera == state.camera &&
+            old.focal == state.focal && old.aspectScope == state.aspectScope &&
+            old.viewfinderVisible == state.viewfinderVisible && old.style == state.style &&
+            old.fullSet == state.fullSet && old.selected == state.selected &&
+            old.construction == state.construction && old.adjustment == state.adjustment
+        ) return
+
         finder?.lens(state.focal)
         finder?.pose(state.camera)
         finder?.setVisible(hudVisible && state.viewfinderVisible)
@@ -691,9 +705,11 @@ internal class FilmSetRenderer(
         }
         openingMarks.enabled = state.hasScene && !state.fullSet
         val scale = if (studio) {
+            prepareSky(state.style)
             val frame = stageTransitionFrame(travelProgress,
                 handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.camera, state.miniatureDeck)
-            applyStageFrame(state, frame)
+            applyStageFrame(frame)
+            setSkyFade(frame.skyAlpha)
             frame.scale
         } else {
             val scale = state.miniatureScale

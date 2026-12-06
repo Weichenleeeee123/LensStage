@@ -69,6 +69,20 @@ class M95TransitionTest {
         }
     }
 
+    @Test fun delayedCallbackCannotSkipTheHandoffAndElapsedStopsAtTheEndpoint() {
+        val clock = StageTravelClock()
+        clock.advance(-1L)
+        assertEquals(0L, clock.elapsedNanos)
+        clock.advance(16_666_667L)
+        assertEquals(16_666_667L, clock.elapsedNanos)
+        clock.advance(350_000_000L)
+        assertEquals(16_666_667L + MAX_STAGE_FRAME_NANOS, clock.elapsedNanos)
+        repeat(100) { clock.advance(16_666_667L) }
+        assertEquals(STAGE_TRAVEL_NANOS, clock.elapsedNanos)
+        assertEquals(1f, stageTravelProgress(clock.elapsedNanos, returning = false), 0f)
+        assertEquals(0f, stageTravelProgress(clock.elapsedNanos, returning = true), 0f)
+    }
+
     @Test fun invalidTrackingPoseCanFallBackToCalibratedTable() {
         assertFalse(anchor.copy(position = V3()).valid)
         assertFalse(anchor.copy(rotation = V3(Float.NaN)).valid)

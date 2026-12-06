@@ -21,7 +21,7 @@ import com.lensstage.app.domain.FloorDragAnchor
 import com.lensstage.app.domain.GestureDeltaFilter
 import com.lensstage.app.domain.PropGestureTarget
 import com.lensstage.app.domain.StageDragInput
-import com.lensstage.app.domain.STAGE_HUD_START
+import com.lensstage.app.domain.StageTravelClock
 import com.lensstage.app.domain.STAGE_TRAVEL_NANOS
 import com.lensstage.app.domain.TABLE_DRAG_RESPONSE
 import com.lensstage.app.domain.stageTravelProgress
@@ -190,33 +190,45 @@ fun HomeStage(studio: Boolean) {
         store.finishConstruction()
         store.finishSceneAdjustment()
         showStudioHud(false)
+        val warmupStart = System.nanoTime()
         if (returning) {
             scene.showTravelFrame(store.state.value, 1f)
         } else {
             store.stage(true)
             StudioAudio.warmup(context)
-            // The table stays visible while the Stage commits its matching first pose.
+            // Commit the matched miniature before minimizing the MR window.
             withFrameNanos { }
             scene.alignToTable(store.state.value)
-            withFrameNanos { }
+            repeat(2) { withFrameNanos { } }
             navigator.minimizeWindowContainer(TABLE_ID)
             navigator.minimizeWindowContainer(DESK_ID)
         }
         StudioAudio.play(context, SoundCue.DROP_IN, scene.root)
-        val start = withFrameNanos { it }
-        Log.i("LensStageTravel", "Started returning=$returning frameNanos=$start")
-        var tick = start
+        // Submit the handoff work before timing the first visible motion.
+        withFrameNanos { }
+        val snapshot = store.state.value
+        val clock = StageTravelClock()
+        val deltas = LongArray(160)
         var frames = 0
-        while (isActive) {
+        var maxSubmit = 0L
+        val start = withFrameNanos { it }
+        var tick = start
+        scene.showTravelFrame(snapshot, stageTravelProgress(0, returning))
+        while (isActive && clock.elapsedNanos < STAGE_TRAVEL_NANOS) {
+            val now = withFrameNanos { it }
+            val delta = now - tick
+            if (frames < deltas.size) deltas[frames] = delta
             frames++
-            val elapsed = tick - start
-            val progress = stageTravelProgress(elapsed, returning)
-            scene.showTravelFrame(store.state.value, progress)
-            if (!returning && !studioHud && progress >= STAGE_HUD_START) showStudioHud(true)
-            if (elapsed >= STAGE_TRAVEL_NANOS) break
-            tick = withFrameNanos { it }
+            tick = now
+            clock.advance(delta)
+            val submitStart = System.nanoTime()
+            scene.showTravelFrame(snapshot, stageTravelProgress(clock.elapsedNanos, returning))
+            maxSubmit = maxOf(maxSubmit, System.nanoTime() - submitStart)
         }
-        Log.i("LensStageTravel", "Settled returning=$returning elapsedMs=${(tick - start) / 1_000_000} frames=$frames")
+        Log.i("LensStageTravel", "Settled returning=$returning elapsedMs=${(tick - start) / 1_000_000} " +
+            "animationMs=${clock.elapsedNanos / 1_000_000} frames=${frames + 1} maxSubmitMs=${maxSubmit / 1e6f} " +
+            "warmupMs=${(System.nanoTime() - warmupStart - (tick - start)) / 1_000_000} " +
+            "dtMs=${(0 until minOf(frames, deltas.size)).joinToString(",") { (deltas[it] / 1_000_000).toString() }}")
         if (returning) {
             navigator.restoreWindowContainer(TABLE_ID)
             navigator.restoreWindowContainer(DESK_ID)
@@ -225,6 +237,7 @@ fun HomeStage(studio: Boolean) {
         } else {
             store.markStudioReady(true)
             studioReady = true
+            showStudioHud(true)
             var frame = tick
             while (isActive) {
                 val now = withFrameNanos { it }
@@ -409,6 +422,7 @@ fun HomeStage(studio: Boolean) {
     }, initial = { content, attachments ->
         val scene = FilmSetRenderer(studio, content)
         content.addEntity(scene.root)
+        val initStart = System.nanoTime()
         scene.initialize(store.state.value)
         if (studio) {
             val monitor = Entity()
@@ -430,6 +444,7 @@ fun HomeStage(studio: Boolean) {
             barEntity = bar
         }
         content.addEntity(bar)
+        if (studio) Log.i("LensStageTravel", "stageInitMs=${(System.nanoTime() - initStart) / 1e6f}")
         renderer = scene
     }, update = { _, _ ->
         renderer?.sync(state)
