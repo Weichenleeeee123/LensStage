@@ -39,6 +39,9 @@ internal class CameraPad(context: Context, private val onPress: () -> Unit) : Te
     override fun dispatchKeyEventPreIme(event: KeyEvent) =
         StudioKeys.handle(event) || super.dispatchKeyEventPreIme(event)
 
+    override fun dispatchGenericMotionEvent(event: MotionEvent) =
+        StudioKeys.handle(event) || super.dispatchGenericMotionEvent(event)
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

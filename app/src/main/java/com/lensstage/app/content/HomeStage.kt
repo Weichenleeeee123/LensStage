@@ -31,6 +31,7 @@ import com.lensstage.app.domain.mrTableCameraPosition
 import com.lensstage.app.ui.HapticStep
 import com.lensstage.app.render.FilmSetRenderer
 import com.lensstage.app.platform.StudioKeys
+import com.lensstage.app.platform.FramingTracking
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.Space
 import com.lensstage.app.ui.ActionAxisWarning
@@ -99,6 +100,16 @@ fun HomeStage(studio: Boolean) {
     }
     var returning by remember { mutableStateOf(false) }
     var studioReady by remember { mutableStateOf(false) }
+    val tracking = remember { FramingTracking() }
+    DisposableEffect(studio, studioReady) {
+        val controller = if (studio && studioReady) tracking.startControllerInput() else null
+        onDispose { controller?.close() }
+    }
+    LaunchedEffect(studio, studioReady, state.followHeadPose, state.followControllerPose) {
+        if (studio && studioReady && (state.followHeadPose || state.followControllerPose)) {
+            tracking.follow(state.followControllerPose)
+        }
+    }
     var cueGeneration by remember { mutableStateOf<Int?>(null) }
     val ownsBuild = (state.space == Space.STUDIO) == studio
     LaunchedEffect(renderer, state.construction?.generation, ownsBuild) {
@@ -401,7 +412,7 @@ fun HomeStage(studio: Boolean) {
             },
         )
     }
-    val scale = if (studio) Modifier else Modifier.pointerInput(context) {
+    val scale = if (!canManipulate) Modifier else Modifier.pointerInput(context) {
         val motion = GestureDeltaFilter()
         val target = PropGestureTarget()
         var gesture: Any? = null
@@ -427,7 +438,7 @@ fun HomeStage(studio: Boolean) {
             }
         }
     }
-    val rotate = if (studio) Modifier else Modifier.pointerInput(context) {
+    val rotate = if (!canManipulate) Modifier else Modifier.pointerInput(context) {
         val motion = GestureDeltaFilter()
         val target = PropGestureTarget()
         var cameraTarget = false
@@ -475,6 +486,7 @@ fun HomeStage(studio: Boolean) {
                 if (studioReady) {
                     store.finishConstruction()
                     com.lensstage.app.state.MotionRecorder.cancel()
+                    StudioKeys.clear()
                     showStudioHud(false)
                     store.markStudioReady(false)
                     studioReady = false

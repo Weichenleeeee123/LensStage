@@ -33,10 +33,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.lensstage.app.STUDIO_ID
 import com.lensstage.app.boardId
 import com.lensstage.app.ai.loadSteps
+import com.lensstage.app.ai.SceneBlueprintClient
+import com.lensstage.app.ai.CodeCadClient
 import com.lensstage.app.ai.presetBooth
 import com.lensstage.app.ai.presetNeonSign
 import com.lensstage.app.ai.presetRailing
 import com.lensstage.app.domain.*
+import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.SetState
 import com.lensstage.app.state.generatedReferencePath
@@ -570,7 +573,83 @@ internal fun ViewfinderOsd() {
 private data class StudioControls(
     val focal: Int, val scope: Boolean, val recording: Boolean,
     val finder: Boolean, val style: Style, val shot: Shot?,
+    val followHead: Boolean, val followController: Boolean,
 )
+
+@Composable
+private fun StudioSubjectHud(prop: Prop, lead: Prop?) {
+    val store = LensStageStore
+    val pose = prop.actorAsset
+    val lamp = prop.lamp
+    Row(
+        Modifier.glassPanel(12.dp).padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("VR 现场微调", color = Mint, fontSize = 13.sp)
+        Text(prop.label, color = Paper, fontSize = 14.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp))
+        if (lamp != null) {
+            fun brightness(delta: Float) = store.edit(prop.id) { item ->
+                item.copy(lamp = item.lamp?.let { it.copy(intensity = SliderMath.clampIntensity(it.intensity + delta)) })
+            }
+            Control("−亮度", fontSize = 14.sp) { brightness(-1000f) }
+            Control("+亮度", fontSize = 14.sp) { brightness(1000f) }
+            Control("瞄准主角", enabled = lead != null, fontSize = 14.sp) {
+                lead?.let { store.aimLightAt(prop.id, it.position + V3(y = 1.25f)) }
+            }
+            Control("冷/暖切换", fontSize = 14.sp) {
+                store.edit(prop.id) { item ->
+                    item.copy(lamp = item.lamp?.let {
+                        it.copy(gel = if (it.kelvin < Gel.WHITE.kelvin) Gel.COOL else Gel.WARM, temperature = null)
+                    })
+                }
+            }
+        } else {
+            if (pose != null) {
+                Control("换姿", fontSize = 14.sp) {
+                    val poses = Asset.entries.filter { it.family == Family.ACTOR }
+                    store.changeActorPose(prop.id, poses[(poses.indexOf(pose) + 1) % poses.size])
+                }
+            }
+            Control("↺ −15°", fontSize = 14.sp) { store.rotateYawBy(prop.id, -15f) }
+            Control("↻ +15°", fontSize = 14.sp) { store.rotateYawBy(prop.id, 15f) }
+            if (pose != null) {
+                Control("左移", fontSize = 14.sp) { store.dragProp(prop.id, V3(x = -.2f)) }
+                Control("右移", fontSize = 14.sp) { store.dragProp(prop.id, V3(x = .2f)) }
+            } else {
+                Control("缩小", fontSize = 14.sp) { store.scaleBy(prop.id, 1f / 1.1f) }
+                Control("放大", fontSize = 14.sp) { store.scaleBy(prop.id, 1.1f) }
+            }
+        }
+        Control("完成", fontSize = 14.sp) { store.select(-1) }
+    }
+}
+
+private suspend fun directStudioVoice(instruction: String, baseline: SetState): String {
+    val store = LensStageStore
+    val config = store.config
+    val intent = SceneEdit.intent(instruction, baseline.props, baseline.selected)
+    val plan = if (intent == SceneIntent.AskOnline) {
+        if (config.forLlm().key.isBlank()) return "此项微调需要在线模型"
+        SceneBlueprintClient().planPatch(config, instruction, baseline.style, baseline.props)
+    } else intent
+    val patch = (resolveSceneCommand(plan, allowReplacement = false) as? SceneIntent.Patch)?.value
+        ?: return "请说出要微调的灯光、演员或道具"
+    if (baseline.hasScene && baseline.props.none { it.lamp == null && it.id !in patch.removals } &&
+        patch.additions.none { it.lamp == null }) return "请至少保留一件布景"
+    val refinement = patch.refineHero?.let { request ->
+        val hero = sceneHero(baseline.props)
+        val mesh = hero?.model as? Model.CodeMesh ?: return "当前片场缺少可改模主体"
+        val result = CodeCadClient().refine(config, mesh.title, mesh.code, request)
+        if (result.model == mesh) return result.source
+        hero.id to result.model
+    }
+    val current = store.state.value
+    if (current.space != com.lensstage.app.state.Space.STUDIO || current.progress != 1f)
+        return "已结束现场调度"
+    return if (store.applyScenePatch(baseline, patch, refinement)) patch.summary else "片场已更新，请重试微调"
+}
 
 @Composable
 internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
@@ -579,19 +658,46 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
     val controls by remember {
         derivedStateOf {
             val s = snapshot.value
-            StudioControls(s.focal, s.aspectScope, s.recording, s.viewfinderVisible, s.style, s.shot)
+            StudioControls(s.focal, s.aspectScope, s.recording, s.viewfinderVisible, s.style, s.shot,
+                s.followHeadPose, s.followControllerPose)
         }
     }
+    val subject by remember { derivedStateOf { snapshot.value.subject } }
+    val lead by remember { derivedStateOf {
+        snapshot.value.props.firstOrNull { it.actorAsset != null && it.actorName == "主角 A" }
+            ?: snapshot.value.props.firstOrNull { it.actorAsset != null }
+    } }
     val ctx = LocalContext.current.applicationContext
     val haptic = LocalHandControllerHaptic.current
+    val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
+    var voiceBusy by remember { mutableStateOf(false) }
+    var preset by remember { mutableStateOf<CameraPreset?>(null) }
+    val voice = rememberVoiceInputController { spoken ->
+        if (!studioReady || voiceBusy) return@rememberVoiceInputController
+        voiceBusy = true
+        val baseline = store.state.value
+        scope.launch {
+            try {
+                notice = directStudioVoice(spoken, baseline)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice = "语音调度失败 · ${e.message ?: "请重试"}"
+            } finally {
+                voiceBusy = false
+            }
+        }
+    }
+    val voiceState by voice.state.collectAsState()
     val flash by remember { derivedStateOf { snapshot.value.flashSeq } }
     var flashRim by remember { mutableStateOf(false) }
 
     LaunchedEffect(studioReady) {
+        ready = false
         if (!studioReady) return@LaunchedEffect
         withFrameNanos { }
         try {
@@ -622,6 +728,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
+        if (studioReady) subject?.let { StudioSubjectHud(it, lead) }
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -641,6 +748,22 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
             }
             Control(if (controls.scope) "2.39:1" else "16:9", chosen = controls.scope,
                 enabled = studioReady && !controls.recording, fontSize = 15.sp) { store.toggleAspectScope() }
+            if (studioReady) {
+                Control("跟头寻景", chosen = controls.followHead, fontSize = 15.sp, horizontalPadding = 8.dp) {
+                    store.toggleFollowHeadPose()
+                }
+                Control("机位: ${preset?.label ?: "预设"}", enabled = !controls.recording,
+                    fontSize = 15.sp, horizontalPadding = 8.dp) {
+                    val next = CameraPreset.entries[((preset?.ordinal ?: -1) + 1) % CameraPreset.entries.size]
+                    store.cameraPreset(next)
+                    preset = next
+                }
+                Control("🎙 调度", enabled = !voiceBusy, chosen = voiceState.status == VoiceStatus.LISTENING,
+                    fontSize = 15.sp, horizontalPadding = 8.dp) {
+                    notice = ""
+                    voice.toggle()
+                }
+            }
 
             Spacer(Modifier.weight(1f))
             Control("拍剧照", enabled = studioReady && ready && !busy && !controls.recording,
@@ -681,7 +804,12 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CameraPreset.entries.forEach { preset ->
-                    Control(preset.label, fontSize = 14.sp) { store.cameraPreset(preset) }
+                    Control(preset.label, fontSize = 14.sp, enabled = studioReady && !controls.recording) {
+                        store.cameraPreset(preset)
+                    }
+                }
+                Control("右手柄寻景", chosen = controls.followController, enabled = studioReady, fontSize = 14.sp) {
+                    store.toggleFollowControllerPose()
                 }
             }
             AndroidView(
@@ -689,8 +817,10 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().height(40.dp).spatialHoverEffect(SpatialHoverStyle.Highlight)
             )
         }
-        if (notice.isNotBlank()) {
-            Text(notice, color = Paper, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        val status = if (voiceBusy) "正在调度…" else notice.ifBlank { voiceState.message }
+        if (status.isNotBlank()) {
+            Text(status, color = Paper, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
 }

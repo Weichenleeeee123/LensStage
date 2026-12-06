@@ -39,7 +39,9 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     internal val boardSlotOffset: Int? = null,
                     val mrPipVisible: Boolean = false,
                     val axisGuideVisible: Boolean = true,
-                    internal val recalledShotId: String? = null) {
+                    internal val recalledShotId: String? = null,
+                    val followHeadPose: Boolean = false,
+                    internal val followControllerPose: Boolean = false) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
     internal val crossesActionAxis: Boolean get() {
@@ -559,10 +561,29 @@ object LensStageStore {
     }
     fun stage(entered: Boolean) = mutable.update { s ->
         s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null,
-            construction = null, adjustment = null, mrPipVisible = !entered && s.mrPipVisible)
+            construction = null, adjustment = null, mrPipVisible = !entered && s.mrPipVisible,
+            followHeadPose = false, followControllerPose = false)
     }
     internal fun markStudioReady(ready: Boolean) = mutable.update {
-        it.copy(progress = if (ready) 1f else 0f)
+        it.copy(progress = if (ready) 1f else 0f,
+            followHeadPose = ready && it.followHeadPose, followControllerPose = ready && it.followControllerPose)
+    }
+    fun toggleFollowHeadPose() = mutable.update {
+        it.copy(followHeadPose = !it.followHeadPose, followControllerPose = false, shot = null)
+    }
+    fun setFollowHeadPose(enabled: Boolean) = mutable.update {
+        it.copy(followHeadPose = enabled, followControllerPose = false, shot = if (enabled) null else it.shot)
+    }
+    internal fun toggleFollowControllerPose() = mutable.update {
+        it.copy(followHeadPose = false, followControllerPose = !it.followControllerPose, shot = null)
+    }
+    internal fun applyTrackedFraming(delta: V3, yaw: Float, pitch: Float) = mutable.update {
+        if (it.space != Space.STUDIO || it.progress != 1f || (!it.followHeadPose && !it.followControllerPose)) it
+        else it.copy(camera = it.camera.copy(
+            position = it.camera.position + delta,
+            yaw = it.camera.yaw + yaw,
+            pitch = (it.camera.pitch + pitch).coerceIn(-80f, 80f)
+        ).bounded())
     }
     fun move(right: Float, up: Float, forward: Float) = mutable.update {
         it.copy(camera = it.camera.translate(right,up,forward).bounded(), shot = null)
@@ -576,7 +597,7 @@ object LensStageStore {
     fun startShot(shot: Shot) {
         shotStart = state.value.camera
         shotTime = 0f
-        mutable.update { it.copy(shot = shot) }
+        mutable.update { it.copy(shot = shot, followHeadPose = false, followControllerPose = false) }
     }
     fun advanceShot(dt: Float) {
         val shot = state.value.shot ?: return
@@ -585,7 +606,7 @@ object LensStageStore {
     }
     fun cameraPreset(preset: CameraPreset) = mutable.update {
         val setup = preset.setup(it.props)
-        it.copy(camera = setup.camera, focal = setup.focal, shot = null)
+        it.copy(camera = setup.camera, focal = setup.focal, shot = null, followHeadPose = false, followControllerPose = false)
     }
     fun resetCamera() = mutable.update {
         it.copy(camera = if (it.fullSet) CameraPreset.WIDE.setup(it.props).camera else Camera(), shot = null)
