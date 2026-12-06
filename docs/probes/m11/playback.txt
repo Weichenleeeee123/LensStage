@@ -1,0 +1,10 @@
+Baseline TextureView
+12-06 16:53:41.814   644  4874 I CCodec  : Created component [c2.goldfish.h264.decoder] for [c2.goldfish.h264.decoder]
+12-06 16:53:41.823   644  4872 I MediaCodec: [c2.goldfish.h264.decoder] setting surface generation to 659457
+12-06 16:53:48.276  4642  4642 I LensStagePlayback: TextureView frames=144 elapsedMs=6065 maxGapMs=150
+M11 ECS video surface
+12-06 17:09:47.901 14240 14240 I LensStagePlayback: ECS firstFrameMs=423
+12-06 17:10:17.075 14240 14240 I LensStagePlayback: ECS frames=713 dropped=0 lagSignals=0 buffering=0
+M11 final APK, idle repeat
+12-06 17:15:02.399 18973 18973 I LensStagePlayback: ECS firstFrameMs=356
+12-06 17:15:52.311 18973 18973 I LensStagePlayback: ECS frames=1229 dropped=0 lagSignals=0 buffering=0
