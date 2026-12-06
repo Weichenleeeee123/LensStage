@@ -73,6 +73,10 @@ internal interface AiTransport {
     suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject
     suspend fun download(url: String): ByteArray
     suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray): JSONObject
+    suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray, continuity: ByteArray?): JSONObject {
+        require(continuity == null) { "This transport does not support continuity references" }
+        return edit(settings, prompt, guide, cast)
+    }
 }
 
 internal object ArkTransport : AiTransport {
@@ -92,27 +96,35 @@ internal object ArkTransport : AiTransport {
         return JSONObject(bytes.toString(Charsets.UTF_8))
     }
 
-    override suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray): JSONObject {
+    override suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray): JSONObject =
+        edit(settings, prompt, guide, cast, null)
+
+    override suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray, continuity: ByteArray?): JSONObject {
         val boundary = "LensStage-" + java.util.UUID.randomUUID()
-        val body = ByteArrayOutputStream()
-        fun line(s: String) { body.write((s + "\r\n").toByteArray()) }
-        for ((key, value) in mapOf("model" to settings.image, "prompt" to prompt, "size" to "auto", "n" to "1")) {
-            line("--" + boundary); line("Content-Disposition: form-data; name=\"$key\""); line(""); line(value)
-        }
-        for ((name, bytes) in listOf("guide.png" to guide, "cast.jpg" to cast)) {
-            line("--" + boundary); line("Content-Disposition: form-data; name=\"image[]\"; filename=\"$name\"")
-            line("Content-Type: " + if (name.endsWith(".png")) "image/png" else "image/jpeg")
-            line(""); body.write(bytes); line("")
-        }
-        line("--" + boundary + "--")
         return JSONObject(
             AiHttp.request(
-                URL(settings.base.trimEnd('/') + "/images/edits"),
-                settings.key,
-                body.toByteArray(),
+                URL(settings.base.trimEnd('/') + "/images/edits"), settings.key,
+                editPayload(boundary, settings.image, prompt, guide, cast, continuity),
                 "multipart/form-data; boundary=" + boundary
             ).toString(Charsets.UTF_8)
         )
+    }
+
+    internal fun editPayload(boundary: String, model: String, prompt: String, guide: ByteArray, cast: ByteArray, continuity: ByteArray?): ByteArray {
+        val body = ByteArrayOutputStream()
+        fun line(s: String) { body.write((s + "\r\n").toByteArray()) }
+        for ((key, value) in mapOf("model" to model, "prompt" to prompt, "size" to "auto", "n" to "1")) {
+            line("--" + boundary); line("Content-Disposition: form-data; name=\"$key\""); line(""); line(value)
+        }
+        for ((label, bytes) in listOfNotNull("guide" to guide, "cast" to cast, continuity?.let { "continuity" to it })) {
+            val mime = if (label == "guide") "image/png" else mediaImageMime(bytes)
+            val name = "$label.${mime.substringAfter('/')}"
+            line("--" + boundary); line("Content-Disposition: form-data; name=\"image[]\"; filename=\"$name\"")
+            line("Content-Type: $mime")
+            line(""); body.write(bytes); line("")
+        }
+        line("--" + boundary + "--")
+        return body.toByteArray()
     }
 
     override suspend fun download(url: String) = AiHttp.request(URL(url), null, null, null)

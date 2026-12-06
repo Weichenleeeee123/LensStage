@@ -23,12 +23,13 @@ internal class VertexMediaClient(
 ) {
     suspend fun image(
         settings: VertexMediaSettings, prompt: String, guide: ByteArray, cast: ByteArray,
-        proxy: VertexProxySettings? = null,
+        proxy: VertexProxySettings? = null, continuity: ByteArray? = null,
     ): ByteArray {
         val parts = JSONArray()
             .put(JSONObject().put("text", prompt))
             .put(JSONObject().put("inlineData", blob(guide, "image/png", "data")))
-            .put(JSONObject().put("inlineData", blob(cast, "image/jpeg", "data")))
+            .put(JSONObject().put("inlineData", blob(cast, mediaImageMime(cast), "data")))
+        if (continuity != null) parts.put(JSONObject().put("inlineData", blob(continuity, mediaImageMime(continuity), "data")))
         val config = JSONObject()
             .put("responseModalities", JSONArray().put("TEXT").put("IMAGE"))
             .put("imageConfig", JSONObject().put("aspectRatio", "16:9"))

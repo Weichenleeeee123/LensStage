@@ -44,13 +44,14 @@ internal object FilmProduction {
             try {
                 val guide=Shutter.shoot(ctx,snap,pressed)
                 val id=guide.file.nameWithoutExtension.removePrefix("guide-")
+                val anchor = snap.continuityAnchorPath()
                 val frame=Still(id,number,snap.focal,snap.style,snap.script,
-                    snap.camera,filmPrompt(snap.props,snap.camera,snap.focal,snap.style,snap.script,snap.aspectScope),
+                    snap.camera,snap.exposurePrompt(anchor),
                     guide.file,guide.millis,aspectScope=snap.aspectScope)
                 LensStageStore.publish(frame)
                 pending = frame
                 onGuide("${guide.millis.toInt()} ms")
-                val completed=ImageGeneratorClient().generate(ctx,settings,frame)
+                val completed=ImageGeneratorClient().generate(ctx,settings,frame,snap.castImagePath,anchor)
                 withContext(Dispatchers.IO) { save(completed) }
                 LensStageStore.publish(completed)
                 Log.i("LensStageBoard","Ready shot=${frame.number} source=${completed.source}")
@@ -78,8 +79,7 @@ internal object FilmProduction {
         val boardSnapshot = LensStageStore.state.value.board
         val number = allocateShotNumber(boardSnapshot)
         val id = startGuide.file.nameWithoutExtension.removePrefix("guide-")
-        val startPrompt = filmPrompt(startSnap.props, startSnap.camera, startSnap.focal, startSnap.style, startSnap.script, startSnap.aspectScope)
-        val endPrompt = filmPrompt(endSnap.props, endSnap.camera, endSnap.focal, endSnap.style, endSnap.script, startSnap.aspectScope)
+        val anchor = startSnap.continuityAnchorPath()
         val clip = MotionClip(samples, analysis, endSnap.camera, endGuide.file)
         val pending = Still(
             id = id,
@@ -88,7 +88,7 @@ internal object FilmProduction {
             style = startSnap.style,
             script = startSnap.script,
             camera = startSnap.camera,
-            prompt = startPrompt,
+            prompt = startSnap.exposurePrompt(anchor),
             guide = startGuide.file,
             millis = startGuide.millis,
             motion = clip,
@@ -103,23 +103,15 @@ internal object FilmProduction {
         scope.launch {
             try {
                 val client = ImageGeneratorClient()
-                val startJob = async { client.generate(ctx, settings, pending) }
                 val endSeed = pending.copy(
                     id = "$id-end",
                     camera = endSnap.camera,
-                    prompt = endPrompt,
                     guide = endGuide.file,
                     millis = endGuide.millis
                 )
-                val endJob = async { client.generate(ctx, settings, endSeed) }
-                val completedStart = startJob.await()
-                val completedEnd = endJob.await()
-                val completed = completedStart.copy(
-                    motion = clip.copy(
-                        endImage = completedEnd.image,
-                        endSource = completedEnd.source
-                    )
-                )
+                val completed = generateMotionFrames(pending, endSeed, startSnap, endSnap) { frame, cast, continuity ->
+                    client.generate(ctx, settings, frame, cast, continuity)
+                }
                 withContext(Dispatchers.IO) { save(completed) }
                 LensStageStore.publish(completed)
                 Log.i("LensStageBoard", "Ready motion shot=$number source=${completed.source}")
@@ -129,6 +121,18 @@ internal object FilmProduction {
                 LensStageStore.publish(pending.copy(source = "保存失败 · 白模可查看"))
             }
         }
+    }
+
+    internal suspend fun generateMotionFrames(
+        start: Still, end: Still, startSnap: SetState, endSnap: SetState,
+        generate: suspend (Still, String?, String?) -> Still,
+    ): Still {
+        val completedStart = generate(start, startSnap.castImagePath, startSnap.continuityAnchorPath())
+        val continuity = completedStart.generatedReferencePath()
+        val endDirection = endSnap.copy(style = startSnap.style, castImagePath = startSnap.castImagePath,
+            customStylePrompt = startSnap.customStylePrompt, aspectScope = startSnap.aspectScope)
+        val completedEnd = generate(end.copy(prompt = endDirection.exposurePrompt(continuity)), startSnap.castImagePath, continuity)
+        return completedStart.copy(motion = start.motion?.copy(endImage = completedEnd.image, endSource = completedEnd.source))
     }
 
     fun generateVideo(ctx: Context, frame: Still, props: List<Prop>) {
@@ -275,3 +279,20 @@ internal object FilmProduction {
         LensStageStore.restoreShotHistory(shots)
     }
 }
+
+internal fun Still.generatedReferencePath(): String? = image?.takeIf { path ->
+    path.isNotBlank() && path != guide.absolutePath && (path.startsWith("asset:") || File(path).isFile)
+}
+
+internal fun SetState.continuityAnchorPath(): String? = anchorShotId?.let { id ->
+    (board + archivedShots).firstOrNull { it.id == id }?.generatedReferencePath()
+}
+
+internal fun SetState.exposurePrompt(continuity: String?): String = filmPrompt(
+    props, camera, focal, style, script, aspectScope,
+    customStylePrompt.ifBlank {
+        if (castImagePath?.let(::File)?.isFile == true) "Match the cast reference for appearance and wardrobe; take visual direction from the scene description."
+        else ""
+    },
+    hasContinuityAnchor = continuity != null,
+)

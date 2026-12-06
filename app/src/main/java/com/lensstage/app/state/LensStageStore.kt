@@ -29,7 +29,9 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val buildGeneration: Int = 0, val construction: BuildPlayback? = null,
                     val buildSoundEnabled: Boolean = true, val adjustment: SceneAdjustment? = null,
                     val shotArrivals: Map<Int, ShotArrival> = emptyMap(),
-                    internal val archivedShots: List<Still> = emptyList()) {
+                    internal val archivedShots: List<Still> = emptyList(),
+                    val castImagePath: String? = null, val customStylePrompt: String = "",
+                    val anchorShotId: String? = null) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     val hasCapturedShot: Boolean get() = board.any { it.image != null }
     internal fun boardSlot(number: Int): Int =

@@ -28,26 +28,39 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         script: String,
         reference: ByteArray?,
         style: Style,
+        useCustomDirection: Boolean = false,
         onProgress: suspend (ScenePhase) -> Unit = {}
-    ): BlueprintResult = build(config, script, reference, style, onProgress)
+    ): BlueprintResult = build(config, script, reference, style, useCustomDirection, onProgress)
 
     internal suspend fun build(
         config: AiSettings,
         script: String,
         reference: ByteArray?,
         style: Style,
-        onProgress: suspend (ScenePhase) -> Unit = {}
+        onProgress: suspend (ScenePhase) -> Unit = {},
+    ): BlueprintResult = build(config, script, reference, style, false, onProgress)
+
+    private suspend fun build(
+        config: AiSettings,
+        script: String,
+        reference: ByteArray?,
+        style: Style,
+        useCustomDirection: Boolean,
+        onProgress: suspend (ScenePhase) -> Unit,
     ): BlueprintResult =
         withContext(Dispatchers.Default) {
             val llm = config.forLlm()
-            val chosenStyle = styleFor(script, style)
+            val chosenStyle = if (useCustomDirection) style else styleFor(script, style)
+            val supportsVision = llm.key.isNotBlank() && !llm.base.contains("deepseek.com", ignoreCase = true)
+            fun BlueprintResult.withReferenceNote() = if (reference != null && !supportsVision) {
+                copy(source = "$source · 当前模型未读取参考图；图片已保留用于剧照定妆参考")
+            } else this
             var reason = "无 Key"
             if (llm.key.isNotBlank()) {
                 try {
                     onProgress(ScenePhase.PLAN)
                     val raw = withTimeoutOrNull(20_000) {
                         val userText = script.ifBlank { "Reconstruct the reference composition." }
-                        val supportsVision = !llm.base.contains("deepseek.com", ignoreCase = true)
                         val userContent: Any = if (reference != null && supportsVision) {
                             JSONArray()
                                 .put(JSONObject().put("type", "text").put("text", userText))
@@ -70,15 +83,16 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                             decodeFullSet(raw, chosenStyle, llm)
                         }
                         onProgress(ScenePhase.BUILD)
-                        return@withContext result
+                        return@withContext result.withReferenceNote()
                     }
                     reason = "20 秒超时"
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用" }
             }
             onProgress(ScenePhase.BUILD)
-            if (llm.key.isBlank()) OfflineFilmSets.build(chosenStyle, "离线预设 · $reason")
-            else assemble(JSONObject(), chosenStyle, script, AiSettings(), {}, "离线预设 · $reason")
+            val fallback = if (llm.key.isBlank()) OfflineFilmSets.build(chosenStyle, "离线预设 · $reason")
+                else assemble(JSONObject(), chosenStyle, script, AiSettings(), {}, "离线预设 · $reason")
+            fallback.withReferenceNote()
         }
 
     internal suspend fun planPatch(
