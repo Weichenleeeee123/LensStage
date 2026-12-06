@@ -40,6 +40,11 @@ internal class FilmSetRenderer(
                 liveTable?.captureTable()
             }
         }
+
+        fun stopLiveTablePip() {
+            LensStageStore.hideMrPip()
+            liveTable?.finder?.setVisible(false)
+        }
     }
 
     val root = Entity()
@@ -116,10 +121,12 @@ internal class FilmSetRenderer(
     )
 
     fun attachMonitor(entity: Entity) {
+        val state = LensStageStore.state.value
         finder = Viewfinder(entity, stageSet).also {
             it.initialize()
-            it.pose(LensStageStore.state.value.camera)
-            it.setVisible(false)
+            it.pose(state.camera)
+            it.lens(state.focal)
+            it.setAspectScope(state.aspectScope)
         }
     }
 
@@ -478,7 +485,9 @@ internal class FilmSetRenderer(
         }
 
         // Porcelain cinema camera silhouette aiming along -Z
-        part(unitBox, bodyMat, Vector3(0f, 0f, 0.16f), Vector3(0.30f, 0.26f, 0.40f))
+        part(unitBox, bodyMat, Vector3(0f, 0f, 0.16f), Vector3(0.30f, 0.26f, 0.40f)).also {
+            if (!studio) makeGuideInteractive(it, "cam-mini")
+        }
         part(unitCyl, lensMat, Vector3(0f, 0f, -0.09f), Vector3(0.16f, 0.18f, 0.16f), EulerAngles(90f, 0f, 0f))
         part(unitBox, lensMat, Vector3(0f, 0f, -0.19f), Vector3(0.26f, 0.18f, 0.08f))
         part(unitCyl, bodyMat, Vector3(0f, 0.22f, 0.08f), Vector3(0.20f, 0.08f, 0.20f), EulerAngles(0f, 0f, 90f))
@@ -684,14 +693,10 @@ internal class FilmSetRenderer(
         if (old != null && old.props === state.props && old.camera == state.camera &&
             old.focal == state.focal && old.aspectScope == state.aspectScope &&
             old.viewfinderVisible == state.viewfinderVisible && old.style == state.style &&
+            old.mrPipVisible == state.mrPipVisible && old.space == state.space &&
             old.fullSet == state.fullSet && old.selected == state.selected &&
             old.construction == state.construction && old.adjustment == state.adjustment
         ) return
-
-        finder?.lens(state.focal)
-        finder?.pose(state.camera)
-        finder?.setVisible(hudVisible && state.viewfinderVisible)
-        finder?.setAspectScope(state.aspectScope)
 
         applyStudioFinish(state.style)
         if (previous?.style != state.style || previous?.hasScene != state.hasScene) {
@@ -718,6 +723,7 @@ internal class FilmSetRenderer(
             scale
         }
         if (previous?.camera != state.camera || previous?.focal != state.focal) syncMiniCamera(state)
+        syncFinder(state, scale)
 
         if (previous?.props !== state.props) {
             val live = state.props.mapTo(mutableSetOf()) { it.id }
@@ -762,6 +768,29 @@ internal class FilmSetRenderer(
         previous = state
         lastScale = scale
         if (!studio) captureLiveTable()
+    }
+
+    private fun syncFinder(state: SetState, scale: Float) {
+        val visible = if (studio) hudVisible && state.viewfinderVisible else state.captureMrPip
+        if (!studio && visible && finder == null) {
+            val monitor = Entity().also { root.addChild(it) }
+            finder = Viewfinder(monitor, stageSet, tabletop = true).also { it.initialize() }
+        }
+        finder?.apply {
+            if (studio || visible) {
+                lens(state.focal, if (studio) 1f else scale)
+                pose(state.camera)
+                setAspectScope(state.aspectScope)
+            }
+            setVisible(visible)
+        }
+    }
+
+    private fun makeGuideInteractive(entity: Entity, name: String) {
+        entity.setName(name)
+        entity.createCollisionShapes(false)
+        entity.components.set(InteractableComponent())
+        entity.components.set(HoverEffectComponent())
     }
 
     private fun refreshLightScale(state: SetState, scale: Float) {

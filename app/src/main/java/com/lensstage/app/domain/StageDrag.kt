@@ -67,3 +67,6 @@ internal fun moveStageProp(prop: Prop, delta: V3): Prop {
     val bounded = boundStageProp(prop.copy(position = target))
     return if (light) bounded else bounded.copy(position = bounded.position.copy(y = prop.position.y))
 }
+
+fun moveCameraFromMrTable(camera: Camera, mrDelta: V3): Camera =
+    camera.copy(position = camera.position + mrTableDeltaToCameraDelta(mrDelta)).bounded()

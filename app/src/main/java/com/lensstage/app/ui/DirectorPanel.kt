@@ -133,6 +133,7 @@ internal fun DropIn(enabled: Boolean = true) {
         if (!opening && LensStageStore.state.value.hasScene) scope.launch {
             LensStageStore.finishConstruction()
             LensStageStore.finishSceneAdjustment()
+            com.lensstage.app.render.FilmSetRenderer.stopLiveTablePip()
             com.lensstage.app.render.FilmSetRenderer.captureLiveTable()
             opening = true
             try {

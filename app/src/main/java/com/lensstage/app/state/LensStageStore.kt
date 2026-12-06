@@ -36,8 +36,10 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val canUndo: Boolean = false, val canRedo: Boolean = false,
                     val developerCodeMode: Boolean = false, internal val sceneRevision: Long = 0L,
                     val builtInCastStyle: Style? = null,
-                    internal val boardSlotOffset: Int? = null) {
+                    internal val boardSlotOffset: Int? = null,
+                    val mrPipVisible: Boolean = false) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
+    internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
     val hasCapturedShot: Boolean get() = board.any { it.image != null }
     internal fun boardSlot(number: Int): Int =
         Math.floorMod(number - (boardSlotOffset ?: archivedShots.maxOfOrNull { it.number } ?: 0) - 1, 3)
@@ -521,13 +523,17 @@ object LensStageStore {
         s.copy(props = s.props + prop, selected = prop.id)
     }
     fun stage(entered: Boolean) = mutable.update { s ->
-        s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null, construction = null, adjustment = null)
+        s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null,
+            construction = null, adjustment = null, mrPipVisible = !entered && s.mrPipVisible)
     }
     internal fun markStudioReady(ready: Boolean) = mutable.update {
         it.copy(progress = if (ready) 1f else 0f)
     }
     fun move(right: Float, up: Float, forward: Float) = mutable.update {
         it.copy(camera = it.camera.translate(right,up,forward).bounded(), shot = null)
+    }
+    internal fun dragMrCamera(delta: V3) = mutable.update {
+        it.copy(camera = moveCameraFromMrTable(it.camera, delta), shot = null)
     }
     fun look(yaw: Float, pitch: Float) = mutable.update {
         it.copy(camera = it.camera.copy(yaw = it.camera.yaw+yaw, pitch = (it.camera.pitch+pitch).coerceIn(-80f,80f)), shot = null)
@@ -554,6 +560,10 @@ object LensStageStore {
         it.copy(recording = active, recordingElapsedMs = elapsedMs, recordingCount = count)
     }
     fun toggleViewfinder() = mutable.update { it.copy(viewfinderVisible = !it.viewfinderVisible) }
+    fun toggleMrPip() = mutable.update {
+        if (it.hasScene && it.space == Space.TABLE) it.copy(mrPipVisible = !it.mrPipVisible) else it
+    }
+    internal fun hideMrPip() = mutable.update { it.copy(mrPipVisible = false) }
     fun setViewfinderVisible(visible: Boolean) = mutable.update { it.copy(viewfinderVisible = visible) }
     fun toggleAspectScope() = mutable.update { it.copy(aspectScope = !it.aspectScope) }
     fun setAspectScope(scope: Boolean) = mutable.update { it.copy(aspectScope = scope) }

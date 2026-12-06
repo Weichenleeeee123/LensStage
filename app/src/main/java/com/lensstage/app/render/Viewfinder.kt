@@ -15,10 +15,15 @@ private const val SCREEN_W = 0.88f
 private const val SCREEN_H = 0.495f
 
 /** The optical camera and its subjects share set coordinates, independently of the immersion transform. */
-internal class Viewfinder(val root: Entity, private val set: Entity) : AutoCloseable {
+internal class Viewfinder(
+    val root: Entity,
+    private val set: Entity,
+    private val tabletop: Boolean = false
+) : AutoCloseable {
     private val resources = mutableListOf<Resource>()
     private val camera = SceneCaptureComponent()
     private var focal = 0
+    private var clipScale = 0f
     private var lastPose: Camera? = null
     private lateinit var cameraYaw: Entity
     private lateinit var observer: Entity
@@ -26,13 +31,14 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
     private var scopeGroup: Entity? = null
     private var flashPlane: Entity? = null
     private var flashMat: UnlitMaterial? = null
-    private var visibleState = true
+    private var visibleState = false
     private var scopeState = false
 
     fun initialize() {
         val target = own(
             TextureResource.createRenderTexture(
-                RenderTextureDescriptor(1024, 576, TexturePixelFormat.RGBA8_UNORM),
+                if (tabletop) RenderTextureDescriptor(512, 288, TexturePixelFormat.RGBA8_UNORM)
+                else RenderTextureDescriptor(1024, 576, TexturePixelFormat.RGBA8_UNORM),
                 "LensStage optical frame"
             )
         )
@@ -48,7 +54,10 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
         camera.captureIntervalSeconds = .05f
         camera.captureMode = SceneCaptureMode.MANUAL
 
-        val group = child(root, "Cinema monitor group", Vector3(0f, 1.64f, -1.55f))
+        val group = child(root, "Cinema monitor group",
+            if (tabletop) Vector3(.145f, .144f, -.20f) else Vector3(0f, 1.64f, -1.55f))
+        if (tabletop) group.components.get<TransformComponent>()!!.setScaleVector(Vector3(.42f / SCREEN_W))
+        group.enabled = false
         screenGroup = group
 
         val screen = child(group, "Cinema monitor", Vector3(0f, 0f, 0f))
@@ -188,10 +197,11 @@ internal class Viewfinder(val root: Entity, private val set: Entity) : AutoClose
         lastPose = pose
     }
 
-    fun lens(mm: Int) {
-        if (mm == focal) return
-        camera.setPerspectiveCameraParameters(verticalFov(mm), 16f / 9f, CAMERA_NEAR, CAMERA_FAR)
+    fun lens(mm: Int, scale: Float = 1f) {
+        if (mm == focal && scale == clipScale) return
+        camera.setPerspectiveCameraParameters(verticalFov(mm), 16f / 9f, CAMERA_NEAR * scale, CAMERA_FAR * scale)
         focal = mm
+        clipScale = scale
     }
 
     private fun child(parent: Entity, name: String, position: Vector3) = Entity().also {

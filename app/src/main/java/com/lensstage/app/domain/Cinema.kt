@@ -30,12 +30,18 @@ fun frustumRayOrientation(dx: Float, dy: Float, dz: Float): RayOrientation {
 fun scopeBarHeight(screenWidth: Float, screenHeight: Float, scopeAspect: Float = 2.39f): Float =
     ((screenHeight - screenWidth / scopeAspect) / 2f).coerceAtLeast(0f)
 
+private const val MR_CAMERA_HEIGHT_SCALE = .65f
+private const val MR_CAMERA_DEPTH_SCALE = .37f
+
 /** Maps full-scale set camera coordinates into the MR tabletop clip volume (front deck apron). */
 fun mrTableCameraPosition(position: V3): V3 = V3(
     x = position.x.coerceIn(-2.25f, 2.25f),
-    y = (position.y * 0.65f).coerceIn(0.35f, 1.85f),
-    z = (position.z * 0.37f).coerceIn(-1.55f, 1.60f)
+    y = (position.y * MR_CAMERA_HEIGHT_SCALE).coerceIn(0.35f, 1.85f),
+    z = (position.z * MR_CAMERA_DEPTH_SCALE).coerceIn(-1.55f, 1.60f)
 )
+
+fun mrTableDeltaToCameraDelta(mrDelta: V3): V3 =
+    V3(mrDelta.x, mrDelta.y / MR_CAMERA_HEIGHT_SCALE, mrDelta.z / MR_CAMERA_DEPTH_SCALE)
 
 data class SetSurface(val center: V3, val size: V3, val shade: Float)
 val studioSurfaces = listOf(
