@@ -214,15 +214,14 @@ object LensStageStore {
         mutable.update { it.copy(focal = mm) }
     }
 
-    fun select(id: Int) = mutable.update { s -> if (s.props.any { it.id == id }) s.copy(selected = id) else s }
+    fun select(id: Int) = mutable.update { s ->
+        if (s.selected != id && s.props.any { it.id == id }) s.copy(selected = id) else s
+    }
     fun edit(id: Int, change: (Prop) -> Prop) = mutable.update { s ->
         if (s.props.none { it.id == id }) return@update s
         s.copy(props = s.props.map { if (it.id == id) change(it) else it }, selected = id, adjustment = null)
     }
-    fun offset(id: Int, delta: V3) = edit(id) { it.copy(position = it.position + delta) }
-    fun dragInStudio(id: Int, delta: V3) = edit(id) {
-        boundStageProp(it.copy(position = it.position + delta), ground = true)
-    }
+    internal fun dragProp(id: Int, delta: V3) = edit(id) { moveStageProp(it, delta) }
     fun scaleBy(id: Int, factor: Float) {
         if (!factor.isFinite() || factor <= 0f) return
         edit(id) {

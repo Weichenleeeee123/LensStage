@@ -45,7 +45,7 @@ internal fun boundStageProp(prop: Prop, ground: Boolean = false): Prop {
     ))
 }
 
-/** Filters input deltas while retaining the last fraction for release. */
+/** Carries the unapplied fraction into the next motion sample. */
 internal class GestureDeltaFilter(private val response: Float = .66f) {
     private var remaining = V3()
 
@@ -56,7 +56,11 @@ internal class GestureDeltaFilter(private val response: Float = .66f) {
         return applied
     }
 
-    fun drain(): V3 = remaining.also { remaining = V3() }
+    fun clear() {
+        remaining = V3()
+    }
+
+    fun drain(): V3 = remaining.also { clear() }
 }
 
 internal fun fitHero(model: Model.CodeMesh, requested: V3, yaw: Float, maxWidth: Float, maxDepth: Float, slot: HeroSlot): Prop {

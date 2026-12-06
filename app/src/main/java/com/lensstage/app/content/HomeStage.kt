@@ -17,9 +17,13 @@ import com.lensstage.app.DESK_ID
 import com.lensstage.app.TABLE_ID
 import com.lensstage.app.audio.SoundCue
 import com.lensstage.app.audio.StudioAudio
+import com.lensstage.app.domain.FloorDragAnchor
 import com.lensstage.app.domain.GestureDeltaFilter
+import com.lensstage.app.domain.PropGestureTarget
+import com.lensstage.app.domain.stageDragInput
 import com.lensstage.app.domain.STAGE_HUD_START
 import com.lensstage.app.domain.STAGE_TRAVEL_NANOS
+import com.lensstage.app.domain.TABLE_DRAG_RESPONSE
 import com.lensstage.app.domain.stageTravelProgress
 import com.lensstage.app.domain.V3
 import com.lensstage.app.domain.gestureYawDelta
@@ -36,7 +40,9 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.foundation.gesture.SpatialDragValue
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.data.InteractionKind
 import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
 import com.pico.spatial.ui.foundation.gesture.detectSpatialRotateGesture
 import com.pico.spatial.ui.foundation.gesture.detectSpatialScaleGesture
@@ -239,73 +245,121 @@ fun HomeStage(studio: Boolean) {
         }
     }
     val drag = if (!canManipulate) Modifier else Modifier.pointerInput(context, density, lengths) {
-        var activeId: Int? = null
-        val motion = GestureDeltaFilter()
+        val target = PropGestureTarget()
+        val motion = GestureDeltaFilter(response = TABLE_DRAG_RESPONSE)
+        var anchor: FloorDragAnchor? = null
+        var start = V3()
+        var lastPosition = V3()
+        var hitLimit = false
+        var inputMode: String? = null
         fun meters(pixel: Float) = with(density) { lengths.dpToLength(pixel.toDp(), LengthUnit.Meters) }
-        fun move(id: Int, delta: V3) {
-            if (studio) store.dragInStudio(id, delta) else store.offset(id, delta)
+        fun ray(value: SpatialDragValue) = when (value.interactionKind) {
+            InteractionKind.Pointer, InteractionKind.RayBasedPinch -> renderer?.stageDragRay(value.inputDevicePose)
+            else -> null
         }
-        detectSpatialDragGesture(context = context, targetedToEntity = hitProps, onDragEnd = {
-            activeId?.let { id ->
-                val tail = motion.drain()
-                if (!studio && tail != V3()) move(id, tail)
-                finishGesture()
-                val position = store.state.value.props.firstOrNull { it.id == id }?.position
-                Log.i("LensStage", "${if (studio) "Studio" else "Table"} drag ended prop-$id position=$position")
-            }
-            activeId = null
-        }, onDrag = { drag ->
-            val id = drag.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
-            if (id != null) {
-                if (id != activeId) {
-                    motion.drain()
+        fun reset() {
+            target.clear()
+            motion.clear()
+            anchor = null
+            inputMode = null
+            hitLimit = false
+        }
+        detectSpatialDragGesture(
+            context = context, targetedToEntity = hitProps,
+            onDragStart = { _, value ->
+                reset()
+                val id = value.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
+                val snapshot = store.state.value
+                val prop = snapshot.props.firstOrNull { it.id == id }
+                if (prop != null && target.lock(prop.id, snapshot.selected, store::select)) {
                     store.finishConstruction()
                     store.finishSceneAdjustment()
-                    activeId = id
+                    start = prop.position
+                    lastPosition = start
+                    if (prop.lamp == null) anchor = ray(value)?.let { FloorDragAnchor.start(start, it) }
                 }
-                val d = drag.dragAmount
-                renderer?.stageDelta(Vector3(meters(d.x), meters(-d.y), meters(d.z)))?.let { delta ->
-                    move(id, if (studio) delta else motion.push(delta))
+            },
+            onDragEnd = {
+                target.id?.let { id ->
+                    if (inputMode != null) {
+                        finishGesture()
+                        val snapshot = store.state.value
+                        val position = snapshot.props.firstOrNull { it.id == id }?.position
+                        Log.i("LensStage", "${if (studio) "Studio" else "Table"} drag ended prop-$id " +
+                            "mode=$inputMode start=$start last=$lastPosition position=$position " +
+                            "limited=$hitLimit selected=${snapshot.selected}")
+                    }
                 }
-            }
-        })
+                reset()
+            },
+            onDragCancel = { reset() },
+            onDrag = dragSample@{ value ->
+                val id = target.id ?: return@dragSample
+                val prop = store.state.value.props.firstOrNull { it.id == id } ?: return@dragSample
+                val scene = renderer ?: return@dragSample
+                val d = value.dragAmount
+                val pixels = stageDragInput(V3(d.x, -d.y, d.z), tabletop = !studio)
+                val absolute = anchor?.let { locked -> ray(value)?.let(locked::target) }
+                val delta = if (inputMode == "ray" ||
+                    (inputMode == null && anchor != null &&
+                        (value.interactionKind == InteractionKind.RayBasedPinch || absolute != null && absolute != start))
+                ) {
+                    inputMode = "ray"
+                    val offset = (absolute ?: return@dragSample) + prop.position * -1f
+                    if (!studio && abs(offset.x) < .002f && abs(offset.z) < .002f) return@dragSample
+                    if (studio) offset else offset * TABLE_DRAG_RESPONSE
+                } else {
+                    val input = pixels ?: return@dragSample
+                    inputMode = "spatial"
+                    val local = scene.stageDelta(Vector3(meters(input.x), meters(input.y), meters(input.z)))
+                    if (studio) local else motion.push(local)
+                }
+                val movement = if (prop.lamp != null) delta else delta.copy(y = 0f)
+                if (movement != V3()) {
+                    store.dragProp(id, movement)
+                    lastPosition = store.state.value.props.firstOrNull { it.id == id }?.position ?: lastPosition
+                    val correction = (prop.position + movement) + lastPosition * -1f
+                    hitLimit = hitLimit || abs(correction.x) > .001f || abs(correction.y) > .001f || abs(correction.z) > .001f
+                }
+            },
+        )
     }
     val scale = if (studio) Modifier else Modifier.pointerInput(context) {
         val motion = GestureDeltaFilter()
-        var activeId: Int? = null
+        val target = PropGestureTarget()
         detectSpatialScaleGesture(context = context, targetedToEntity = hitProps, onScaleEnd = {
-            activeId?.let {
+            target.id?.let {
                 val tail = motion.drain().x
                 if (tail != 0f) store.scaleBy(it, exp(tail))
                 finishGesture()
             }
-            activeId = null
+            target.clear()
         }) { value ->
-            val id = value.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
+            val id = target.id ?: value.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
             val factor = value.scaleValue
             if (id != null && factor.isFinite() && factor > 0f && factor != 1f) {
-                if (id != activeId) { motion.drain(); activeId = id }
+                if (target.lock(id, store.state.value.selected, store::select)) motion.clear()
                 val pass = motion.push(V3(x = ln(factor.coerceIn(.25f, 4f)))).x
-                store.scaleBy(id, exp(pass))
+                target.id?.let { store.scaleBy(it, exp(pass)) }
             }
         }
     }
     val rotate = if (studio) Modifier else Modifier.pointerInput(context) {
         val motion = GestureDeltaFilter()
-        var activeId: Int? = null
+        val target = PropGestureTarget()
         detectSpatialRotateGesture(context = context, targetedToEntity = hitProps, onRotateEnd = {
-            activeId?.let {
+            target.id?.let {
                 val tail = motion.drain().x
                 if (tail != 0f) store.rotateYawBy(it, tail)
                 finishGesture()
             }
-            activeId = null
+            target.clear()
         }) { value ->
-            val id = value.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
+            val id = target.id ?: value.targetEntity?.getName()?.removePrefix("prop-")?.toIntOrNull()
             val delta = gestureYawDelta(value.rotation.degree, value.rotation.axis.y, value.rotation.axis.z)
             if (id != null && abs(delta) > .01f) {
-                if (id != activeId) { motion.drain(); activeId = id }
-                store.rotateYawBy(id, motion.push(V3(x = delta)).x)
+                if (target.lock(id, store.state.value.selected, store::select)) motion.clear()
+                target.id?.let { store.rotateYawBy(it, motion.push(V3(x = delta)).x) }
             }
         }
     }
@@ -343,7 +397,7 @@ fun HomeStage(studio: Boolean) {
             if (studio && state.viewfinderVisible) com.lensstage.app.ui.ViewfinderOsd()
         }
     }, initial = { content, attachments ->
-        val scene = FilmSetRenderer(studio)
+        val scene = FilmSetRenderer(studio, content)
         content.addEntity(scene.root)
         scene.initialize(store.state.value)
         if (studio) {

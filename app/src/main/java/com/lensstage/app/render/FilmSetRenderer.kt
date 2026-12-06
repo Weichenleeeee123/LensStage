@@ -10,6 +10,7 @@ import com.lensstage.app.domain.*
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.SetState
 import com.lensstage.app.state.Space
+import com.pico.spatial.core.coordinate.SpatialCoordinateSpaceConverter
 import com.pico.spatial.core.ecs.*
 import com.pico.spatial.core.ecs.light.ShadowClippingPlaneType
 import com.pico.spatial.core.ecs.resource.*
@@ -18,6 +19,7 @@ import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.ui.foundation.gesture.data.InputDevicePose
 
 private val Entity.pose get() = checkNotNull(components.get<TransformComponent>())
 private fun V3.vector() = Vector3(x, y, z)
@@ -25,7 +27,10 @@ private fun Vector3.point() = V3(x, y, z)
 private fun V3.angles() = EulerAngles(x, y, z)
 
 /** Each container owns its ECS resources; stageSet is isolated from stageGuides for Viewfinder capture. */
-internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
+internal class FilmSetRenderer(
+    private val studio: Boolean,
+    private val inputCoordinates: SpatialCoordinateSpaceConverter,
+) : AutoCloseable {
     companion object {
         // Both containers run on the spatial UI thread in the same process.
         private var liveTable: FilmSetRenderer? = null
@@ -127,6 +132,22 @@ internal class FilmSetRenderer(private val studio: Boolean) : AutoCloseable {
         val base = if (studio) null else root
         val local = world.convertPositionFrom(delta, base) - world.convertPositionFrom(Vector3(0f), base)
         return V3(local.x, local.y, local.z)
+    }
+
+    fun stageDragRay(pose: InputDevicePose): StageDragRay? {
+        if (pose == InputDevicePose.identity() || lastScale <= 0f) return null
+        return runCatching {
+            val raw = pose.rawPosition
+            val origin = inputCoordinates.convertPosition(
+                Vector3(raw.x, raw.y, raw.z), ViewCoordinateSpace.Global, world
+            )
+            val rotation = inputCoordinates.convertRotation(
+                pose.rawRotation.toQuaternion(), ViewCoordinateSpace.Global, world
+            )
+            // Full-size sets can be grabbed across the deck; use physical reach on the miniature.
+            StageDragRay(origin.point(), rotation.rotateVector(Vector3.BACK).point(),
+                maxDistance = if (studio) 18f else 8f / lastScale)
+        }.getOrNull()
     }
 
     private fun tablePose(destination: Entity? = null): TableAnchor? = runCatching {
