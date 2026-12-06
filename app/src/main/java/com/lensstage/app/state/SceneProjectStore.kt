@@ -83,9 +83,11 @@ internal class SceneProjectStore(filesDir: File) {
         }
         val lamp = prop.lamp?.let {
             JSONObject().put("gel", it.gel.name).put("intensity", it.intensity).put("temperature", it.temperature)
+                .put("beam", it.beam.name)
         }
         return JSONObject().put("id", prop.id).put("model", model).put("position", vector(prop.position))
             .put("rotation", vector(prop.rotation)).put("scale", prop.scale).put("lamp", lamp).put("buildRole", prop.buildRole.name)
+            .put("actorName", prop.actorName)
     }
 
     private fun decodeProp(doc: JSONObject): Prop {
@@ -97,10 +99,12 @@ internal class SceneProjectStore(filesDir: File) {
             else -> error("Unknown scene model")
         }
         val lamp = doc.optJSONObject("lamp")?.let {
-            Lamp(Gel.valueOf(it.getString("gel")), it.float("intensity"), if (it.isNull("temperature")) null else it.getInt("temperature"))
+            Lamp(Gel.valueOf(it.getString("gel")), it.float("intensity"),
+                if (it.isNull("temperature")) null else it.getInt("temperature"),
+                it.textOrNull("beam")?.let(LampBeam::valueOf) ?: LampBeam.STANDARD)
         }
         return Prop(doc.getInt("id"), value, doc.getJSONArray("position").vector(), doc.getJSONArray("rotation").vector(),
-            doc.float("scale"), lamp, BuildRole.valueOf(doc.getString("buildRole")))
+            doc.float("scale"), lamp, BuildRole.valueOf(doc.getString("buildRole")), actorName = doc.textOrNull("actorName"))
     }
 
     private fun vector(value: V3) = JSONArray(listOf(value.x, value.y, value.z))

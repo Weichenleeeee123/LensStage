@@ -1,11 +1,15 @@
 package com.lensstage.app
 
 import com.lensstage.app.domain.*
+import com.lensstage.app.state.LensStageStore
+import com.lensstage.app.state.SceneProjectStore
 import com.lensstage.app.state.SetState
 import com.lensstage.app.state.Space
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 
 class Wave3MrDirectingTest {
     @Test fun tabletopCameraDragRoundTripsInsideTheDisplayBounds() {
@@ -74,6 +78,160 @@ class Wave3MrDirectingTest {
         assertFalse(state.copy(anchorShotId = anchor.id).crossesActionAxis)
         assertTrue(state.copy(anchorShotId = "missing").crossesActionAxis)
         assertFalse(state.copy(board = emptyList()).crossesActionAxis)
+    }
+
+    @Test fun nameAndPoseEditsPreserveIdentityTransformAndUndoHistory() {
+        val store = LensStageStore
+        val actor = stock(1, Asset.STANDOFF, V3(1f, .25f, -1.5f))
+            .copy(rotation = V3(4f, 36f, -7f), scale = 1.35f, buildRole = BuildRole.HERO)
+        store.applyBlueprint(listOf(actor), "Wave 3 actor fixture")
+        var changes = 1
+        try {
+            val original = store.state.value.props.single()
+            store.renameActor(original.id, "  侦探 林  ")
+            changes++
+            val named = original.copy(actorName = "侦探 林")
+            assertEquals(named, store.state.value.subject)
+            store.changeActorPose(original.id, Asset.KNEEL)
+            changes++
+            val posed = named.copy(model = Model.Stock(Asset.KNEEL))
+            assertEquals(posed, store.state.value.subject)
+            assertEquals("侦探 林 · 跪望", posed.label)
+            assertEquals("对峙", original.label)
+            assertEquals("对峙", original.copy(actorName = " ").label)
+            assertTrue(filmPrompt(listOf(posed), Camera(), 24, Style.RAIN, "").contains("Actor blocking: 侦探 林 · 跪望"))
+            assertThrows(IllegalArgumentException::class.java) { store.changeActorPose(original.id, Asset.TABLE) }
+            store.undo()
+            changes--
+            assertEquals(named, store.state.value.subject)
+            store.undo()
+            changes--
+            assertEquals(original, store.state.value.subject)
+            store.redo()
+            changes++
+            store.redo()
+            changes++
+            assertEquals(posed, store.state.value.subject)
+            store.renameActor(original.id, "")
+            changes++
+            assertEquals(posed.copy(actorName = null), store.state.value.subject)
+        } finally {
+            repeat(changes) { store.undo() }
+        }
+    }
+
+    @Test fun aimingRetainsTheFixtureAndClampsPitchAtItsMechanicalLimits() {
+        val store = LensStageStore
+        val fixture = stock(1, Asset.AMBER, V3(3f, 3.7f, 4f)).copy(rotation = V3(-3f, -15f, 7f))
+        store.applyBlueprint(listOf(fixture), "Wave 3 lamp fixture")
+        var changes = 1
+        try {
+            val original = store.state.value.props.single()
+            val target = V3(.2f, 1.3f, -.4f)
+            store.aimLightAt(original.id, target)
+            changes++
+            val aimed = store.state.value.subject!!
+            val expected = Camera.aimed(original.position, target)
+            assertEquals(original.copy(rotation = V3(expected.pitch, expected.yaw, 7f)), aimed)
+            store.aimLightAt(original.id, original.position)
+            assertEquals(aimed, store.state.value.subject)
+            store.aimLightAt(original.id, original.position + V3(y = -2f))
+            changes++
+            assertEquals(-80f, store.state.value.subject!!.rotation.x, 0f)
+            store.aimLightAt(original.id, original.position + V3(y = 2f))
+            changes++
+            assertEquals(0f, store.state.value.subject!!.rotation.x, 0f)
+            store.undo()
+            changes--
+            assertEquals(-80f, store.state.value.subject!!.rotation.x, 0f)
+            store.undo()
+            changes--
+            assertEquals(aimed, store.state.value.subject)
+        } finally {
+            repeat(changes) { store.undo() }
+        }
+    }
+
+    @Test fun lightingPresetsReplaceFixturesInOneUndoableEditAndAimAtTheCast() {
+        val store = LensStageStore
+        val cast = listOf(stock(1, Asset.STANDOFF, V3(-1f, 0f, -1f)), stock(2, Asset.STANDOFF, V3(1f, 0f, -1f)))
+        store.applyBlueprint(cast + stock(3, Asset.SOFT, V3(0f, 2f, 3f)), "Wave 3 rig fixture")
+        var changes = 1
+        try {
+            val original = store.state.value.props
+            val actors = original.take(2)
+            val target = V3(0f, .9f, -1f)
+            assertVector(V3(-1f, .9f, -1f), primaryActorLightTarget(actors)!!)
+            assertVector(target, lightingSubjectCenter(actors))
+            for (preset in LightingPreset.entries) {
+                store.applyLightingPreset(preset)
+                changes++
+                val updated = store.state.value.props
+                assertEquals(actors, updated.filter { it.lamp == null })
+                val rig = updated.filter { it.lamp != null }
+                assertEquals(3, rig.size)
+                assertEquals(updated.size, updated.map { it.id }.toSet().size)
+                assertTrue(rig.none { it.id == original.last().id })
+                for (fixture in rig) {
+                    val aim = Camera.aimed(fixture.position, target)
+                    assertEquals(aim.pitch, fixture.rotation.x, .0001f)
+                    assertEquals(aim.yaw, fixture.rotation.y, .0001f)
+                    assertTrue(fixture.position.y in 1.8f..6f)
+                    assertTrue(insideStageDeck(fixture))
+                }
+                when (preset) {
+                    LightingPreset.THREE_POINT -> {
+                        assertEquals(listOf(3200, 5200, 7600), rig.map { it.lamp!!.kelvin })
+                        assertTrue(rig[0].position.x < target.x && rig[0].position.z > target.z)
+                        assertTrue(rig[1].position.x > target.x && rig[1].position.z > target.z)
+                        assertTrue(rig[2].position.z < target.z && rig[2].position.y > rig[0].position.y)
+                    }
+                    LightingPreset.NOIR -> {
+                        assertEquals(listOf(LampBeam.HARD, LampBeam.HARD, LampBeam.SOFT), rig.map { it.lamp!!.beam })
+                        assertTrue(rig[2].lamp!!.intensity * 10 < rig[0].lamp!!.intensity)
+                    }
+                    LightingPreset.BACKLIT -> {
+                        assertTrue(rig.take(2).all { it.position.z < target.z })
+                        assertTrue(rig[0].position.x < target.x && rig[1].position.x > target.x)
+                        assertTrue(rig[2].position.z > target.z && rig[2].lamp!!.beam == LampBeam.SOFT)
+                    }
+                }
+                store.undo()
+                changes--
+                assertEquals(original, store.state.value.props)
+                store.redo()
+                changes++
+                assertEquals(updated, store.state.value.props)
+                store.undo()
+                changes--
+            }
+        } finally {
+            repeat(changes) { store.undo() }
+        }
+    }
+
+    @Test fun actorNameAndBeamSurviveProjectRoundTripWithLegacyDefaults() {
+        val directory = Files.createTempDirectory("lensstage-wave3").toFile()
+        val projects = SceneProjectStore(directory)
+        val actor = stock(1, Asset.SEATED, V3()).copy(actorName = "路人")
+        val hero = stock(2, Asset.TABLE, V3(2f, 0f, -1f)).copy(buildRole = BuildRole.HERO)
+        val target = propBounds(hero).center
+        assertEquals(target, lightingSubjectCenter(listOf(hero)))
+        val fixture = LightingPreset.NOIR.rig(3, target).first()
+        val props = listOf(actor, hero, fixture)
+        val info = projects.save(SetState(props = props), "Wave 3 persistence")
+        assertEquals(props, projects.load(info.projectId)!!.props)
+
+        val file = File(directory, "projects/${info.projectId}.json")
+        val legacy = JSONObject(file.readText())
+        val legacyProps = legacy.getJSONArray("props")
+        legacyProps.getJSONObject(0).remove("actorName")
+        legacyProps.getJSONObject(2).getJSONObject("lamp").remove("beam")
+        file.writeText(legacy.toString())
+        val loaded = projects.load(info.projectId)!!.props
+        assertNull(loaded.first().actorName)
+        assertEquals(Asset.SEATED.label, loaded.first().label)
+        assertEquals(fixture.lamp!!.copy(beam = LampBeam.STANDARD), loaded.last().lamp)
     }
 
     private fun assertVector(expected: V3, actual: V3) {

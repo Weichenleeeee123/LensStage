@@ -46,13 +46,13 @@ fun mrTableDeltaToCameraDelta(mrDelta: V3): V3 =
 data class ActionAxis(val a: V3, val b: V3)
 
 fun computeActionAxis(props: List<Prop>): ActionAxis? {
-    val actors = props.asSequence().filter { (it.model as? Model.Stock)?.asset?.family == Family.ACTOR }
+    val actors = props.asSequence().filter { it.actorAsset != null }
         .take(2).toList()
     val first = actors.firstOrNull() ?: return null
     val second = actors.getOrNull(1)?.position ?: run {
         val hero = props.firstOrNull { it.id != first.id && it.lamp == null && it.buildRole == BuildRole.HERO }
             ?: sceneHero(props)
-        hero?.let { propBounds(it).let { bounds -> (bounds.min + bounds.max) * .5f } } ?: V3()
+        hero?.let { propBounds(it).center } ?: V3()
     }
     val axis = ActionAxis(first.position, second)
     return axis.takeIf { it.lengthXZ() > .3f }

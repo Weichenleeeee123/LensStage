@@ -56,7 +56,8 @@ internal class GuideRenderer(assets: AssetManager) {
         draws = geometry.compile(props)
         lights = props.filter { it.lamp != null && it.lamp.intensity>0f }.map {
             val m = transform(it.position,it.rotation)
-            Light(it,times(projection(SPOT_OUTER, 1f, SPOT_NEAR, SPOT_RANGE),inverse(m)),V3(-m[8],-m[9],-m[10]))
+            val beam = checkNotNull(it.lamp).beam
+            Light(it,times(projection(beam.outerAngle, 1f, SPOT_NEAR, SPOT_RANGE),inverse(m)),V3(-m[8],-m[9],-m[10]))
         }
         if (shadowTexture != 0) glDeleteTextures(1,intArrayOf(shadowTexture),0)
         val id = IntArray(1)
@@ -117,6 +118,7 @@ internal class GuideRenderer(assets: AssetManager) {
                 color.mat("lightVP[$j]",light.projection)
                 glUniform3f(color.loc("lightPos[$j]"),p.position.x,p.position.y,p.position.z)
                 glUniform3f(color.loc("axis[$j]"),light.forward.x,light.forward.y,light.forward.z)
+                glUniform2f(color.loc("beamAngles[$j]"), lamp.beam.innerAngle, lamp.beam.outerAngle)
                 val rgb = lamp.rgb
                 glUniform4f(color.loc("gel[$j]"),rgb.x,rgb.y,rgb.z,lamp.intensity / 1000f)
             }
@@ -197,6 +199,7 @@ uniform float shade,emissive;
 uniform vec3 tint;
 uniform int count,first,studioSurface;
 uniform vec3 lightPos[4],axis[4];
+uniform vec2 beamAngles[4];
 uniform vec4 gel[4];
 uniform mat4 lightVP[4];
 uniform sampler2DArrayShadow shadowMap;
@@ -211,9 +214,9 @@ void main(){
         vec3 delta=lightPos[i]-point;
         float dist=length(delta);
         vec3 dir=delta/max(dist,.0001);
-        // The SDK exposes full cone angles (19 and 41 degrees).
-        float cone=clamp((dot(-dir,axis[i])-cos(radians(${SPOT_OUTER / 2f})))/
-                         (cos(radians(${SPOT_INNER / 2f}))-cos(radians(${SPOT_OUTER / 2f}))),0.,1.);
+        // The SDK exposes full cone angles.
+        vec2 limits=cos(radians(beamAngles[i]*.5));
+        float cone=clamp((dot(-dir,axis[i])-limits.y)/(limits.x-limits.y),0.,1.);
         vec4 h=lightVP[i]*vec4(point,1.);
         vec3 uvz=h.xyz/h.w*.5+.5;
         if(h.w<=0. || any(lessThan(uvz,vec3(0.))) || any(greaterThan(uvz,vec3(1.)))) continue;

@@ -483,10 +483,33 @@ object LensStageStore {
     fun select(id: Int) = mutable.update { s ->
         if (s.selected != id && s.props.any { it.id == id }) s.copy(selected = id) else s
     }
-    fun edit(id: Int, gesture: Any? = null, change: (Prop) -> Prop) = sceneChange(gesture) { s ->
-        if (s.props.none { it.id == id }) return@sceneChange s
-        s.copy(props = s.props.map { if (it.id == id) change(it) else it }, selected = id, adjustment = null)
+    fun edit(id: Int, gesture: Any? = null, change: (Prop) -> Prop) = editProp(id, gesture, change)
+
+    private fun editProp(id: Int, gesture: Any? = null, change: (Prop) -> Prop?) = sceneChange(gesture) { s ->
+        val original = s.props.firstOrNull { it.id == id } ?: return@sceneChange s
+        val updated = change(original) ?: return@sceneChange s
+        s.copy(props = s.props.map { if (it.id == id) updated else it }, selected = id, adjustment = null)
     }
+
+    fun changeActorPose(id: Int, asset: Asset) {
+        require(asset.family == Family.ACTOR)
+        editProp(id) { prop -> prop.takeIf { it.actorAsset != null }?.copy(model = Model.Stock(asset)) }
+    }
+
+    fun renameActor(id: Int, name: String) = editProp(id) { prop ->
+        prop.takeIf { it.actorAsset != null }?.copy(actorName = name.trim().ifEmpty { null })
+    }
+
+    fun aimLightAt(lampId: Int, target: V3) = editProp(lampId) { prop ->
+        prop.aimedLight(target).takeUnless { it == prop }
+    }
+
+    fun applyLightingPreset(preset: LightingPreset) = sceneChange { s ->
+        val scene = s.props.filterNot { it.lamp != null || (it.model as? Model.Stock)?.asset?.family == Family.LIGHT }
+        val rig = preset.rig(s.nextPropId(), lightingSubjectCenter(scene))
+        s.copy(props = scene + rig, selected = rig.first().id, construction = null, adjustment = null)
+    }
+
     internal fun dragProp(id: Int, delta: V3, gesture: Any? = null) = edit(id, gesture) { moveStageProp(it, delta) }
     fun scaleBy(id: Int, factor: Float, gesture: Any? = null) {
         if (!factor.isFinite() || factor <= 0f) return

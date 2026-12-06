@@ -20,6 +20,9 @@ import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.gesture.data.InputDevicePose
+import kotlin.math.tan
+
+private const val LAMP_GUIDE_LENGTH = 2.95f
 
 private val Entity.pose get() = checkNotNull(components.get<TransformComponent>())
 private fun V3.vector() = Vector3(x, y, z)
@@ -756,7 +759,8 @@ internal class FilmSetRenderer(
                     lampGuides.remove(prop.id)?.let { destroyLampGuide(it) }
                 }
                 val node = objects.getOrPut(prop.id) { instantiate(prop) }
-                if (modelChanged || previous?.props?.find { it.id == prop.id } != prop) {
+                val oldProp = old?.props?.find { it.id == prop.id }
+                if (modelChanged || oldProp != prop) {
                     node.pose.setPosition(prop.position.vector())
                     node.pose.setEulerAngles(prop.rotation.angles())
                     node.pose.setScaleVector(Vector3(prop.scale))
@@ -764,6 +768,10 @@ internal class FilmSetRenderer(
                 }
                 prop.lamp?.let { settings ->
                     val light = lights.getValue(prop.id)
+                    if (oldProp?.lamp?.beam != settings.beam) {
+                        light.outerAngle = settings.beam.outerAngle
+                        light.innerAngle = settings.beam.innerAngle
+                    }
                     val rgb = settings.rgb
                     light.color = Color4(rgb.x, rgb.y, rgb.z, 1f)
                     light.intensity = settings.intensity * scale * scale
@@ -1018,8 +1026,6 @@ internal class FilmSetRenderer(
         disc.pose.setScaleVector(Vector3(diameter, 0.012f, diameter))
         disc.components.set(ModelComponent(mesh(Solid.CYLINDER), discMat))
 
-        val beamLength = 2.95f
-        val beamRadius = 0.96f
         val beamTex = ensureBeamTexture()
         val beamMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
             setDepthWrite(false)
@@ -1029,9 +1035,8 @@ internal class FilmSetRenderer(
         }.also { it.toGlobal() }
         val beam = Entity()
         guideRoot.addChild(beam)
-        beam.pose.setPosition(Vector3(0f, 0f, -beamLength * 0.5f - 0.012f))
+        beam.pose.setPosition(Vector3(0f, 0f, -LAMP_GUIDE_LENGTH * 0.5f - 0.012f))
         beam.pose.setEulerAngles(EulerAngles(90f, 0f, 0f))
-        beam.pose.setScaleVector(Vector3(beamRadius * 2f, beamLength, beamRadius * 2f))
         beam.components.set(ModelComponent(mesh(Solid.CONE), beamMat))
 
         return LampGuide(guideRoot, discMat, beam, beamMat)
@@ -1056,6 +1061,8 @@ internal class FilmSetRenderer(
         val lit = intensity > 10f
         guide.beamEntity.enabled = lit
         if (lit) {
+            val diameter = 1.92f * tan(radians(settings.beam.outerAngle / 2f)) / tan(radians(SPOT_OUTER / 2f))
+            guide.beamEntity.pose.setScaleVector(Vector3(diameter, LAMP_GUIDE_LENGTH, diameter))
             val alpha = (0.20f + 0.12f * power) * gain
             guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, alpha))
         }

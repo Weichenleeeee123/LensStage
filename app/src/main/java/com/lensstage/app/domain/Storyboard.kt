@@ -54,7 +54,7 @@ fun filmPrompt(
         "$role camera-$side, $tone, ${lamp.intensity.toInt()} lm, height ${position.y}m."
     }.joinToString(" ").ifBlank { "Soft ambient light." }
     val actors = props.mapNotNull { prop ->
-        val asset = (prop.model as? Model.Stock)?.asset?.takeIf { it.family == Family.ACTOR } ?: return@mapNotNull null
+        val asset = prop.actorAsset ?: return@mapNotNull null
         val offset = right(prop.position)
         val depth = -(prop.position.x - camera.position.x) * sin(yaw) - (prop.position.z - camera.position.z) * cos(yaw)
         val side = when {

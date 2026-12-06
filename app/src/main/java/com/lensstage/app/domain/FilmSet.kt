@@ -23,7 +23,14 @@ enum class Gel(val rgb: V3, val label: String, val kelvin: Int) {
     WHITE(V3(1f,.96f,.88f), "柔白", 5000)
 }
 
-data class Lamp(val gel: Gel, val intensity: Float = 8500f, val temperature: Int? = null) {
+enum class LampBeam(val innerAngle: Float, val outerAngle: Float) {
+    STANDARD(SPOT_INNER, SPOT_OUTER), HARD(29f, 33f), SOFT(14f, 58f)
+}
+
+data class Lamp(
+    val gel: Gel, val intensity: Float = 8500f, val temperature: Int? = null,
+    val beam: LampBeam = LampBeam.STANDARD
+) {
     val kelvin: Int get() = temperature ?: gel.kelvin
     val rgb: V3 get() {
         if (temperature == null) return gel.rgb
@@ -99,9 +106,14 @@ sealed interface Model {
 enum class BuildRole { SHELL, HERO, DRESSING }
 
 data class Prop(val id: Int, val model: Model, val position: V3, val rotation: V3 = V3(),
-                val scale: Float = 1f, val lamp: Lamp? = null, val buildRole: BuildRole = BuildRole.DRESSING) {
+                val scale: Float = 1f, val lamp: Lamp? = null, val buildRole: BuildRole = BuildRole.DRESSING,
+                val actorName: String? = null) {
+    internal val actorAsset: Asset? get() = (model as? Model.Stock)?.asset?.takeIf { it.family == Family.ACTOR }
+
     val label get() = when (model) {
-        is Model.Stock -> model.asset.label
+        is Model.Stock -> if (model.asset.family == Family.ACTOR && !actorName.isNullOrBlank()) {
+            "$actorName · ${model.asset.label}"
+        } else model.asset.label
         is Model.Blueprint -> model.title
         is Model.CodeMesh -> model.title
     }
@@ -176,6 +188,62 @@ enum class CameraPreset(val label: String) {
         }
         return setup.copy(camera = setup.camera.bounded())
     }
+}
+
+enum class LightingPreset(val label: String) {
+    THREE_POINT("经典三点"), NOIR("悬疑高反差"), BACKLIT("侧逆轮廓");
+
+    internal fun rig(firstId: Int, target: V3): List<Prop> {
+        fun light(index: Int, asset: Asset, offset: V3, kelvin: Int, lumens: Float, beam: LampBeam): Prop {
+            val position = target + offset
+            val deckHalf = studioDeck.size * .5f
+            // Leave room for the fixture housing after it turns toward the subject.
+            val insideDeck = V3(
+                position.x.coerceIn(-deckHalf.x + .5f, deckHalf.x - .5f),
+                position.y.coerceIn(1.8f, 6f),
+                position.z.coerceIn(studioDeck.center.z - deckHalf.z + .5f, studioDeck.center.z + deckHalf.z - .5f)
+            )
+            val fixture = stock(firstId + index, asset, insideDeck)
+            val lamp = checkNotNull(fixture.lamp).copy(intensity = lumens, temperature = kelvin, beam = beam)
+            return fixture.copy(lamp = lamp).aimedLight(target)
+        }
+        return when (this) {
+            THREE_POINT -> listOf(
+                light(0, Asset.AMBER, V3(-3.2f, 2f, 3.2f), 3200, 20000f, LampBeam.STANDARD),
+                light(1, Asset.SOFT, V3(3.2f, 1.4f, 3.2f), 5200, 8500f, LampBeam.SOFT),
+                light(2, Asset.CYAN, V3(.8f, 3.4f, -3.2f), 7600, 15000f, LampBeam.STANDARD),
+            )
+            NOIR -> listOf(
+                light(0, Asset.AMBER, V3(-3.6f, 2.1f, 1.7f), 3200, 24500f, LampBeam.HARD),
+                light(1, Asset.CYAN, V3(2f, 3.3f, -3.3f), 7600, 19500f, LampBeam.HARD),
+                light(2, Asset.SOFT, V3(.1f, 1.15f, 4f), 5200, 1400f, LampBeam.SOFT),
+            )
+            BACKLIT -> listOf(
+                light(0, Asset.AMBER, V3(-3.1f, 2f, -3.3f), 3400, 22000f, LampBeam.STANDARD),
+                light(1, Asset.CYAN, V3(3.1f, 3f, -2.9f), 7600, 23000f, LampBeam.STANDARD),
+                light(2, Asset.SOFT, V3(.1f, 1.15f, 4f), 5200, 5400f, LampBeam.SOFT),
+            )
+        }
+    }
+}
+
+private fun actorLightTarget(actor: Prop): V3 = actor.position.copy(y = propBounds(actor).center.y)
+
+internal fun primaryActorLightTarget(props: List<Prop>): V3? =
+    props.firstOrNull { it.actorAsset != null }?.let(::actorLightTarget)
+
+internal fun lightingSubjectCenter(props: List<Prop>): V3 {
+    val actors = props.asSequence().filter { it.actorAsset != null }.take(2).toList()
+    val first = actors.firstOrNull()?.let(::actorLightTarget)
+    if (first != null) return actors.getOrNull(1)?.let { (first + actorLightTarget(it)) * .5f } ?: first
+    val hero = props.firstOrNull { it.buildRole == BuildRole.HERO && it.lamp == null } ?: sceneHero(props)
+    return hero?.let { propBounds(it).center } ?: V3(y = 1.2f)
+}
+
+internal fun Prop.aimedLight(target: V3): Prop {
+    if (lamp == null || position == target || !target.x.isFinite() || !target.y.isFinite() || !target.z.isFinite()) return this
+    val aim = Camera.aimed(position, target)
+    return copy(rotation = rotation.copy(x = SliderMath.clampPitch(aim.pitch), y = SliderMath.normalizeYaw(aim.yaw)))
 }
 
 enum class Shot(val label: String) { DOLLY("推近"), TRUCK("横移"), CRANE("升摇"), ORBIT("环绕") }

@@ -402,6 +402,17 @@ private fun StageTuning(state: SetState) {
                     repeat(4 - group.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+            if (family == Family.LIGHT) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("布光预设", color = GlassMuted, fontSize = 15.sp)
+                    LightingPreset.entries.forEach { preset ->
+                        Control(preset.label, fontSize = 15.sp, modifier = Modifier.weight(1f)) {
+                            store.applyLightingPreset(preset)
+                        }
+                    }
+                }
+            }
             if (family == Family.SET) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Control("＋ 阶梯台", fontSize = 15.sp, modifier = Modifier.weight(1f)) { store.add(loadSteps(assets)) }
@@ -430,15 +441,60 @@ private fun StageTuning(state: SetState) {
                         store.select(state.props[Math.floorMod(index + step, state.props.size)].id)
                     }
                     Control("‹", enabled = state.props.size > 1) { selectRelative(-1) }
-                    Text(prop.label, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Mint,
+                    Text(prop.label, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Mint,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Control("›", enabled = state.props.size > 1) { selectRelative(1) }
-                    Spacer(Modifier.weight(1f))
                     Control("删除", fontSize = 15.sp, accentFill = Color(0x662B1417), accentText = Color(0xFFFF9B9B)) {
                         store.deleteSelected()
                     }
                 }
-                key(prop.id) { PropSliders(prop) }
+                key(prop.id) {
+                    PropSliders(prop)
+                    prop.actorAsset?.let { ActorControls(prop, it) }
+                    if (prop.lamp != null) {
+                        val lead = primaryActorLightTarget(state.props)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Control("瞄准主角", enabled = lead != null, fontSize = 15.sp) {
+                                lead?.let { store.aimLightAt(prop.id, it) }
+                            }
+                            Control("瞄准中心", fontSize = 15.sp) {
+                                store.aimLightAt(prop.id, lightingSubjectCenter(store.state.value.props))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActorControls(prop: Prop, activePose: Asset) {
+    val store = LensStageStore
+    var name by remember(prop.actorName) { mutableStateOf(prop.actorName.orEmpty()) }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (tag in listOf("主角 A", "对手 B", "路人")) {
+            Control(tag, chosen = prop.actorName == tag, fontSize = 15.sp) { store.renameActor(prop.id, tag) }
+        }
+        Control("清除名", enabled = name.isNotEmpty() || prop.actorName != null, fontSize = 15.sp) {
+            name = ""
+            store.renameActor(prop.id, "")
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.Bottom) {
+        Box(Modifier.weight(1f)) { SpatialField("角色名", name) { name = it } }
+        Control("保存名", enabled = name.trim() != prop.actorName.orEmpty(), fontSize = 15.sp) {
+            store.renameActor(prop.id, name)
+        }
+    }
+    Text("原地换姿态", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    Asset.entries.filter { it.family == Family.ACTOR }.chunked(4).forEach { poses ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            poses.forEach { pose ->
+                Control(pose.label, chosen = pose == activePose, fontSize = 15.sp, modifier = Modifier.weight(1f)) {
+                    store.changeActorPose(prop.id, pose)
+                }
             }
         }
     }
@@ -458,6 +514,13 @@ private fun PropSliders(prop: Prop) {
         }
         SpatialSlider("俯仰", "${prop.rotation.x.toInt()}°", prop.rotation.x, -80f, 0f, 1f) { next, gesture ->
             store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(x = SliderMath.clampPitch(next))) }
+        }
+        val yaw = SliderMath.normalizeYaw(prop.rotation.y)
+        SpatialSlider("方向", "${yaw.toInt()}°", yaw, -180f, 180f, 1f) { next, gesture ->
+            store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(y = next)) }
+        }
+        SpatialSlider("高度", String.format(Locale.ROOT, "%.2f m", prop.position.y), prop.position.y, 1.8f, 6f, .05f) { next, gesture ->
+            store.edit(prop.id, gesture) { it.copy(position = it.position.copy(y = next.coerceIn(1.8f, 6f))) }
         }
     } else {
         val yaw = SliderMath.normalizeYaw(prop.rotation.y)
