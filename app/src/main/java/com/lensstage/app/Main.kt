@@ -3,6 +3,7 @@ package com.lensstage.app
 import androidx.compose.ui.unit.dp
 import com.lensstage.app.content.HomeStage
 import com.lensstage.app.ui.DirectorPanel
+import com.lensstage.app.ui.StoryboardPanel
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.foundation.dsl.*
 
@@ -19,15 +20,10 @@ fun mainApp(scope: SpatialAppScope) = with(scope) {
         placement = { containers.firstOrNull { it.id == TABLE_ID }?.let { Placement.left(it, 12.dp) } ?: Placement.none() }
     ) { PicoTheme { DirectorPanel() } }
     Stage(id = STUDIO_ID) { PicoTheme { HomeStage(studio = true) } }
-    repeat(3) { slot ->
-        WindowContainer(id=boardId(slot),form=Form.Planar,
-            defaultSize=WindowContainerSize(width=760.dp,height=540.dp),enableMaterialBackground=false,
-            placement={
-                val previous = containers.firstOrNull { it.id == boardId(slot - 1) }
-                if (previous != null) Placement.right(previous, 12.dp)
-                else containers.firstOrNull { it.id == TABLE_ID }
-                    ?.let { Placement.right(it, 205.dp) } ?: Placement.none()
-            }
-        ) { PicoTheme { com.lensstage.app.ui.StoryboardPanel(slot) } }
-    }
+    WindowContainer(
+        id = boardId(0), form = Form.Planar,
+        defaultSize = WindowContainerSize(width = 820.dp, height = 560.dp),
+        enableMaterialBackground = false,
+        placement = { containers.firstOrNull { it.id == TABLE_ID }?.let { Placement.right(it, 205.dp) } ?: Placement.none() }
+    ) { PicoTheme { StoryboardPanel(slot = null, inStudio = false) } }
 }

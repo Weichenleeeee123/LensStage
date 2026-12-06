@@ -161,10 +161,9 @@ fun HomeStage(studio: Boolean) {
     }
     LaunchedEffect(studio, navigator) {
         store.state.map { it.space to it.board }.distinctUntilChanged().collect { (space, _) ->
-            if ((space == Space.STUDIO) != studio) return@collect
-            for (slot in store.storyboardReveals.newSlots(store.state.value, includePending = studio)) {
-                if (studio) continue // The stage has a fixed wall clear of its central viewfinder.
-                val id = boardId(slot)
+            if (studio || space == Space.STUDIO) return@collect
+            if (store.storyboardReveals.newSlots(store.state.value, includePending = false).isNotEmpty()) {
+                val id = boardId(0)
                 if (!navigator.restoreWindowContainer(id, tag = "wall")) {
                     navigator.openWindowContainer(id, tag = "wall")
                 }
@@ -523,7 +522,7 @@ fun HomeStage(studio: Boolean) {
         if (studio) {
             AttachmentPanel("storyboard") {
                 if (studioHud && state.board.isNotEmpty()) {
-                    Box(Modifier.size(690.dp, 490.dp)) { com.lensstage.app.ui.StoryboardPanel(inStudio = true) }
+                    Box(Modifier.size(700.dp, 500.dp)) { com.lensstage.app.ui.StoryboardPanel(slot = null, inStudio = true) }
                 }
             }
         }

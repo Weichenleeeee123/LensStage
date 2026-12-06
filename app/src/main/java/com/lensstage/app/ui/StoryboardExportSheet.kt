@@ -12,7 +12,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lensstage.app.domain.Prop
 import com.lensstage.app.domain.Still
 import com.lensstage.app.state.ExportShotSummary
 import com.lensstage.app.state.LanExportServer
@@ -35,7 +34,17 @@ internal data class TransferPack(
     val shots: List<ExportShotSummary>,
 )
 
-internal class StoryboardExportControls(private val context: Context, private val scope: CoroutineScope) {
+private enum class ExportScope { SCENE, SHOT }
+
+private class StoryboardExportControls(
+    private val context: Context,
+    private val coroutineScope: CoroutineScope,
+    private val scene: SetState,
+    private val frame: Still,
+    initialScope: ExportScope,
+) {
+    var selected by mutableStateOf(initialScope)
+        private set
     var busy by mutableStateOf(false)
         private set
     var pack by mutableStateOf<TransferPack?>(null)
@@ -43,24 +52,27 @@ internal class StoryboardExportControls(private val context: Context, private va
     var problem by mutableStateOf(false)
         private set
 
-    fun shot(frame: Still, props: List<Prop>) = export {
-        val result = StoryboardExporter.export(context, frame, props)
-        TransferPack("镜头 ${frame.number} · 制片包", StoryboardExporter.zipShot(result), null,
-            result.promptText, listOf(StoryboardExporter.summary(frame)))
-    }
-
-    fun scene(scene: SetState) = export {
-        val result = StoryboardExporter.exportScenePack(context, scene)
-        TransferPack(result.title, result.zip, result.manifest, result.promptText, result.shots)
-    }
-
-    private fun export(build: () -> TransferPack) {
-        if (busy) return
+    fun select(next: ExportScope) {
+        if (busy || (selected == next && pack != null)) return
+        selected = next
+        pack = null
         busy = true
         problem = false
-        scope.launch {
+        coroutineScope.launch {
             try {
-                pack = withContext(Dispatchers.IO) { build() }
+                pack = withContext(Dispatchers.IO) {
+                    when (next) {
+                        ExportScope.SCENE -> {
+                            val result = StoryboardExporter.exportScenePack(context, scene)
+                            TransferPack(result.title, result.zip, result.manifest, result.promptText, result.shots)
+                        }
+                        ExportScope.SHOT -> {
+                            val result = StoryboardExporter.export(context, frame, scene.props)
+                            TransferPack("镜头 ${frame.number} · 制片包", StoryboardExporter.zipShot(result), null,
+                                result.promptText, listOf(StoryboardExporter.summary(frame)))
+                        }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -70,30 +82,27 @@ internal class StoryboardExportControls(private val context: Context, private va
             }
         }
     }
-
-    fun close() {
-        pack = null
-    }
 }
 
 @Composable
-internal fun rememberStoryboardExport(): StoryboardExportControls {
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    return remember(context, scope) { StoryboardExportControls(context, scope) }
-}
-
-@Composable
-internal fun StoryboardExportSheet(pack: TransferPack, close: () -> Unit) {
+internal fun StoryboardExportSheet(scene: SetState, frame: Still, archived: Boolean, close: () -> Unit) {
     val context = LocalContext.current
-    var share by remember(pack) { mutableStateOf(false) }
-    var url by remember(pack) { mutableStateOf<String?>(null) }
-    var lanError by remember(pack) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val snapshot = remember { scene }
+    val initial = remember { if (snapshot.board.size > 1 && !archived) ExportScope.SCENE else ExportScope.SHOT }
+    val controls = remember(context, scope, frame.id) {
+        StoryboardExportControls(context.applicationContext, scope, snapshot, frame, initial)
+    }
+    LaunchedEffect(controls) { controls.select(initial) }
+    val pack = controls.pack
+    var share by remember { mutableStateOf(false) }
+    var url by remember(pack, share) { mutableStateOf<String?>(null) }
+    var lanError by remember(pack, share) { mutableStateOf(false) }
     var copied by remember(pack) { mutableStateOf(false) }
     LaunchedEffect(pack, share) {
         url = null
         lanError = false
-        if (!share) return@LaunchedEffect
+        if (!share || pack == null) return@LaunchedEffect
         try {
             withContext(Dispatchers.IO) {
                 LanExportServer(pack.zip, pack.title, pack.shots, pack.manifest).use { server ->
@@ -113,9 +122,29 @@ internal fun StoryboardExportSheet(pack: TransferPack, close: () -> Unit) {
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(pack.title, modifier = Modifier.weight(1f), color = GlassPaper, fontSize = 21.sp,
+            Text(pack?.title ?: "导出制片包", modifier = Modifier.weight(1f), color = GlassPaper, fontSize = 21.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Control("关闭", fontSize = 15.sp, onClick = close)
+            Control("关闭", fontSize = 15.sp, tier = ControlTier.GHOST, onClick = close)
+        }
+        if (snapshot.board.size > 1) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val number = frame.number.toString().padStart(2, '0')
+                Control("整场制片包 (${snapshot.board.size}镜)", chosen = controls.selected == ExportScope.SCENE,
+                    enabled = !controls.busy, fontSize = 15.sp) { controls.select(ExportScope.SCENE) }
+                Control("当前镜头 (#$number)", chosen = controls.selected == ExportScope.SHOT,
+                    enabled = !controls.busy, fontSize = 15.sp) { controls.select(ExportScope.SHOT) }
+            }
+        }
+        if (pack == null) {
+            if (controls.problem) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill("制片包导出失败", accent = GlassAmber)
+                    Control("重试", fontSize = 15.sp) { controls.select(controls.selected) }
+                }
+            } else {
+                StatusPill("正在准备制片包…", pulsing = true)
+            }
+            return@Column
         }
         Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("本机 ZIP · ${pack.shots.size} 镜", color = GlassMuted, fontSize = 14.sp)

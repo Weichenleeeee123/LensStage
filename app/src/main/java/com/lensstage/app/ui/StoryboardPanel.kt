@@ -11,11 +11,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -34,6 +37,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +49,7 @@ import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.generatedReferencePath
 import com.lensstage.app.domain.SCOPE_ASPECT
+import com.lensstage.app.domain.Still
 import com.lensstage.app.domain.scopeBarPixels
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
@@ -56,7 +62,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class BoardMode(val title: String) {
-    STILL("电影剧照"), COMPARE("白模对比"), VIDEO("动态视频"),
+    STILL("剧照"), COMPARE("对比"), VIDEO("视频"),
 }
 
 private const val BOARD_FRAME_ASPECT = 16f / 9f
@@ -190,20 +196,32 @@ private fun CompareSplitView(
 fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
     val store = LensStageStore
     val state by store.state.collectAsState()
-    val frames = remember(state.archivedShots, state.board, slot) {
-        if (slot == null) state.board else (state.archivedShots + state.board).filter { state.boardSlot(it.number) == slot }
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    // A history request belongs to the MR window opened by the project drawer.
+    LaunchedEffect(state.openHistorySeq) {
+        if (!inStudio && state.openHistorySeq > 0L && state.archivedShots.isNotEmpty()) showHistory = true
+    }
+    LaunchedEffect(state.archivedShots.isEmpty()) {
+        if (state.archivedShots.isEmpty()) showHistory = false
+    }
+    val frames = remember(state.archivedShots, state.board, slot, showHistory) {
+        val shots = if (showHistory) state.archivedShots else state.board
+        if (slot == null) shots else shots.filter { state.boardSlot(it.number) == slot }
     }
     val ctx = LocalContext.current
-    val export = rememberStoryboardExport()
     val newest = frames.maxByOrNull { it.number }
-    var selectedId by remember(slot, newest?.id) { mutableStateOf(newest?.id) }
-    val index = frames.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: frames.lastIndex
+    var selectedId by remember(showHistory, slot) { mutableStateOf<String?>(null) }
+    LaunchedEffect(newest?.id) { selectedId = newest?.id }
+    val index = frames.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 }
+        ?: frames.indexOfFirst { it.id == newest?.id }
     val frame = frames.getOrNull(index)
     var mode by remember(frame?.id) { mutableStateOf(BoardMode.STILL) }
     var endFrame by remember(frame?.id) { mutableStateOf(false) }
+    var actionsOpen by remember { mutableStateOf(false) }
     var showPrompt by remember(frame?.id) { mutableStateOf(false) }
-    var confirmDelete by remember(frame?.id) { mutableStateOf(false) }
+    var confirmDelete by remember(frame?.id, actionsOpen) { mutableStateOf(false) }
     var animatic by remember { mutableStateOf(false) }
+    var exportFrame by remember { mutableStateOf<Still?>(null) }
     var notice by remember { mutableStateOf("") }
 
     LaunchedEffect(confirmDelete) {
@@ -218,8 +236,8 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
             notice = ""
         }
     }
-    val arrivalSlot = slot ?: frames.lastOrNull()?.let { state.boardSlot(it.number) }
-    val arrival = state.shotArrivals[arrivalSlot]
+    val arrival = if (showHistory) null else if (slot != null) state.shotArrivals[slot]
+        else state.shotArrivals.values.maxByOrNull { it.atNanos }
     var lastPulsed by remember(slot) { mutableStateOf<String?>(null) }
     var pulseTarget by remember(slot) { mutableFloatStateOf(0f) }
     val pulse by animateFloatAsState(pulseTarget, tween(if (pulseTarget > 0f) 75 else 525), label = "shot-arrival")
@@ -229,17 +247,18 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
             return@LaunchedEffect
         }
         lastPulsed = arrival.id
+        selectedId = arrival.id
         pulseTarget = 1f
         delay(75)
         pulseTarget = 0f
     }
 
-    export.pack?.let {
-        StoryboardExportSheet(it, close = export::close)
+    exportFrame?.let { shot ->
+        StoryboardExportSheet(state, shot, archived = showHistory, close = { exportFrame = null })
         return
     }
     if (animatic) {
-        AnimaticPlayer(state.board, close = { animatic = false })
+        AnimaticPlayer(frames, close = { animatic = false })
         return
     }
     val path = if (mode == BoardMode.VIDEO) remember(frame?.videoPath) {
@@ -247,7 +266,7 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
     } else null
     val nativeVideo = !inStudio && path != null
     val panelBacking = if (nativeVideo) Modifier else Modifier.glassPanel(22.dp)
-    val videoControlBacking = if (nativeVideo) Modifier.glassPanel(9.dp).padding(5.dp) else Modifier
+    val videoControlBacking = if (nativeVideo) Modifier.glassPanel(9.dp) else Modifier
     Column(
         Modifier.fillMaxSize().then(panelBacking).drawWithContent {
             drawContent()
@@ -255,74 +274,98 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                 drawRoundRect(GlassPaper.copy(alpha = pulse * .68f), cornerRadius = CornerRadius(22.dp.toPx()),
                     style = Stroke(1.5.dp.toPx()))
             }
-        }.padding(15.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        }.padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        val motion = frame?.motion
+        val anchor = frame != null && state.anchorShotId == frame.id
+        Row(Modifier.fillMaxWidth().height(44.dp).then(videoControlBacking),
+            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                val caption = frame?.let { String.format(Locale.ROOT, "#%02d · %dmm", it.number, it.focal) }
+                    ?: if (showHistory) "历史分镜" else "分镜台"
+                Text(caption, modifier = Modifier.widthIn(max = 125.dp), color = GlassPaper, fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold, style = MonoNumStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (anchor) Text("基准", color = GlassAmber, fontSize = 14.sp)
+                if (motion != null && mode != BoardMode.VIDEO) {
+                    Control(if (endFrame) "尾帧" else "首帧", chosen = endFrame, fontSize = 14.sp,
+                        horizontalPadding = 7.dp, tier = ControlTier.GHOST) { endFrame = !endFrame }
+                }
+            }
+            if (frame != null) {
+                Row(Modifier.clip(RoundedCornerShape(12.dp)).background(GlassTile)) {
+                    for (tab in BoardMode.entries) {
+                        Control(tab.title, chosen = mode == tab, fontSize = 15.sp, horizontalPadding = 10.dp,
+                            tier = ControlTier.GHOST) { mode = tab }
+                    }
+                }
+            }
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (state.archivedShots.isNotEmpty()) {
+                    Control("历史", chosen = showHistory, fontSize = 14.sp, horizontalPadding = 8.dp,
+                        tier = ControlTier.GHOST) {
+                        actionsOpen = false
+                        showHistory = !showHistory
+                    }
+                }
+                if (frame != null) {
+                    Control(if (frame.starred) "★" else "☆", chosen = frame.starred, horizontalPadding = 6.dp,
+                        tier = ControlTier.GHOST, accentText = GlassAmber.takeIf { frame.starred },
+                        modifier = Modifier.semantics { contentDescription = if (frame.starred) "取消星标" else "加星标" }) {
+                        runCatching { store.toggleStar(frame.id) }.onFailure { notice = "星标保存失败" }
+                    }
+                    Control("⋯", chosen = actionsOpen, horizontalPadding = 6.dp, tier = ControlTier.GHOST,
+                        modifier = Modifier.semantics { contentDescription = "镜头操作" }) { actionsOpen = !actionsOpen }
+                }
+            }
+        }
         if (frame == null) {
-            Text("拍下第一张镜头后，分镜会显示在这里", color = GlassPaper, fontSize = 20.sp)
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Text(if (showHistory) "暂无历史分镜" else "拍下第一张镜头后，分镜会显示在这里",
+                    color = GlassMuted, fontSize = 18.sp)
+            }
             return@Column
         }
 
-        val motion = frame.motion
         val boardPosition = state.board.indexOfFirst { it.id == frame.id }
         val videoWork by FilmProduction.videoWork.collectAsState()
         val job = videoWork[frame.id]
         val waitingForStills = frame.source == "生成中" || (motion != null && motion.endSource == "生成中")
-        Row(Modifier.fillMaxWidth().then(videoControlBacking), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(String.format(Locale.ROOT, "镜头 %02d · %d mm", frame.number, frame.focal),
-                color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.Bold, style = MonoNumStyle)
-            if (boardPosition >= 0 && state.board.size > 1) {
-                Text("顺序 ${boardPosition + 1} / ${state.board.size}", color = GlassMuted, fontSize = 14.sp, style = MonoNumStyle)
-            }
-            if (motion != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(String.format(Locale.ROOT, "%s · %.1fs", motion.analysis.summaryZh, motion.analysis.durationSeconds),
-                        color = GlassMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (mode != BoardMode.VIDEO) {
-                        Control(if (endFrame) "尾帧" else "首帧", chosen = endFrame, fontSize = 14.sp) { endFrame = !endFrame }
-                    }
+        if (actionsOpen) {
+            Row(Modifier.fillMaxWidth().then(videoControlBacking), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Control(if (anchor) "取消基准" else "设为基准", chosen = anchor, enabled = anchor || frame.generatedReferencePath() != null,
+                    fontSize = 14.sp, horizontalPadding = 8.dp, tier = ControlTier.GHOST) {
+                    store.setAnchorShot(frame.id.takeUnless { anchor })
                 }
-            }
-        }
-        Row(Modifier.fillMaxWidth().then(videoControlBacking), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for (tab in BoardMode.entries) {
-                Control(tab.title, chosen = mode == tab, modifier = Modifier.weight(1f)) { mode = tab }
-            }
-        }
-        Row(Modifier.fillMaxWidth().then(videoControlBacking), horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            val anchor = state.anchorShotId == frame.id
-            Control(if (frame.starred) "★" else "☆", chosen = frame.starred, horizontalPadding = 7.dp) {
-                runCatching { store.toggleStar(frame.id) }.onFailure { notice = "星标保存失败" }
-            }
-            Control("基准", chosen = anchor, enabled = anchor || frame.generatedReferencePath() != null,
-                fontSize = 14.sp, horizontalPadding = 8.dp) { store.setAnchorShot(frame.id.takeUnless { anchor }) }
-            Control("⌖ 复拍", fontSize = 14.sp, horizontalPadding = 8.dp) { store.jumpToShotCamera(frame) }
-            Control("↺ 重绘", enabled = !waitingForStills && job?.active != true,
-                fontSize = 14.sp, horizontalPadding = 8.dp) {
-                runCatching { FilmProduction.rerollStill(ctx.applicationContext, frame, store.state.value, frame.actionPrompt) }
-                    .onFailure { notice = "重绘启动失败" }
-            }
-            if (mode != BoardMode.VIDEO) {
-                Control("单镜表演词", chosen = showPrompt, fontSize = 14.sp, horizontalPadding = 8.dp) {
-                    showPrompt = !showPrompt
+                Control("⌖ 复拍", fontSize = 14.sp, horizontalPadding = 8.dp, tier = ControlTier.GHOST) {
+                    store.jumpToShotCamera(frame)
                 }
-            }
-            Spacer(Modifier.weight(1f))
-            if (boardPosition >= 0 && state.board.size > 1) {
-                Control("◀", enabled = boardPosition > 0, fontSize = 14.sp, horizontalPadding = 6.dp) {
+                Control("↺ 重绘", enabled = !waitingForStills && job?.active != true,
+                    fontSize = 14.sp, horizontalPadding = 8.dp, tier = ControlTier.GHOST) {
+                    runCatching { FilmProduction.rerollStill(ctx.applicationContext, frame, store.state.value, frame.actionPrompt) }
+                        .onFailure { notice = "重绘启动失败" }
+                }
+                Control("表演词", chosen = showPrompt || mode == BoardMode.VIDEO, enabled = mode != BoardMode.VIDEO,
+                    fontSize = 14.sp, horizontalPadding = 8.dp, tier = ControlTier.GHOST) { showPrompt = !showPrompt }
+                Spacer(Modifier.weight(1f))
+                Control("◀", enabled = boardPosition > 0, fontSize = 14.sp, horizontalPadding = 6.dp, tier = ControlTier.GHOST,
+                    modifier = Modifier.semantics { contentDescription = "镜头前移" }) {
                     runCatching { store.reorderShot(frame.id, -1) }.onFailure { notice = "顺序保存失败" }
                 }
-                Control("▶", enabled = boardPosition < state.board.lastIndex, fontSize = 14.sp, horizontalPadding = 6.dp) {
+                Control("▶", enabled = boardPosition in 0 until state.board.lastIndex, fontSize = 14.sp,
+                    horizontalPadding = 6.dp, tier = ControlTier.GHOST, modifier = Modifier.semantics { contentDescription = "镜头后移" }) {
                     runCatching { store.reorderShot(frame.id, 1) }.onFailure { notice = "顺序保存失败" }
                 }
-            }
-            Control(if (confirmDelete) "确认删?" else "删", fontSize = 14.sp, horizontalPadding = 8.dp,
-                accentFill = GlassCrimson.takeIf { confirmDelete }, accentText = GlassPaper.takeIf { confirmDelete }) {
-                if (confirmDelete) {
-                    confirmDelete = false
-                    runCatching { store.deleteShot(frame.id, ctx.applicationContext) }.onFailure { notice = "镜头移除失败" }
-                } else confirmDelete = true
+                Control(if (confirmDelete) "确认删?" else "删除", chosen = confirmDelete, fontSize = 14.sp,
+                    horizontalPadding = 8.dp, tier = ControlTier.DANGER) {
+                    if (confirmDelete) {
+                        confirmDelete = false
+                        runCatching { store.deleteShot(frame.id, ctx.applicationContext) }.onFailure { notice = "镜头移除失败" }
+                    } else confirmDelete = true
+                }
             }
         }
         if (showPrompt || mode == BoardMode.VIDEO) {
@@ -362,7 +405,7 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                             waitingForStills -> StatusPill("正在准备剧照…", pulsing = true)
                             else -> {
                                 Control("生成动态分镜", chosen = true,
-                                    fontSize = 17.sp, hapticType = HapticStrong) {
+                                    fontSize = 17.sp, hapticType = HapticStrong, tier = ControlTier.PRIMARY) {
                                     FilmProduction.generateVideo(ctx.applicationContext, frame, state.props)
                                 }
                                 Text(job?.message ?: when {
@@ -403,33 +446,76 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
             }
             if (notice.isNotBlank()) {
                 StatusPill(notice, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp))
-            } else if (export.problem) {
-                StatusPill("制片包导出失败", modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp))
+            } else if (path != null && job != null) {
+                StatusPill(job.message, pulsing = job.active, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp))
+            } else if (motion != null && mode != BoardMode.VIDEO) {
+                Text(String.format(Locale.ROOT, "%s · %.1fs", motion.analysis.summaryZh, motion.analysis.durationSeconds),
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp).glassPanel(8.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+                    color = GlassPaper, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (frames.size > 1) {
-                    Control("‹", enabled = index > 0) { selectedId = frames[index - 1].id }
-                    Text("${index + 1} / ${frames.size}", color = GlassMuted, fontSize = 15.sp, style = MonoNumStyle)
-                    Control("›", enabled = index + 1 < frames.size) { selectedId = frames[index + 1].id }
-                }
+        Row(Modifier.fillMaxWidth().height(68.dp).then(videoControlBacking), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            StoryboardFilmstrip(frames, frame.id, index, state.anchorShotId, Modifier.weight(1f)) { selectedId = it }
+            Control("▶ 预演", fontSize = 15.sp, horizontalPadding = 10.dp) { animatic = true }
+            Control("↗ 导出", fontSize = 15.sp, horizontalPadding = 10.dp, tier = ControlTier.PRIMARY) {
+                exportFrame = frame
             }
-            if (path != null && job != null) {
-                Text(job.message, modifier = Modifier.weight(1f).padding(horizontal = 6.dp), color = GlassMuted,
-                    fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun StoryboardFilmstrip(
+    frames: List<Still>,
+    selectedId: String,
+    selectedIndex: Int,
+    anchorId: String?,
+    modifier: Modifier,
+    onSelect: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    var viewport by remember { mutableIntStateOf(0) }
+    LaunchedEffect(selectedId, selectedIndex, viewport) {
+        if (viewport == 0) return@LaunchedEffect
+        val start = with(density) { (90.dp * selectedIndex).roundToPx() }
+        val end = start + with(density) { 84.dp.roundToPx() }
+        val target = when {
+            start < scroll.value -> start
+            end > scroll.value + viewport -> end - viewport
+            else -> scroll.value
+        }
+        scroll.scrollTo(target.coerceIn(0, scroll.maxValue))
+    }
+    Row(modifier.onSizeChanged { viewport = it.width }.horizontalScroll(scroll),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (shot in frames) key(shot.id) {
+            val guide = shot.guide.absolutePath
+            val picture by produceState<Bitmap?>(null, shot.image, guide, context) {
+                value = decodeBoundedBitmap(context, shot.image, maxDim = 192)
+                    ?: decodeBoundedBitmap(context, guide, maxDim = 192)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (state.board.isNotEmpty()) {
-                    Control("连播预演", fontSize = 14.sp, horizontalPadding = 8.dp) { animatic = true }
-                    Control("整场导出 / 传电脑", fontSize = 14.sp, enabled = !export.busy, horizontalPadding = 8.dp) {
-                        export.scene(state)
+            val selected = shot.id == selectedId
+            val anchored = shot.id == anchorId
+            val shape = RoundedCornerShape(8.dp)
+            val caption = String.format(Locale.ROOT, "#%02d", shot.number)
+            Box(Modifier.size(84.dp, 54.dp).clip(shape).background(GlassTile)
+                .border(if (selected) 2.dp else 1.dp, if (selected) GlassMint else GlassTileBorder, shape)
+                .semantics { contentDescription = "镜头 ${shot.number}" }
+                .spatialClickable { onSelect(shot.id) }) {
+                Box(Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(6.dp))) {
+                    picture?.let {
+                        Image(it.asImageBitmap(), contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
-                }
-                Control(if (export.busy) "导出中…" else "导出制片包", chosen = true, enabled = !export.busy,
-                    fontSize = 14.sp, hapticType = HapticStrong, horizontalPadding = 8.dp) {
-                    export.shot(frame, state.props)
+                    Row(Modifier.align(Alignment.BottomStart).background(Color(0xCE09090B)).padding(horizontal = 5.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(caption, color = GlassPaper, fontSize = 12.sp, style = MonoNumStyle)
+                        if (shot.starred) Text("★", color = GlassAmber, fontSize = 12.sp)
+                        if (anchored) Box(Modifier.size(5.dp).background(GlassAmber, CircleShape))
+                    }
                 }
             }
         }
