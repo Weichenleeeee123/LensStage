@@ -388,7 +388,7 @@ fun HomeStage(studio: Boolean) {
     }
     SpatialView(modifier = Modifier.fillMaxSize().then(tap).then(drag).then(scale).then(rotate), attachments = {
         AttachmentPanel("director") {
-            if (studio) StudioBar {
+            if (studio) StudioBar(studioReady) {
                 if (studioReady) {
                     store.finishConstruction()
                     com.lensstage.app.state.MotionRecorder.cancel()
@@ -450,4 +450,9 @@ fun HomeStage(studio: Boolean) {
         renderer?.sync(state)
         osdEntity?.enabled = studioHud && state.viewfinderVisible
     })
+
+    LaunchedEffect(osdEntity, state.recording) {
+        val position = if (state.recording) Vector3(0f, 1.827f, -1.54f) else Vector3(0f, 1.965f, -1.545f)
+        osdEntity?.components?.get<TransformComponent>()?.setPosition(position)
+    }
 }

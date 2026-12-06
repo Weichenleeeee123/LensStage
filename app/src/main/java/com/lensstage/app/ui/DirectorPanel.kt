@@ -1,8 +1,5 @@
 package com.lensstage.app.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +49,7 @@ import com.pico.spatial.ui.platform.LocalHandControllerHaptic
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.OpenStageResult
 import com.pico.spatial.ui.platform.containers.StageStyle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -334,307 +332,194 @@ private fun PropSliders(prop: Prop) {
 
 @Composable
 internal fun ViewfinderOsd() {
-    val state by LensStageStore.state.collectAsState()
+    val snapshot = LensStageStore.state.collectAsState()
+    val readout by remember {
+        derivedStateOf {
+            val state = snapshot.value
+            Triple(state.focal, state.aspectScope, state.recordingElapsedMs.div(1000).toInt().takeIf { state.recording })
+        }
+    }
+    val (focal, scope, elapsed) = readout
     Row(
-        Modifier
-            .width(620.dp)
-            .height(42.dp)
-            .glassPanel(12.dp)
-            .padding(horizontal = 14.dp),
+        Modifier.width(615.dp).height(35.dp).glassPanel(8.dp).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${state.focal}mm", color = Mint, fontWeight = FontWeight.Bold, fontSize = 18.sp, style = MonoNumStyle)
-            Text(if (state.aspectScope) "2.39:1 SCOPE" else "16:9", color = Paper, fontSize = 16.sp, style = MonoNumStyle)
-            Text("24fps", color = GlassMuted, fontSize = 16.sp, style = MonoNumStyle)
-            Text(state.style.label, color = Paper, fontSize = 16.sp)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (state.recording) {
-                PulsingDot(Color(0xFFE94E58), active = true, size = 10.dp)
-                Text(
-                    String.format(Locale.ROOT, "REC 00:%04.1f", state.recordingElapsedMs / 1000f),
-                    color = Color(0xFFFF8890),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    style = MonoNumStyle
-                )
-            } else {
-                Box(Modifier.size(8.dp).background(Mint, CircleShape))
-                Text("STBY", color = Mint, fontSize = 16.sp, style = MonoNumStyle)
+        Text("${focal} mm  ·  ${if (scope) "2.39:1" else "16:9"}", color = Paper, fontSize = 15.sp, style = MonoNumStyle)
+        if (elapsed != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(GlassCrimson, CircleShape))
+                Text("REC 00:0${elapsed.coerceIn(0, 3)} / 00:03", color = Paper,
+                    fontWeight = FontWeight.Bold, fontSize = 15.sp, style = MonoNumStyle)
             }
         }
     }
 }
 
+private data class StudioControls(
+    val focal: Int, val scope: Boolean, val recording: Boolean,
+    val finder: Boolean, val style: Style, val shot: Shot?,
+)
+
 @Composable
-internal fun StudioBar(onReturn: () -> Unit) {
+internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
     val store = LensStageStore
-    val state by store.state.collectAsState()
+    val snapshot = store.state.collectAsState()
+    val controls by remember {
+        derivedStateOf {
+            val s = snapshot.value
+            StudioControls(s.focal, s.aspectScope, s.recording, s.viewfinderVisible, s.style, s.shot)
+        }
+    }
     val ctx = LocalContext.current.applicationContext
     val haptic = LocalHandControllerHaptic.current
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    val flash by remember { derivedStateOf { snapshot.value.flashSeq } }
     var flashRim by remember { mutableStateOf(false) }
-    var moreExpanded by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("准备快门") }
 
-    LaunchedEffect(state.flashSeq) {
-        if (state.flashSeq == 0L) return@LaunchedEffect
-        flashRim = true
-        kotlinx.coroutines.delay(140)
-        flashRim = false
-    }
-    LaunchedEffect(state.props) {
-        ready = false
+    LaunchedEffect(studioReady) {
+        if (!studioReady) return@LaunchedEffect
+        withFrameNanos { }
         try {
-            com.lensstage.app.render.Shutter.prepare(ctx, state)
+            com.lensstage.app.render.Shutter.prepare(ctx, store.state.value)
             ready = true
-            status = "就绪"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("LensStageGuide", "Prepare failed", e)
-            status = "快门初始化失败"
+            notice = "快门初始化失败"
+        }
+    }
+    LaunchedEffect(flash) {
+        if (flash == 0L) return@LaunchedEffect
+        flashRim = true
+        delay(140)
+        flashRim = false
+    }
+    LaunchedEffect(notice) {
+        if (notice.isNotBlank()) {
+            delay(2100)
+            notice = ""
         }
     }
 
     Column(
-        Modifier
-            .width(760.dp)
-            .glassPanel(20.dp, borderColor = if (flashRim) Color.White else GlassBorder)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        Modifier.width(840.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // Primary single-row 6-control cinema dock
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 1. Compact [ 24 | 50 | 85 ] focal segmented bar
             Row(
-                Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xC208080A))
-                    .border(1.dp, GlassTileBorder, RoundedCornerShape(12.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically
+                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xCC08080A))
+                    .border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp)).padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                listOf(24, 50, 85).forEach { mm ->
-                    val chosen = state.focal == mm
-                    val focalShape = RoundedCornerShape(9.dp)
-                    val focalInteraction = remember(mm) { MutableInteractionSource() }
-                    Box(
-                        Modifier
-                            .clip(focalShape)
-                            .background(if (chosen) Mint else Color.Transparent)
-                            .spatialHoverEffect(SpatialHoverStyle.Highlight)
-                            .controllerHapticFeedback(type = HapticPress, interactionSource = focalInteraction)
-                            .clickable(interactionSource = focalInteraction, indication = null) { store.lens(mm) }
-                            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-                            .padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "${mm}",
-                            color = if (chosen) Ink else Paper,
-                            fontSize = 17.sp,
-                            fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
-                            style = MonoNumStyle
-                        )
-                    }
+                for (mm in listOf(24, 50, 85)) {
+                    Control("$mm", chosen = controls.focal == mm, enabled = studioReady && !controls.recording,
+                        fontSize = 16.sp, horizontalPadding = 8.dp) { store.lens(mm) }
                 }
+                Text("mm", color = GlassMuted, fontSize = 13.sp, modifier = Modifier.padding(end = 5.dp))
             }
+            Control(if (controls.scope) "2.39:1" else "16:9", chosen = controls.scope,
+                enabled = studioReady && !controls.recording, fontSize = 15.sp) { store.toggleAspectScope() }
 
             Spacer(Modifier.weight(1f))
-
-            // 2. Hero Red Shutter button
-            val shutterEnabled = ready && !busy && !state.recording && state.progress == 1f
-            val shutterInteraction = remember { MutableInteractionSource() }
-            Box(
-                Modifier
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .alpha(if (shutterEnabled) 1f else 0.5f)
-                    .background(GlassCrimson)
-                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(24.dp))
-                    .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = shutterEnabled)
-                    .controllerHapticFeedback(type = HapticStrong, interactionSource = shutterInteraction)
-                    .clickable(
-                        interactionSource = shutterInteraction,
-                        indication = null,
-                        enabled = shutterEnabled
-                    ) {
-                        val pressed = android.os.SystemClock.elapsedRealtimeNanos()
-                        store.finishConstruction()
-                        store.finishSceneAdjustment()
-                        val snap = store.state.value
-                        busy = true
-                        com.lensstage.app.state.FilmProduction.expose(ctx, snap, pressed) { result ->
-                            status = result
-                            busy = false
-                        }
-                    }
-                    .padding(horizontal = 18.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).background(Paper, CircleShape))
-                    Spacer(Modifier.width(7.dp))
-                    Text(if (busy) "显影中" else "快门", color = Paper, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Control("拍剧照", enabled = studioReady && ready && !busy && !controls.recording,
+                fontSize = 19.sp, minHeight = 48.dp, horizontalPadding = 18.dp,
+                hapticType = HapticStrong, accentFill = GlassCrimson, accentText = Paper) {
+                val pressed = android.os.SystemClock.elapsedRealtimeNanos()
+                store.finishConstruction()
+                store.finishSceneAdjustment()
+                busy = true
+                com.lensstage.app.state.FilmProduction.expose(ctx, store.state.value, pressed) { result ->
+                    notice = if (result.endsWith(" ms")) "白模已拍摄 · 剧照生成中" else result
+                    busy = false
                 }
             }
-
-            // 3. Hero Motion Record button (click for 3s or hold to record + haptic feedback)
-            val recReady by rememberUpdatedState(ready && !busy && state.progress == 1f)
-            val recActive by rememberUpdatedState(state.recording)
-            Box(
-                Modifier
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(if (state.recording) GlassCrimson else Tile)
-                    .border(1.dp, if (state.recording) Color(0x88FFFFFF) else GlassTileBorder, RoundedCornerShape(24.dp))
-                    .spatialHoverEffect(SpatialHoverStyle.Highlight)
-                    .semantics {
-                        onClick(label = "录运镜") {
-                            runCatching { haptic.feedback(HapticStrong, HandController.Right) }
-                            if (recActive) {
-                                com.lensstage.app.state.MotionRecorder.stop()
-                                true
-                            } else if (recReady) {
-                                com.lensstage.app.state.MotionRecorder.start(ctx) { result ->
-                                    status = result
-                                }
-                                true
-                            } else false
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            down.consume()
-                            runCatching { haptic.feedback(HapticStrong, HandController.Right) }
-                            val downAt = android.os.SystemClock.uptimeMillis()
-                            val wasRecording = recActive
-                            if (wasRecording) {
-                                waitForUpOrCancellation()?.consume()
-                                com.lensstage.app.state.MotionRecorder.stop()
-                            } else if (recReady) {
-                                com.lensstage.app.state.MotionRecorder.start(ctx) { result ->
-                                    status = result
-                                }
-                                val up = waitForUpOrCancellation()
-                                up?.consume()
-                                val heldMs = android.os.SystemClock.uptimeMillis() - downAt
-                                if (heldMs >= 450L) {
-                                    com.lensstage.app.state.MotionRecorder.stop()
-                                }
-                            }
-                        }
-                    }
-                    .padding(horizontal = 15.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PulsingDot(
-                        color = if (state.recording) Paper else Color(0xFFE9565C),
-                        active = state.recording,
-                        size = 10.dp
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        if (state.recording) "结束 ${String.format(Locale.ROOT, "%.1fs", state.recordingElapsedMs / 1000f)}"
-                        else "录运镜",
-                        color = Paper,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = MonoNumStyle
-                    )
-                }
-            }
+            StudioRecordControl(
+                active = controls.recording,
+                enabled = studioReady && ready && !busy,
+                onRecord = { com.lensstage.app.state.MotionRecorder.start(ctx) { result ->
+                    if (!store.state.value.recording) notice = result
+                } },
+                onStop = { com.lensstage.app.state.MotionRecorder.stop() }
+            )
 
             Spacer(Modifier.weight(1f))
-
-            // 4. Viewfinder toggle
-            Control(
-                text = "取景框",
-                chosen = state.viewfinderVisible,
-                fontSize = 16.sp,
-                horizontalPadding = 11.dp
-            ) { store.toggleViewfinder() }
-
-            // 5. Expandable secondary drawer toggle
-            Control(
-                text = if (moreExpanded) "收起 ⌄" else "更多 ⌃",
-                chosen = moreExpanded,
-                fontSize = 16.sp,
-                horizontalPadding = 11.dp
-            ) { moreExpanded = !moreExpanded }
-
-            // 6. Return to MR table
-            Control(
-                text = "← 沙盘",
-                fontSize = 16.sp,
-                horizontalPadding = 11.dp,
-                hapticType = HapticStrong,
-                onClick = onReturn
+            Control(if (more) "收起" else "更多", chosen = more, fontSize = 15.sp) { more = !more }
+            Control("返回沙盘", enabled = studioReady, fontSize = 16.sp, hapticType = HapticStrong, onClick = onReturn)
+        }
+        if (more) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Control("取景框", chosen = controls.finder, fontSize = 15.sp) { store.toggleViewfinder() }
+                Shot.entries.forEach { shot ->
+                    Control(shot.label, chosen = controls.shot == shot, fontSize = 15.sp) { store.startShot(shot) }
+                }
+                Control("${controls.style.label} ↻", fontSize = 15.sp) {
+                    store.style(Style.entries[(controls.style.ordinal + 1) % Style.entries.size])
+                }
+                Control("复位", fontSize = 15.sp) { store.resetCamera() }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CameraPreset.entries.forEach { preset ->
+                    Control(preset.label, fontSize = 14.sp) { store.cameraPreset(preset) }
+                }
+            }
+            AndroidView(
+                factory = { context -> CameraPad(context) { runCatching { haptic.feedback(HapticPress, HandController.Right) } } },
+                modifier = Modifier.fillMaxWidth().height(40.dp).spatialHoverEffect(SpatialHoverStyle.Highlight)
             )
         }
+        if (notice.isNotBlank()) {
+            Text(notice, color = Paper, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+}
 
-        // Expandable 2nd row: Aspect ratio + 4 orbit presets + Sky style + Reset + status pill
-        AnimatedVisibility(
-            visible = moreExpanded,
-            enter = expandVertically(),
-            exit = shrinkVertically()
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Control(
-                        text = if (state.aspectScope) "2.39:1" else "16:9",
-                        chosen = state.aspectScope,
-                        fontSize = 16.sp,
-                        horizontalPadding = 10.dp
-                    ) { store.toggleAspectScope() }
-                    Shot.entries.forEach { shot ->
-                        Control(
-                            text = shot.label,
-                            chosen = state.shot == shot,
-                            fontSize = 16.sp,
-                            horizontalPadding = 10.dp
-                        ) { store.startShot(shot) }
-                    }
-                    Control(
-                        text = "${state.style.label} ↻",
-                        fontSize = 16.sp,
-                        horizontalPadding = 10.dp
-                    ) {
-                        val all = Style.entries
-                        store.style(all[(state.style.ordinal + 1) % all.size])
-                    }
-                    Control("复位", fontSize = 16.sp, horizontalPadding = 10.dp) { store.resetCamera() }
-                    Spacer(Modifier.weight(1f))
-                    StatusPill(status, pulsing = busy || state.recording)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    CameraPreset.entries.forEach { preset ->
-                        Control(preset.label, fontSize = 15.sp, horizontalPadding = 10.dp) {
-                            store.cameraPreset(preset)
-                        }
-                    }
+@Composable
+private fun StudioRecordControl(active: Boolean, enabled: Boolean, onRecord: () -> Unit, onStop: () -> Unit) {
+    val latestActive by rememberUpdatedState(active)
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestRecord by rememberUpdatedState(onRecord)
+    val latestStop by rememberUpdatedState(onStop)
+    val haptic = LocalHandControllerHaptic.current
+    Box(
+        Modifier.height(48.dp).clip(RoundedCornerShape(12.dp))
+            .alpha(if (enabled || active) 1f else .42f).background(Tile)
+            .border(1.dp, if (active) GlassCrimson else GlassTileBorder, RoundedCornerShape(12.dp))
+            .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = enabled || active)
+            .semantics {
+                if (enabled || active) onClick(label = if (active) "结束录制" else "录运镜") {
+                    if (latestActive) latestStop() else if (latestEnabled) latestRecord()
+                    true
                 }
             }
+            .pointerInput(haptic) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!latestActive && !latestEnabled) return@awaitEachGesture
+                    down.consume()
+                    runCatching { haptic.feedback(HapticStrong, HandController.Right) }
+                    val stopping = latestActive
+                    if (!stopping) latestRecord()
+                    val up = waitForUpOrCancellation()
+                    up?.consume()
+                    if (stopping || (up != null && up.uptimeMillis - down.uptimeMillis >= 450L)) latestStop()
+                }
+            }
+            .padding(horizontal = 14.dp), contentAlignment = Alignment.Center
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).background(GlassCrimson, CircleShape))
+            Text(if (active) "结束录制" else "录运镜", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
-
-        AndroidView(
-            factory = { context ->
-                CameraPad(context) { runCatching { haptic.feedback(HapticPress, HandController.Right) } }
-            },
-            modifier = Modifier.fillMaxWidth().height(44.dp).spatialHoverEffect(SpatialHoverStyle.Highlight)
-        )
     }
 }
