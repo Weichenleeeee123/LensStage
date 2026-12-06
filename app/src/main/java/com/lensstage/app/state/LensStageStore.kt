@@ -11,6 +11,7 @@ import com.lensstage.app.ai.VertexProxySettings
 import com.lensstage.app.domain.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 
 private const val NO_SELECTION = -1
@@ -41,7 +42,9 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val axisGuideVisible: Boolean = true,
                     internal val recalledShotId: String? = null,
                     val followHeadPose: Boolean = false,
-                    internal val followControllerPose: Boolean = false) {
+                    internal val followControllerPose: Boolean = false,
+                    val motionDurationSec: Int = 5,
+                    val pendingStartKeyframe: BlockingKeyframe? = null) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
     internal val crossesActionAxis: Boolean get() {
@@ -324,6 +327,7 @@ object LensStageStore {
                 sceneRevision = current.sceneRevision + 1,
                 anchorShotId = anchor,
                 recalledShotId = null,
+                pendingStartKeyframe = null,
             ).historyFlags()
         }
     }
@@ -562,11 +566,12 @@ object LensStageStore {
     fun stage(entered: Boolean) = mutable.update { s ->
         s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null,
             construction = null, adjustment = null, mrPipVisible = !entered && s.mrPipVisible,
-            followHeadPose = false, followControllerPose = false)
+            followHeadPose = false, followControllerPose = false, pendingStartKeyframe = null)
     }
     internal fun markStudioReady(ready: Boolean) = mutable.update {
         it.copy(progress = if (ready) 1f else 0f,
-            followHeadPose = ready && it.followHeadPose, followControllerPose = ready && it.followControllerPose)
+            followHeadPose = ready && it.followHeadPose, followControllerPose = ready && it.followControllerPose,
+            pendingStartKeyframe = it.pendingStartKeyframe.takeIf { ready })
     }
     fun toggleFollowHeadPose() = mutable.update {
         it.copy(followHeadPose = !it.followHeadPose, followControllerPose = false, shot = null)
@@ -606,12 +611,32 @@ object LensStageStore {
     }
     fun cameraPreset(preset: CameraPreset) = mutable.update {
         val setup = preset.setup(it.props)
-        it.copy(camera = setup.camera, focal = setup.focal, shot = null, followHeadPose = false, followControllerPose = false)
+        it.copy(camera = setup.camera, focal = it.pendingStartKeyframe?.focal ?: setup.focal, shot = null,
+            followHeadPose = false, followControllerPose = false)
     }
     fun resetCamera() = mutable.update {
         it.copy(camera = if (it.fullSet) CameraPreset.WIDE.setup(it.props).camera else Camera(), shot = null)
     }
     fun triggerFlash() = mutable.update { it.copy(flashSeq = it.flashSeq + 1L, construction = null, adjustment = null) }
+    fun setMotionDuration(sec: Int) {
+        if (sec == 3 || sec == 5) mutable.update { it.copy(motionDurationSec = sec) }
+    }
+    internal fun stageBlockingStart(keyframe: BlockingKeyframe, projectId: String?): Boolean {
+        val old = mutable.getAndUpdate {
+            if (it.space == Space.STUDIO && it.progress == 1f && it.currentProjectId == projectId &&
+                it.pendingStartKeyframe == null) {
+                it.copy(pendingStartKeyframe = keyframe, focal = keyframe.focal, aspectScope = keyframe.aspectScope)
+            } else it
+        }
+        return old.space == Space.STUDIO && old.progress == 1f && old.currentProjectId == projectId &&
+            old.pendingStartKeyframe == null
+    }
+    internal fun clearBlockingStart(expected: BlockingKeyframe? = null): Boolean {
+        val old = mutable.getAndUpdate {
+            if (expected == null || it.pendingStartKeyframe === expected) it.copy(pendingStartKeyframe = null) else it
+        }
+        return old.pendingStartKeyframe != null && (expected == null || old.pendingStartKeyframe === expected)
+    }
     fun setRecording(active: Boolean, elapsedMs: Long = 0L, count: Int = 0) = mutable.update {
         it.copy(recording = active, recordingElapsedMs = elapsedMs, recordingCount = count)
     }

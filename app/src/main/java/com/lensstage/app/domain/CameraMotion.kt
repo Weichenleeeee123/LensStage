@@ -9,6 +9,50 @@ import kotlin.math.sqrt
 
 data class MotionSample(val timeMs: Long, val camera: Camera)
 
+data class BlockingKeyframe(
+    val camera: Camera,
+    val focal: Int,
+    val aspectScope: Boolean,
+    val props: List<Prop>,
+    val guideFile: File,
+    val guideMillis: Double,
+) {
+    internal fun rehearse(
+        endCamera: Camera, endProps: List<Prop>, durationMs: Long, style: Style, script: String,
+    ): Pair<List<MotionSample>, MotionAnalysis> {
+        val samples = listOf(MotionSample(0L, camera), MotionSample(durationMs, endCamera))
+        val motion = MotionTranslator.analyze(samples, focal, style, script, endProps, aspectScope)
+        val startActors = props.filter { it.actorAsset != null }.associateBy(Prop::id)
+        val endActors = endProps.filter { it.actorAsset != null }.associateBy(Prop::id)
+        val changes = (startActors.keys + endActors.keys).mapNotNull { id ->
+            val a = startActors[id]
+            val b = endActors[id]
+            when {
+                a == null -> checkNotNull(b).let { it.label to ("入场" to "enters") }
+                b == null -> a.label to ("离场" to "exits")
+                a.position != b.position || a.rotation != b.rotation || a.actorAsset != b.actorAsset -> {
+                    val labels = listOfNotNull(
+                        ("走位" to "moves to the end position").takeIf { a.position != b.position },
+                        ("转身" to "turns").takeIf { a.rotation != b.rotation },
+                        ("换姿" to "changes pose").takeIf { a.actorAsset != b.actorAsset },
+                    )
+                    b.label to (labels.joinToString("、") { it.first } to labels.joinToString(" and ") { it.second })
+                }
+                else -> null
+            }
+        }
+        if (changes.isEmpty()) return samples to motion
+        val zh = changes.joinToString("，") { (name, change) -> "${name}${change.first}" }
+        val en = changes.joinToString(", ") { (name, change) -> "$name ${change.second}" }
+        return samples to motion.copy(
+            summaryZh = "${motion.summaryZh} · 演员走位",
+            summaryEn = "${motion.summaryEn} · Actor blocking",
+            promptZh = "${motion.promptZh} 按起落幅连续演出：$zh。",
+            promptEn = "${motion.promptEn} Follow the A/B blocking: $en. Keep each actor's identity and wardrobe consistent.",
+        )
+    }
+}
+
 enum class MotionType(val zh: String, val en: String, val verbZh: String, val verbEn: String) {
     STATIC("固定机位", "Static locked-off shot", "保持机位静止", "static locked-off camera"),
     DOLLY_IN("推镜", "Dolly In", "向前推近", "dolly in smoothly toward the subject"),

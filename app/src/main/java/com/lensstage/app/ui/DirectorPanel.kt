@@ -41,6 +41,7 @@ import com.lensstage.app.ai.presetRailing
 import com.lensstage.app.domain.*
 import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.state.LensStageStore
+import com.lensstage.app.state.MotionRecorder
 import com.lensstage.app.state.SetState
 import com.lensstage.app.state.generatedReferencePath
 import com.pico.spatial.ui.design.Text
@@ -552,6 +553,7 @@ internal fun ViewfinderOsd() {
         }
     }
     val (focal, scope, elapsed) = readout
+    val duration by remember { derivedStateOf { snapshot.value.motionDurationSec } }
     val crossesAxis by remember { derivedStateOf { snapshot.value.crossesActionAxis } }
     Row(
         Modifier.width(615.dp).height(35.dp).glassPanel(8.dp).padding(horizontal = 12.dp),
@@ -563,7 +565,7 @@ internal fun ViewfinderOsd() {
         if (elapsed != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(GlassCrimson, CircleShape))
-                Text("REC 00:0${elapsed.coerceIn(0, 3)} / 00:03", color = Paper,
+                Text("REC 00:0${elapsed.coerceIn(0, duration)} / 00:0$duration", color = Paper,
                     fontWeight = FontWeight.Bold, fontSize = 15.sp, style = MonoNumStyle)
             }
         }
@@ -667,6 +669,8 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
         snapshot.value.props.firstOrNull { it.actorAsset != null && it.actorName == "主角 A" }
             ?: snapshot.value.props.firstOrNull { it.actorAsset != null }
     } }
+    val duration by remember { derivedStateOf { snapshot.value.motionDurationSec } }
+    val blockingStart by remember { derivedStateOf { snapshot.value.pendingStartKeyframe } }
     val ctx = LocalContext.current.applicationContext
     val haptic = LocalHandControllerHaptic.current
     val scope = rememberCoroutineScope()
@@ -724,7 +728,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
     }
 
     Column(
-        Modifier.width(840.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
+        Modifier.width(990.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
@@ -741,13 +745,14 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 for (mm in listOf(24, 50, 85)) {
-                    Control("$mm", chosen = controls.focal == mm, enabled = studioReady && !controls.recording,
+                    Control("$mm", chosen = controls.focal == mm,
+                        enabled = studioReady && !controls.recording && blockingStart == null,
                         fontSize = 16.sp, horizontalPadding = 8.dp) { store.lens(mm) }
                 }
                 Text("mm", color = GlassMuted, fontSize = 13.sp, modifier = Modifier.padding(end = 5.dp))
             }
             Control(if (controls.scope) "2.39:1" else "16:9", chosen = controls.scope,
-                enabled = studioReady && !controls.recording, fontSize = 15.sp) { store.toggleAspectScope() }
+                enabled = studioReady && !controls.recording && blockingStart == null, fontSize = 15.sp) { store.toggleAspectScope() }
             if (studioReady) {
                 Control("跟头寻景", chosen = controls.followHead, fontSize = 15.sp, horizontalPadding = 8.dp) {
                     store.toggleFollowHeadPose()
@@ -780,11 +785,11 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
             }
             StudioRecordControl(
                 active = controls.recording,
-                enabled = studioReady && ready && !busy,
-                onRecord = { com.lensstage.app.state.MotionRecorder.start(ctx) { result ->
+                enabled = studioReady && ready && !busy && blockingStart == null,
+                onRecord = { MotionRecorder.start(ctx) { result ->
                     if (!store.state.value.recording) notice = result
                 } },
-                onStop = { com.lensstage.app.state.MotionRecorder.stop() }
+                onStop = { MotionRecorder.stop() }
             )
 
             Spacer(Modifier.weight(1f))
@@ -816,6 +821,40 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                 factory = { context -> CameraPad(context) { runCatching { haptic.feedback(HapticPress, HandController.Right) } } },
                 modifier = Modifier.fillMaxWidth().height(40.dp).spatialHoverEffect(SpatialHoverStyle.Highlight)
             )
+        }
+        if (studioReady && (more || blockingStart != null)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("A→B 走位", color = Mint, fontSize = 15.sp)
+                for (seconds in listOf(3, 5)) {
+                    Control("${seconds}s", chosen = duration == seconds, enabled = !busy && !controls.recording,
+                        fontSize = 14.sp) { store.setMotionDuration(seconds) }
+                }
+                Control(if (blockingStart == null) "设起幅 (A)" else "拍落幅 (B)",
+                    enabled = ready && !busy && !controls.recording, fontSize = 15.sp) {
+                    val captureStart = blockingStart == null
+                    busy = true
+                    scope.launch {
+                        try {
+                            if (captureStart) notice = MotionRecorder.stageBlockingStart(ctx)
+                            else MotionRecorder.captureBlockingEnd(ctx) { notice = it }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            android.util.Log.e("LensStageMotion", "Blocking capture failed", e)
+                            notice = if (captureStart) "起幅 A 拍摄失败" else "落幅 B 拍摄失败"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+                if (blockingStart != null) {
+                    Control("取消 A", enabled = !busy, fontSize = 14.sp) {
+                        store.clearBlockingStart()
+                        notice = ""
+                    }
+                    Text("已设起幅 A · 移机位或调整演员后拍 B", color = Paper, fontSize = 14.sp)
+                }
+            }
         }
         val status = if (voiceBusy) "正在调度…" else notice.ifBlank { voiceState.message }
         if (status.isNotBlank()) {
