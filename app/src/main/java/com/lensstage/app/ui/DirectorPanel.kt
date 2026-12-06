@@ -830,10 +830,6 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                         enabled = studioReady, fontSize = 14.sp) { store.setCameraRoll(angle.toFloat()) }
                 }
             }
-            AndroidView(
-                factory = { context -> CameraPad(context) { runCatching { haptic.feedback(HapticPress, HandController.Right) } } },
-                modifier = Modifier.fillMaxWidth().height(40.dp).spatialHoverEffect(SpatialHoverStyle.Highlight)
-            )
         }
         if (studioReady && (more || blockingStart != null)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -869,7 +865,15 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                 }
             }
         }
-        val status = if (voiceBusy) "正在调度…" else notice.ifBlank { voiceState.message }
+        if (more) {
+            AndroidView(
+                factory = { context -> CameraPad(context) { runCatching { haptic.feedback(HapticPress, HandController.Right) } } },
+                modifier = Modifier.fillMaxWidth().height(40.dp).spatialHoverEffect(SpatialHoverStyle.Highlight)
+            )
+        }
+        val status = if (voiceBusy) "正在调度…" else notice.ifBlank {
+            voiceState.message.takeUnless { voiceState.status == VoiceStatus.IDLE }.orEmpty()
+        }
         if (status.isNotBlank()) {
             Text(status, color = Paper, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.CenterHorizontally))
