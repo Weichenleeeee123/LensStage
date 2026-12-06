@@ -1,15 +1,21 @@
 package com.lensstage.app.ui
 
+import android.content.Context
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import android.view.TextureView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.SortAsUIElementComponent
 import com.pico.spatial.core.ecs.TransformComponent
@@ -124,7 +130,18 @@ private class StoryboardVideo : AutoCloseable {
 }
 
 @Composable
-internal fun SpatialVideoPlayer(videoPath: String, source: String, modifier: Modifier = Modifier) {
+internal fun SpatialVideoPlayer(
+    videoPath: String,
+    source: String,
+    useEcsSurface: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    if (useEcsSurface) EcsVideoPlayer(videoPath, source, modifier)
+    else TextureVideoPlayer(videoPath, source, modifier)
+}
+
+@Composable
+private fun EcsVideoPlayer(videoPath: String, source: String, modifier: Modifier) {
     key(videoPath) {
         val video = remember { StoryboardVideo() }
         var muted by remember { mutableStateOf(true) }
@@ -151,15 +168,183 @@ internal fun SpatialVideoPlayer(videoPath: String, source: String, modifier: Mod
                     Text(status, color = GlassPaper, modifier = Modifier.glassPanel(8.dp).padding(10.dp))
                 }
             }
-            Row(Modifier.glassPanel(10.dp).padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(source, color = GlassPaper, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp))
-                Control(if (muted) "取消静音" else "静音", fontSize = 14.sp) {
-                    muted = !muted
-                    video.setMuted(muted)
-                }
-                Control("重播", enabled = status.isBlank(), fontSize = 14.sp) { video.replay() }
+            VideoControls(source, muted, status.isBlank(), onReplay = video::replay) {
+                muted = !muted
+                video.setMuted(muted)
             }
         }
+    }
+}
+
+@Composable
+private fun TextureVideoPlayer(videoPath: String, source: String, modifier: Modifier) {
+    key(videoPath) {
+        var muted by remember { mutableStateOf(true) }
+        val video = rememberTextureVideo(videoPath, looping = true, playing = true, muted = muted)
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                val width = minOf(maxWidth, maxHeight * (16f / 9f))
+                TextureVideoCanvas(video, Modifier.size(width, width * (9f / 16f)))
+                when {
+                    video.failed -> StatusPill("视频播放失败")
+                    !video.rendered -> StatusPill("正在准备播放…", pulsing = true)
+                }
+            }
+            VideoControls(source, muted, video.ready, onReplay = video::replay) { muted = !muted }
+        }
+    }
+}
+
+@Composable
+private fun VideoControls(source: String, muted: Boolean, ready: Boolean, onReplay: () -> Unit, onMute: () -> Unit) {
+    Row(Modifier.glassPanel(10.dp).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(source, color = GlassPaper, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp))
+        Control(if (muted) "取消静音" else "静音", fontSize = 14.sp, onClick = onMute)
+        Control("重播", enabled = ready, fontSize = 14.sp, onClick = onReplay)
+    }
+}
+
+/** Decodes into the attachment's Android canvas, so a VR wall needs no child ECS entity. */
+internal class TextureVideoPlayback(
+    private val path: String,
+    private val looping: Boolean,
+    private val onComplete: () -> Unit,
+) : TextureView.SurfaceTextureListener, AutoCloseable {
+    private var view: TextureView? = null
+    private var player: MediaPlayer? = null
+    private var surface: Surface? = null
+    private var closed = false
+    private var wantsPlayback = false
+    private var muted = true
+    private var resumeAtMs = 0
+    private var videoWidth = 0
+    private var videoHeight = 0
+    var ready by mutableStateOf(false)
+        private set
+    var rendered by mutableStateOf(false)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    var durationMs by mutableIntStateOf(0)
+        private set
+
+    fun createView(context: Context): TextureView = TextureView(context).also {
+        view = it
+        it.isOpaque = true
+        it.surfaceTextureListener = this
+    }
+
+    fun applyControls(playing: Boolean, silent: Boolean) {
+        if (wantsPlayback == playing && muted == silent) return
+        wantsPlayback = playing
+        muted = silent
+        player?.takeIf { ready }?.let(::applyControls)
+    }
+
+    private fun applyControls(media: MediaPlayer) {
+        val volume = if (muted) 0f else 1f
+        media.setVolume(volume, volume)
+        if (wantsPlayback && !media.isPlaying) media.start()
+        else if (!wantsPlayback && media.isPlaying) media.pause()
+    }
+
+    fun replay() {
+        player?.takeIf { ready }?.seekTo(0L, MediaPlayer.SEEK_CLOSEST_SYNC)
+    }
+
+    fun positionMs(): Int = player?.takeIf { ready }?.currentPosition ?: resumeAtMs
+
+    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+        if (closed) return
+        surface = Surface(texture)
+        val media = MediaPlayer().also { player = it }
+        try {
+            media.setDataSource(path)
+            media.setSurface(surface)
+            media.isLooping = looping
+            media.setOnVideoSizeChangedListener { _, w, h ->
+                videoWidth = w
+                videoHeight = h
+                fitContent()
+            }
+            media.setOnPreparedListener {
+                ready = true
+                durationMs = it.duration
+                if (resumeAtMs > 0) it.seekTo(resumeAtMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+                applyControls(it)
+            }
+            media.setOnCompletionListener { onComplete() }
+            media.setOnErrorListener { _, what, extra ->
+                Log.w("LensStagePlayback", "TextureView player error what=$what extra=$extra")
+                failed = true
+                releasePlayer()
+                true
+            }
+            media.prepareAsync()
+        } catch (error: Exception) {
+            Log.w("LensStagePlayback", "Could not prepare TextureView video", error)
+            failed = true
+            releasePlayer()
+        }
+    }
+
+    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = fitContent()
+
+    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+        if (ready) rendered = true
+    }
+
+    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+        resumeAtMs = positionMs()
+        releasePlayer()
+        return true
+    }
+
+    private fun fitContent() {
+        val target = view ?: return
+        if (videoWidth == 0 || videoHeight == 0 || target.width == 0 || target.height == 0) return
+        val ratio = (videoWidth.toFloat() / videoHeight) / (target.width.toFloat() / target.height)
+        target.setTransform(Matrix().apply {
+            setScale(minOf(ratio, 1f), minOf(1f / ratio, 1f), target.width / 2f, target.height / 2f)
+        })
+    }
+
+    private fun releasePlayer() {
+        ready = false
+        rendered = false
+        player?.release()
+        player = null
+        surface?.release()
+        surface = null
+    }
+
+    override fun close() {
+        closed = true
+        view?.surfaceTextureListener = null
+        view = null
+        releasePlayer()
+    }
+}
+
+@Composable
+internal fun rememberTextureVideo(
+    path: String,
+    looping: Boolean,
+    playing: Boolean,
+    muted: Boolean,
+    onComplete: () -> Unit = {},
+): TextureVideoPlayback {
+    val latestComplete by rememberUpdatedState(onComplete)
+    val video = remember(path, looping) { TextureVideoPlayback(path, looping) { latestComplete() } }
+    SideEffect { video.applyControls(playing, muted) }
+    DisposableEffect(video) { onDispose { video.close() } }
+    return video
+}
+
+@Composable
+internal fun TextureVideoCanvas(video: TextureVideoPlayback, modifier: Modifier = Modifier) {
+    key(video) {
+        AndroidView(factory = video::createView, modifier = modifier.background(GlassInk))
     }
 }

@@ -441,7 +441,7 @@ fun HomeStage(studio: Boolean) {
         if (studio) {
             AttachmentPanel("storyboard") {
                 if (studioHud && state.board.isNotEmpty()) {
-                    Box(Modifier.size(690.dp, 490.dp)) { com.lensstage.app.ui.StoryboardPanel() }
+                    Box(Modifier.size(690.dp, 490.dp)) { com.lensstage.app.ui.StoryboardPanel(inStudio = true) }
                 }
             }
         }

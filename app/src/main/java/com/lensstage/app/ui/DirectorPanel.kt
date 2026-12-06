@@ -153,6 +153,12 @@ fun DirectorPanel() {
     var tab by rememberSaveable { mutableStateOf(DeskTab.AI) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var projectsOpen by rememberSaveable { mutableStateOf(false) }
+    var animatic by remember { mutableStateOf(false) }
+
+    if (animatic) {
+        AnimaticPlayer(state.board, close = { animatic = false })
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().glassPanel(22.dp).padding(horizontal = 20.dp, vertical = 16.dp),
@@ -182,6 +188,7 @@ fun DirectorPanel() {
             )
             Control("↶", enabled = state.canUndo && !projectsOpen, horizontalPadding = 8.dp) { store.undo() }
             Control("↷", enabled = state.canRedo && !projectsOpen, horizontalPadding = 8.dp) { store.redo() }
+            if (state.board.isNotEmpty()) Control("连播预演", fontSize = 14.sp, horizontalPadding = 8.dp) { animatic = true }
             Control("场次", chosen = projectsOpen, fontSize = 16.sp, minHeight = 46.dp) {
                 projectsOpen = !projectsOpen
                 settingsOpen = false
@@ -212,7 +219,7 @@ fun DirectorPanel() {
 
         AiDirectorPanel(visible = !settingsOpen && !projectsOpen && tab == DeskTab.AI)
         if (projectsOpen) {
-            ProjectPanel(state) { projectsOpen = false }
+            ProjectPanel(state, openAnimatic = { animatic = true }) { projectsOpen = false }
         } else if (settingsOpen) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsPanel { settingsOpen = false }
@@ -224,7 +231,7 @@ fun DirectorPanel() {
 }
 
 @Composable
-private fun ProjectPanel(state: SetState, close: () -> Unit) {
+private fun ProjectPanel(state: SetState, openAnimatic: () -> Unit, close: () -> Unit) {
     val store = LensStageStore
     val context = LocalContext.current
     val navigator = LocalSpatialNavigator.current
@@ -301,6 +308,7 @@ private fun ProjectPanel(state: SetState, close: () -> Unit) {
         }
         Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("分镜与连续性", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            if (state.board.isNotEmpty()) Control("连播预演", fontSize = 15.sp, onClick = openAnimatic)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Control("历史分镜", enabled = state.archivedShots.isNotEmpty() && !busy, fontSize = 16.sp) {
                     val slots = state.archivedShots.map { state.boardSlot(it.number) }.distinct().sorted()
