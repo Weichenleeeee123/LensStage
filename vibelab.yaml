@@ -21,14 +21,17 @@ app:
     - vibelab-assets/detail-3.jpg
     - vibelab-assets/detail-4.jpg
     - vibelab-assets/detail-5.jpg
+  videos:
+    - file: vibelab-assets/demo.mp4
+      cover: vibelab-assets/demo-cover.jpg
 version:
-  name: 1.0.0
+  name: 1.1.0
   notes: |
-    v1.0.0 首发参赛版本，涵盖 Waves 1–6。
-    - 草稿自动恢复，分镜跟随场次，重开已保存场次可直接查看该场镜头。
-    - 生成剧照时依据镜头视野筛选演员，动态分镜任务可取消，宽银幕白模和剧照可按原生画幅导出。
-    - 145 项 JVM 测试与 14 项 PICO 模拟器仪器测试全部通过，Debug 与 Release APK 构建成功。
-    - PICO Emulator 6.3.0 实测 DeepSeek 搭景、Vertex AI Gemini 连续性剧照、Veo 视频播放和取消生成。整场 ZIP 内白模为 1024×428，AI 剧照为 1344×562。
+    v1.1.0 导演工作流全面升级（Waves 1–6）：
+    - MR 桌面导演台四级视觉重构：支持折叠定妆照与实时自动生效画风、自动草稿恢复、按场次隔离并恢复历史分镜，新增演员八种原地姿态、灯具五项精调与柔／标／硬光束、微缩机位与实时取景小窗、180° 越轴检测及历史镜头针召回。
+    - 1:1 VR 实景片场升级：新增 35 mm 焦段、荷兰角倾斜（-15°/0°/+15°）、紧凑底栏与三标签抽屉、VR 撤销、3s/5s 运镜采样与起幅 A→落幅 B 关键帧排演。
+    - 单窗口分镜工作台与制片交付：支持连续性基准与视野内演员筛选、胶片条调序、白模与剧照实时对拉对比、VR 内播放与取消动态视频任务、粗剪预演，以及原生 2.39:1 宽银幕单镜／整场 ZIP 与局域网扫码直传电脑。
+    - 已通过 145 项 JVM 单测、14 项 PICO Emulator 6.3.0 仪器测试及真实在线生景、剧照与视频验证。
   contact_email: weichenleeeee@outlook.com
   review_notes: |
     核心空间功能可离线审核。
