@@ -330,8 +330,8 @@ private fun StageTuning(state: SetState) {
     val store = LensStageStore
     val assets = LocalContext.current.assets
     var catalog by rememberSaveable { mutableStateOf(Catalog.ACTORS) }
-    val hasSelection = state.subject != null
-    var catalogOpen by remember(hasSelection, state.sceneRevision) { mutableStateOf(!hasSelection) }
+    val selectedId = state.subject?.id
+    var catalogOpen by remember(selectedId, state.sceneRevision) { mutableStateOf(selectedId == null) }
     var clearArmed by remember(state.sceneRevision) { mutableStateOf(false) }
     LaunchedEffect(clearArmed) {
         if (clearArmed) {
@@ -511,15 +511,18 @@ private fun PropSliders(prop: Prop, props: List<Prop>) {
         Control(if (positionOpen) "灯位与角度 ▴" else "灯位与角度 ▾", chosen = positionOpen,
             fontSize = 15.sp, tier = ControlTier.GHOST) { positionOpen = !positionOpen }
         if (positionOpen) {
-            SpatialSlider("俯仰", "${prop.rotation.x.toInt()}°", prop.rotation.x, -80f, 0f, 1f) { next, gesture ->
-                store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(x = SliderMath.clampPitch(next))) }
-            }
-            val yaw = SliderMath.normalizeYaw(prop.rotation.y)
-            SpatialSlider("方向", "${yaw.toInt()}°", yaw, -180f, 180f, 1f) { next, gesture ->
-                store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(y = next)) }
-            }
-            SpatialSlider("高度", String.format(Locale.ROOT, "%.2f m", prop.position.y), prop.position.y, 1.8f, 6f, .05f) { next, gesture ->
-                store.edit(prop.id, gesture) { it.copy(position = it.position.copy(y = next.coerceIn(1.8f, 6f))) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SpatialSlider("俯仰", "${prop.rotation.x.toInt()}°", prop.rotation.x, -80f, 0f, 1f, modifier = Modifier.weight(1f), compact = true) { next, gesture ->
+                    store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(x = SliderMath.clampPitch(next))) }
+                }
+                val yaw = SliderMath.normalizeYaw(prop.rotation.y)
+                SpatialSlider("方向", "${yaw.toInt()}°", yaw, -180f, 180f, 1f, modifier = Modifier.weight(1f), compact = true) { next, gesture ->
+                    store.edit(prop.id, gesture) { it.copy(rotation = it.rotation.copy(y = next)) }
+                }
+                SpatialSlider("高度", String.format(Locale.ROOT, "%.2f m", prop.position.y), prop.position.y, 1.8f, 6f, .05f,
+                    modifier = Modifier.weight(1f), compact = true) { next, gesture ->
+                    store.edit(prop.id, gesture) { it.copy(position = it.position.copy(y = next.coerceIn(1.8f, 6f))) }
+                }
             }
         }
     } else {
@@ -537,7 +540,7 @@ private fun PropSliders(prop: Prop, props: List<Prop>) {
 }
 
 @Composable
-internal fun ActionAxisWarning() = StatusPill("⚠ 越轴 (180°)", accent = Color(0xFFFFCC82))
+internal fun ActionAxisWarning() = StatusPill("⚠ 越轴 (180°)", accent = GlassAmber)
 
 @Composable
 internal fun ViewfinderOsd() {

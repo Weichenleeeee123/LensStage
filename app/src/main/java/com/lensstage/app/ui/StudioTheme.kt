@@ -172,6 +172,7 @@ internal fun SpatialSlider(
     max: Float,
     step: Float = 0f,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     onValueChange: (Float, Any?) -> Unit
 ) {
     val fraction = SliderMath.valueToFraction(value, min, max)
@@ -203,15 +204,15 @@ internal fun SpatialSlider(
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0x70121215))
             .border(1.dp, GlassTileBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = if (compact) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)
     ) {
         Text(
             label,
             color = GlassMuted,
-            fontSize = 16.sp,
-            modifier = Modifier.width(46.dp),
+            fontSize = if (compact) 14.sp else 16.sp,
+            modifier = Modifier.width(if (compact) 34.dp else 46.dp),
             maxLines = 1
         )
         Box(
@@ -282,11 +283,11 @@ internal fun SpatialSlider(
         Text(
             valueText,
             color = GlassPaper,
-            fontSize = 16.sp,
+            fontSize = if (compact) 14.sp else 16.sp,
             fontWeight = FontWeight.SemiBold,
             style = MonoNumStyle,
             maxLines = 1,
-            modifier = Modifier.widthIn(min = 72.dp)
+            modifier = Modifier.widthIn(min = if (compact) 46.dp else 72.dp)
         )
     }
 }
