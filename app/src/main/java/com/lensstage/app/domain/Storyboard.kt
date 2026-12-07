@@ -46,6 +46,7 @@ fun filmPrompt(
     hasContinuityAnchor: Boolean = false
 ): String {
     val yaw = radians(camera.yaw)
+    val tanHalfH = cameraFrustum(mm, depth = 1f).halfWidth
     fun right(position: V3) = (position.x - camera.position.x) * cos(yaw) - (position.z - camera.position.z) * sin(yaw)
     val lights = props.mapNotNull { prop -> prop.lamp?.takeIf { it.intensity > 0f }?.let { prop.position to it } }
         .sortedByDescending { it.second.intensity }
@@ -59,13 +60,13 @@ fun filmPrompt(
         val asset = prop.actorAsset ?: return@mapNotNull null
         val offset = right(prop.position)
         val depth = -(prop.position.x - camera.position.x) * sin(yaw) - (prop.position.z - camera.position.z) * cos(yaw)
+        if (depth <= .1f || abs(offset) > depth * tanHalfH * 1.15f) return@mapNotNull null
         val side = when {
             offset < -.35f -> "left"
             offset > .35f -> "right"
             else -> "center"
         }
         val plane = when {
-            depth <= 0f -> "behind camera"
             depth < 2.5f -> "foreground"
             depth < 5f -> "midground"
             else -> "background"

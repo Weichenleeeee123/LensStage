@@ -51,13 +51,13 @@ internal class VertexMediaClient(
 
     suspend fun video(
         settings: VertexMediaSettings, prompt: String, first: ByteArray, last: ByteArray?,
-        pollIntervalMs: Long, proxy: VertexProxySettings? = null, onProgress: (String) -> Unit,
+        pollIntervalMs: Long, proxy: VertexProxySettings? = null, durationSeconds: Int = 6, onProgress: (String) -> Unit,
     ): ByteArray {
         onProgress("提交 Veo 任务…")
         val instance = JSONObject().put("prompt", prompt).put("image", frame(first))
         if (last != null) instance.put("lastFrame", frame(last))
         val parameters = JSONObject().put("aspectRatio", "16:9").put("resolution", "720p")
-            .put("sampleCount", 1).put("durationSeconds", 6).put("generateAudio", false)
+            .put("sampleCount", 1).put("durationSeconds", durationSeconds).put("generateAudio", false)
         val body = JSONObject().put("instances", JSONArray().put(instance)).put("parameters", parameters)
         val created = post(settings, proxy, VertexMediaOperation.START_VIDEO, body)
         checkOperationError(created)

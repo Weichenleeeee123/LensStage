@@ -26,6 +26,7 @@ internal object FilmProduction {
     private val shotSeq = AtomicInteger(0)
     internal data class VideoWork(val active: Boolean, val message: String)
     private val mutableVideo = MutableStateFlow<Map<String, VideoWork>>(emptyMap())
+    private val videoJobs = mutableMapOf<String, Job>()
     internal val videoWork = mutableVideo.asStateFlow()
 
     internal fun allocateShotNumber(board: List<Still>): Int {
@@ -197,44 +198,78 @@ internal object FilmProduction {
     }
 
     internal fun clearVideoWork(id: String) {
-        mutableVideo.update { it - id }
+        val job = synchronized(videoJobs) {
+            mutableVideo.update { it - id }
+            videoJobs.remove(id)
+        }
+        job?.cancel()
+    }
+
+    fun cancelVideo(id: String) {
+        val job = synchronized(videoJobs) {
+            val active = videoJobs.remove(id) ?: return
+            mutableVideo.update { it + (id to VideoWork(false, "已取消生成")) }
+            active
+        }
+        job.cancel()
     }
 
     fun generateVideo(ctx: Context, frame: Still, props: List<Prop>) {
-        if (mutableVideo.value[frame.id]?.active == true) return
         val shot = LensStageStore.state.value.findShot(frame.id) ?: return
         val settings = LensStageStore.config
-        fun status(active: Boolean, message: String) {
-            mutableVideo.update {
-                if (LensStageStore.state.value.findShot(frame.id) == null) it - frame.id
-                else it + (frame.id to VideoWork(active, message))
-            }
-        }
-        status(true, "正在提交${settings.mediaProvider.videoName}任务…")
-        scope.launch {
-            try {
-                val result = com.lensstage.app.ai.VideoGeneratorClient().generate(ctx, settings, shot, props) {
-                    status(true, it)
+        launchVideoWork(shot.id, "正在提交${settings.mediaProvider.videoName}任务…") { reportProgress ->
+            val result = com.lensstage.app.ai.VideoGeneratorClient().generate(ctx, settings, shot, props, reportProgress)
+            val path = result.videoPath ?: return@launchVideoWork result.source.removePrefix("离线动态预演 · ")
+            withContext(Dispatchers.IO) {
+                val found = LensStageStore.updateExistingShot(shot.id) {
+                    ensureActive()
+                    it.copy(videoPath = path, videoSource = result.source)
                 }
-                if (result.videoPath != null) {
-                    withContext(Dispatchers.IO) {
-                        val found = LensStageStore.updateExistingShot(shot.id) {
-                            it.copy(videoPath = result.videoPath, videoSource = result.source)
+                if (!found) deleteShotFiles(ctx, shot.copy(videoPath = path))
+            }
+            null
+        }
+    }
+
+    internal fun launchVideoWork(
+        id: String, initialMessage: String, workScope: CoroutineScope = scope,
+        generate: suspend ((String) -> Unit) -> String?,
+    ) {
+        val job = synchronized(videoJobs) {
+            if (id in videoJobs) return
+            val pending = workScope.launch(start = CoroutineStart.LAZY) {
+                val running = coroutineContext.job
+                val message = try {
+                    generate { progress ->
+                        synchronized(videoJobs) {
+                            if (videoJobs[id] === running) mutableVideo.update { it + (id to VideoWork(true, progress)) }
                         }
-                        if (!found) deleteShotFiles(ctx, shot.copy(videoPath = result.videoPath))
                     }
-                    clearVideoWork(frame.id)
-                } else {
-                    status(false, result.source.removePrefix("离线动态预演 · "))
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    Log.e("LensStageVideo", "Storyboard video could not be saved")
+                    "动态视频保存失败"
                 }
-            } catch (e: CancellationException) {
-                clearVideoWork(frame.id)
-                throw e
-            } catch (e: Exception) {
-                Log.e("LensStageVideo", "Storyboard video could not be saved", e)
-                status(false, "动态视频保存失败")
+                synchronized(videoJobs) {
+                    if (videoJobs[id] === running) {
+                        videoJobs.remove(id)
+                        mutableVideo.update { if (message == null) it - id else it + (id to VideoWork(false, message)) }
+                    }
+                }
             }
+            videoJobs[id] = pending
+            mutableVideo.update { it + (id to VideoWork(true, initialMessage)) }
+            pending.invokeOnCompletion {
+                synchronized(videoJobs) {
+                    if (videoJobs[id] === pending) {
+                        videoJobs.remove(id)
+                        mutableVideo.update { it - id }
+                    }
+                }
+            }
+            pending
         }
+        job.start()
     }
 
     internal fun save(f: Still) {

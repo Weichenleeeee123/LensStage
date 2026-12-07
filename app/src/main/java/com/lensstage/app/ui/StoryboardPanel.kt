@@ -376,9 +376,12 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                         .onFailure { notice = "表演词保存失败" }
                 }
                 if (path != null) {
-                    Control(if (job?.active == true) "视频生成中…" else "重新生成视频",
-                        enabled = job?.active != true && !waitingForStills, fontSize = 14.sp) {
-                        FilmProduction.generateVideo(ctx.applicationContext, frame, state.props)
+                    if (job?.active == true) VideoGenerationStatus(frame.id, job.message)
+                    else {
+                        job?.let { StatusPill(it.message) }
+                        Control("重新生成视频", enabled = !waitingForStills, fontSize = 14.sp) {
+                            FilmProduction.generateVideo(ctx.applicationContext, frame, state.props)
+                        }
                     }
                 }
             }
@@ -401,7 +404,7 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                     Column(Modifier.glassPanel(14.dp).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         when {
-                            job?.active == true -> StatusPill(job.message, pulsing = true)
+                            job?.active == true -> VideoGenerationStatus(frame.id, job.message)
                             waitingForStills -> StatusPill("正在准备剧照…", pulsing = true)
                             else -> {
                                 Control("生成动态分镜", chosen = true,
@@ -463,6 +466,14 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                 exportFrame = frame
             }
         }
+    }
+}
+
+@Composable
+private fun VideoGenerationStatus(id: String, message: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        StatusPill(message, pulsing = true)
+        Control("取消", fontSize = 14.sp, tier = ControlTier.GHOST) { FilmProduction.cancelVideo(id) }
     }
 }
 

@@ -508,8 +508,16 @@ private fun PropSliders(prop: Prop, props: List<Prop>) {
             Gel.WARM.kelvin.toFloat(), Gel.COOL.kelvin.toFloat(), 100f) { next, gesture ->
             store.edit(prop.id, gesture) { it.copy(lamp = it.lamp?.copy(temperature = next.toInt())) }
         }
-        Control(if (positionOpen) "灯位与角度 ▴" else "灯位与角度 ▾", chosen = positionOpen,
-            fontSize = 15.sp, tier = ControlTier.GHOST) { positionOpen = !positionOpen }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Control(if (positionOpen) "灯位与角度 ▴" else "灯位与角度 ▾", chosen = positionOpen,
+                fontSize = 15.sp, tier = ControlTier.GHOST) { positionOpen = !positionOpen }
+            Text("光束", color = GlassMuted, fontSize = 15.sp)
+            for ((label, beam) in listOf("柔" to LampBeam.SOFT, "标" to LampBeam.STANDARD, "硬" to LampBeam.HARD)) {
+                Control(label, chosen = lamp.beam == beam, fontSize = 15.sp, tier = ControlTier.GHOST) {
+                    store.edit(prop.id) { it.copy(lamp = it.lamp?.copy(beam = beam)) }
+                }
+            }
+        }
         if (positionOpen) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SpatialSlider("俯仰", "${prop.rotation.x.toInt()}°", prop.rotation.x, -80f, 0f, 1f, modifier = Modifier.weight(1f), compact = true) { next, gesture ->
@@ -906,7 +914,7 @@ private fun StudioDrawer(
                             preset = null
                         }
                     }
-                    Text("时长 · 录运镜 / A→B", color = GlassMuted, fontSize = 14.sp, modifier = Modifier.padding(start = 5.dp))
+                    Text("采样 · 录运镜 / A→B", color = GlassMuted, fontSize = 14.sp, modifier = Modifier.padding(start = 5.dp))
                     for (seconds in listOf(3, 5)) {
                         Control("${seconds}s", chosen = duration == seconds, enabled = editable, fontSize = 14.sp,
                             horizontalPadding = 6.dp) { store.setMotionDuration(seconds) }

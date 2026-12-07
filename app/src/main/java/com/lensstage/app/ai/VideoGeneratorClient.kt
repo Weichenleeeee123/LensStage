@@ -8,6 +8,7 @@ import com.lensstage.app.domain.videoPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -46,10 +47,13 @@ internal class VideoGeneratorClient(
                 val last = frame.motion?.let { readFrameBytes(ctx, it.endImage, it.endGuide) }
                 val prompts = frame.videoPrompts(props)
                 val bytes = if (useVertex) {
-                    vertex.video(settings.vertex, prompts.second, first, last, pollIntervalMs, settings.activeVertexProxy, onProgress)
+                    val durationSeconds = if (frame.motion != null && frame.motion.analysis.durationSeconds <= 3.6f) 4 else 6
+                    vertex.video(settings.vertex, prompts.second, first, last, pollIntervalMs, settings.activeVertexProxy,
+                        durationSeconds = durationSeconds, onProgress = onProgress)
                 } else {
                     seedance(settings, "${prompts.first} ${prompts.second}", first, last, onProgress)
                 }
+                ensureActive()
                 require(bytes.isNotEmpty())
                 val dir = frame.guide.parentFile ?: File(ctx.filesDir, "storyboard").also { it.mkdirs() }
                 val name = "video-${frame.id}.${UUID.randomUUID()}"
@@ -58,7 +62,7 @@ internal class VideoGeneratorClient(
                 temp.writeBytes(bytes)
                 check(temp.renameTo(dest))
                 Log.i("LensStageVideo", "Generated shot=${frame.number} bytes=${bytes.size}")
-                val source = if (useVertex) "Vertex AI · Veo 6s 真视频" else "Seedance 5s 真视频"
+                val source = if (useVertex) "Vertex AI · Veo 真视频" else "Seedance 5s 真视频"
                 VideoResult(dest.absolutePath, source)
             }
             if (result != null) return@withContext result

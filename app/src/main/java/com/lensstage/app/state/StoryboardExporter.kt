@@ -1,10 +1,13 @@
 package com.lensstage.app.state
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Log
 import com.lensstage.app.domain.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -261,25 +264,20 @@ object StoryboardExporter {
     ): ExportResult {
         check(dir.isDirectory || dir.mkdirs())
         val files = mutableListOf<String>()
-        if (frame.guide.isFile) {
-            frame.guide.copyTo(File(dir, "first_frame_guide.png"), overwrite = true)
-            files.add("first_frame_guide.png")
-        }
-        readImageBytes(frame.image, readAsset)?.let { bytes ->
-            val name = "first_frame_still.${detectExtension(bytes)}"
-            File(dir, name).writeBytes(bytes)
+        fun writeFrame(name: String, bytes: ByteArray) {
+            val content = if (frame.aspectScope) cropScopeImageIfPossible(bytes, name.endsWith(".png")) else bytes
+            File(dir, name).writeBytes(content)
             files.add(name)
+        }
+        if (frame.guide.isFile) writeFrame("first_frame_guide.png", frame.guide.readBytes())
+        readImageBytes(frame.image, readAsset)?.let { bytes ->
+            writeFrame("first_frame_still.${detectExtension(bytes)}", bytes)
         }
 
         frame.motion?.let { m ->
-            if (m.endGuide.isFile) {
-                m.endGuide.copyTo(File(dir, "last_frame_guide.png"), overwrite = true)
-                files.add("last_frame_guide.png")
-            }
+            if (m.endGuide.isFile) writeFrame("last_frame_guide.png", m.endGuide.readBytes())
             readImageBytes(m.endImage, readAsset)?.let { bytes ->
-                val name = "last_frame_still.${detectExtension(bytes)}"
-                File(dir, name).writeBytes(bytes)
-                files.add(name)
+                writeFrame("last_frame_still.${detectExtension(bytes)}", bytes)
             }
         }
 
@@ -306,6 +304,27 @@ object StoryboardExporter {
             promptText = promptText,
             displayPath = dir.absolutePath
         )
+    }
+
+    private fun cropScopeImageIfPossible(bytes: ByteArray, isPng: Boolean): ByteArray {
+        try {
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
+            try {
+                val crop = scopeCropBounds(bitmap.width, bitmap.height) ?: return bytes
+                val cropped = Bitmap.createBitmap(bitmap, 0, crop.top, bitmap.width, crop.height)
+                try {
+                    val output = ByteArrayOutputStream()
+                    val format = if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                    return if (cropped.compress(format, 92, output)) output.toByteArray() else bytes
+                } finally {
+                    if (cropped !== bitmap) cropped.recycle()
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        } catch (_: Throwable) {
+            return bytes
+        }
     }
 
     private fun exportDirectory(ctx: Context): File = ctx.getExternalFilesDir("exports") ?: File(ctx.filesDir, "exports")

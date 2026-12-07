@@ -96,6 +96,14 @@ class GatewayTest(unittest.TestCase):
         token.get()
         self.assertEqual(2, self.upstream.reads)
 
+    def test_video_duration_preserves_supported_client_value(self):
+        video = {"instances": [{"image": {}, "lastFrame": {}, "prompt": "pull back"}],
+                 "parameters": {"durationSeconds": 4}}
+        self.assertEqual(200, self.request("/v1/video", video, KEY)[0])
+        self.assertEqual(4, self.upstream.requests[-1][1]["parameters"]["durationSeconds"])
+        video["parameters"]["durationSeconds"] = 3
+        self.assertEqual(400, self.request("/v1/video", video, KEY)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,15 @@ fun scopeBarHeight(screenWidth: Float, screenHeight: Float, scopeAspect: Float =
 
 internal fun scopeBarPixels(width: Int, height: Int) = scopeBarHeight(width.toFloat(), height.toFloat()).roundToInt()
 
+data class ScopeCrop(val top: Int, val height: Int)
+
+fun scopeCropBounds(width: Int, height: Int): ScopeCrop? {
+    if (width <= 0 || height <= 0 || width.toFloat() / height >= 2.2f) return null
+    val bar = scopeBarPixels(width, height)
+    val croppedHeight = height - 2 * bar
+    return if (bar > 0 && croppedHeight > 0) ScopeCrop(bar, croppedHeight) else null
+}
+
 private const val MR_CAMERA_HEIGHT_SCALE = .65f
 private const val MR_CAMERA_DEPTH_SCALE = .37f
 

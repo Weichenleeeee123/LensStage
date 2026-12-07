@@ -105,7 +105,11 @@ class Gateway:
             if not all(name in instances[0] for name in ("prompt", "image")):
                 raise ValueError("Expected a prompt and first frame")
             frames = {k: v for k, v in instances[0].items() if k in ("prompt", "image", "lastFrame")}
-            return {"instances": [frames], "parameters": VIDEO_SETTINGS}
+            parameters = body.get("parameters")
+            duration = parameters.get("durationSeconds", 6) if isinstance(parameters, dict) else 6
+            if type(duration) is not int or duration not in (4, 6, 8):
+                raise ValueError("Expected a Veo duration of 4, 6, or 8 seconds")
+            return {"instances": [frames], "parameters": {**VIDEO_SETTINGS, "durationSeconds": duration}}
         name = body.get("operationName")
         if not isinstance(name, str) or not self.video_operation.fullmatch(name):
             raise ValueError("Invalid operation name")
