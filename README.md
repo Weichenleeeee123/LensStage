@@ -16,9 +16,9 @@
 
 《造景台》围绕 PICO OS 6 的 `Stage` 混合现实空间从第一性原理重构了「造景 → 走位 → 拍摄」链路：
 
-1. **黑白极简导演台与干净冷启动（M10 + Monochrome Minimalist）**
+1. **黑白极简导演台与干净冷启动**
    - 借鉴 Leica / ARRI 监视器的曜石黑磨砂玻璃、纯白硬朗边框与仅留给快门/录制的电影红（`#E53935`），让界面退居幕后、把色彩还给 3D 片场。
-   - 冷启动仅保留带有程序化质感地板的干净 `14m × 12m` 空台与一盏棚顶补光；左侧默认呈现「AI 造景」双页（语音/文字输入 + 3 张实绘灵感卡片 + 折叠的「进阶选项」），右侧分镜墙仅在拍下本轮第一张实景镜头后自然展开。
+   - 主操作、次级操作、幽灵按钮和危险操作使用四级样式。首次进入 MR 时，空台、语音与文字输入、三张灵感卡片及折叠的「定妆/画风」在首屏可见。定妆照与自定义画风可随草稿自动保存。
 2. **两阶段 AI 全景造景 + 沙盒 Code-to-Mesh + 分层建造动画（M7 / M8）**
    - **Stage 1（空间骨架规划）**：AI 规划 `14m × 12m` 空间骨架（`courtyard` 庭院 / `street` 街巷 / `terrace` 露台 / `interior` 室内 / `plaza` 柱廊）、演员走位、灯光布局与推荐机位，并自动运行视线遮挡检查（`ensureClearCameraSightline`）。
    - **Stage 2（沙盒 Code-to-Mesh）**：建筑主体在沙盒 Kotlin `CodeCadEngine` 中编译生成，支持 `grounded` / `stack` / `floating` 锚点规则与 7 种复合建筑图元，通过 3D AABB 连通性校验（`MeshIntegrityValidator`）与最多 2 轮 LLM 自修复，杜绝漂浮碎片。
@@ -26,10 +26,13 @@
 3. **1.05 秒无黑场 MR ↔ VR 透视潜入（M9.5）**
    - 依托 `StageStyle.Mixed` 原生视频透视、透明混合（`BlendingMode.TRANSPARENT`）的 360° 全景天空球，以及 ECS 世界坐标跨容器交接。
    - 点击「步入片场」后，桌面沙盘以当前真实桌面位姿为锚点按 `withFrameNanos` 指数放大到 1:1（约 `1.05s`），真实房间透视随着天幕透明度平滑溶解，末端再淡出取景监视器；回程先收起监视器，再沿同一曲线缩回桌面，全程零黑屏切场。
-4. **物理级取景器、1.00 px Plan B 白模与 AI 分镜输出（M1–M4 / M9）**
-   - 悬浮电影监视器支持 `24 mm / 50 mm / 85 mm` 定焦切换与 `16:9 / 2.39:1 SCOPE` 变形宽银幕画幅遮罩。
+4. **MR 沙盘调度与 VR 实景取景**
+   - 在 MR 拖动 `cam-mini` 相机，打开实时取景小窗，或从半透明镜头针回到旧机位。180° 动作轴提示协助检查越轴，演员可原地切换八种姿态并命名。灯具支持预设、瞄准、亮度、色温、俯仰、朝向、高度和柔／标／硬三种光束。
+   - 在 VR 使用头显和控制器 6DoF 跟踪及摇杆移动，使用「🎙 调度」、所选道具的 HUD 和「↶」撤销就地调整。监视器支持 `24 / 35 / 50 / 85 mm`、荷兰式倾斜和 `16:9 / 2.39:1`。可录制 3 秒或 5 秒的 10 Hz 运镜，或用 A→B 关键帧编排镜头。
    - **Plan B 光学对齐管线**：离线 OpenGL ES 3.0 Pbuffer（`1024×576`）在 24/50/85 mm 下与原生监视器轮廓距离中位数均为 **1.00 px**（约 `45–96 ms`），为下游生图/生视频提供精准构图底图。
-   - 支持 **6DoF 10Hz 运镜轨迹录制与翻译**、**一句话增量改景**（本地即时响应 + 联机 `scene_patch`）、**VR/MR 直接抓握拖拽与双指缩放旋转**，以及分镜墙的 **白模 ↔ 剧照对拉滑块**、**5 秒视频内嵌播放** 和 **6 文件制片包导出**（可直接对接即梦 / 可灵等创作流）。
+5. **单窗口分镜台与交付**
+   - 在胶片条中调整镜头顺序、设定连续性基准、对拉白模和 AI 剧照、填写单镜表演词并生成动态分镜。视频生成可取消，成片在 VR 中通过 `TextureView` 播放，整组镜头可用「▶ 预演」查看粗剪。
+   - 单镜与整场 ZIP 从同一入口导出，可用同一局域网内的设备扫码取包。宽银幕剧照与白模以原生 `2.39:1` 左右的像素尺寸交付。重新打开已保存场次会恢复该场的分镜，未保存的工作会自动从草稿恢复。在线凭证使用 Android Keystore 加密保存在本机。
 
 ---
 
@@ -47,7 +50,7 @@
 
 ## 里程碑验收与实测指标
 
-所有功能均在 Windows 11 桌面端 `Pico_Emulator_6_3`（PICO OS 6.3.0 / PICO Spatial SDK 6.3.4 / OpenGL ES 3.2 via ANGLE-Vulkan）完成实测，完整报告与原始截图/录屏留档于 `docs/probes/`：
+Waves 1–6 使用 Windows 上的 PICO Emulator 6.3（PICO OS 6.3.0，PICO Spatial SDK 6.3.4）验证。早期里程碑报告和截图保存在 `docs/probes/`。
 
 - **M8 两阶段导演与空间建造**：[验收报告](docs/probes/m8/README.md)（含真实 DeepSeek API 整景生成实录与自下而上建造抽帧）
 - **M9 片场 PBR 材质与增量改景**：[验收报告](docs/probes/m9/README.md)（3 套 512×512 程序化地面贴图 + 360° 全景天空 + 24/50/85 mm 1.00 px 对齐基线）
@@ -56,10 +59,15 @@
 
 | 测试与对齐项目 | 实测结果 |
 | --- | --- |
-| JVM 单元测试（`testDebugUnitTest`） | **83 / 83** 通过（零失败、零跳过） |
-| 模拟器真机集成测试（`connectedDebugAndroidTest`） | **12 / 12** 通过（含 EGL/GLES Pbuffer 白模真机落盘测试） |
+| Wave 6 JVM 单元测试（`testDebugUnitTest`） | **145 / 145** 通过，0 失败、0 错误、0 跳过 |
+| Wave 6 构建 | Debug APK、Release APK 和 `compileDebugAndroidTestKotlin` 通过 |
+| Wave 6 PICO Emulator 6.3.0 仪器测试（`AndroidJUnitRunner`） | **14 / 14** 通过，含 EGL/GLES Pbuffer 白模落盘测试 |
 | Plan B 白模轮廓对齐中位数（24 / 50 / 85 mm） | **1.00 px / 1.00 px / 1.00 px** |
 | Plan B 单帧离屏渲染耗时 | **~48.7–96.1 ms**（`1024×576` RGBA PNG） |
+
+Wave 6 在 PICO Emulator 6.3.0 上实测 DeepSeek 联机布景，使用 35 mm 和 2.39:1 拍摄两张 Vertex AI Gemini 剧照，第二张引用第一张作为连续性基准。Veo 按单镜表演词生成 `1280×720`、6 秒 MP4，在 VR 分镜台内播放，第二镜任务可单独取消。整场 ZIP 内两镜的白模均为 `1024×428`，剧照均为 `1344×562`。强制停止应用后恢复了未手动保存的灯光修改，加载场次时恢复了该场两张分镜。
+
+短运镜可向 Veo 请求 4 秒输出。本次联机使用的已部署代理沿用 6 秒设置，4 秒参数已通过仓库内代理测试。
 
 ---
 
@@ -67,11 +75,12 @@
 
 本应用在未配置任何在线大模型 / 生图 / 生视频 Key 时，**所有核心空间能力均可零网络离线完整体验**：
 
-1. **冷启动 & 一键布景**：首次启动进入 MR 桌面空台。在「AI 造景」选一张灵感片场卡片即可搭景；「定制道具 → 螺旋楼梯 / 月洞门」可体验 Code-to-Mesh 编译。如需查看或编辑源码，先在「设置」启用「开发者源码编辑」。
-2. **微调与增量改景**：「布景微调」可增删道具、调灯；有布景时，AI 默认「微调当前片场」，输入 `把灯调暗` 等指令可增量修改。整场替换需选择「新建片场」或确认「新建并替换」；「↶ / ↷」支持 20 步撤销与重做。
-3. **1.05s 透视入景与拍分镜**：点击沙盘下方或导演台右上角的「步入片场」，沙盘将在约 1.05 秒内无缝放大为 1:1 实景片场；切换 `24 / 50 / 85 mm` 焦段与 `16:9 / 2.39:1` 画幅并点击红色快门按钮，即刻在当前真实机位渲染 `1024×576` Plan B 光学对齐白模并自动弹出右侧分镜墙，支持对拉预览、录制 6DoF 运镜轨迹与本地制片包导出。
-4. **场次与定妆**：在「场次」保存、加载和切换布景，恢复「历史分镜」，或选一张已生成的剧照作为连续性锚点。「移除」只从场次列表隐藏，不删除文件。在「定妆与风格参考」上传定妆照或切换内置定妆卡，风格词输入后点「应用」。
-5. **在线能力（可选）**：「设置」可录入 **DeepSeek** 与 **火山方舟 Ark / Google Vertex AI** 凭证，凭证使用 Android Keystore 加密后保存在本机。在线生成会同时发送构图白模、定妆照和（如有）连续性参考；运镜尾帧以已生成的首帧为参考。
+1. 在 MR 左侧「AI 造景」直接点一张灵感片场卡片。展开「定妆/画风 ▾」可换内置定妆、上传参考照或输入画风后点「应用」。
+2. 在「布景微调」选择演员换姿、命名或移动，选择灯具可调五项参数、设光束和瞄准目标。打开「取景小窗」检查构图，或输入 `把灯调暗` 微调当前片场。
+3. 点「步入片场 →」进入 1:1 VR 片场。选 `35 mm` 和 `2.39`，点「拍剧照」。展开「工具 ▾」可设置荷兰式倾斜、录制 3 秒／5 秒采样，或分两次记录 A→B。
+4. 在分镜台的胶片条选镜头，切换「对比」，然后用「⋯」设基准、填表演词或调顺序。在「视频」中生成与取消任务，用「▶ 预演」看粗剪，从「↗ 导出」选择单镜或整场 ZIP，或扫码取包。
+5. 回到 MR，打开顶部的「场次」菜单（已有布景时显示场名和道具数），可保存或加载场次。已归档镜头仍可从「历史分镜」查看。退出后重新打开会自动恢复当前草稿。
+6. 联机演示可在「设置」配置 DeepSeek 和火山方舟 Ark 或 Google Vertex AI。剧照生成使用构图白模、定妆照与可选的连续性基准，运镜尾帧可沿用已生成的首帧作为参考。
 
 ---
 
@@ -79,11 +88,13 @@
 
 - **SDK 与环境**：Kotlin + Jetpack Compose for Spatial · PICO Spatial SDK `6.3.4` · Android SDK `35`（`minSdk 35`, `arm64-v8a`）
 - **核心模块**：
-  - `app/src/main/java/com/lensstage/app/spatial/` — ECS 空间舞台、MR↔VR 过渡时间轴、透明天幕与程序化 PBR 材质、VR/MR 空间直操
-  - `app/src/main/java/com/lensstage/app/director/` — 两阶段导演规划、五套参数化空间骨架、视线防遮挡、增量 Patch 与 Code-to-Mesh 引擎
-  - `app/src/main/java/com/lensstage/app/gl/` — OpenGL ES 3.0 Pbuffer Plan B 离屏光学对齐渲染管线
-  - `app/src/main/java/com/lensstage/app/network/` — DeepSeek / Volcengine Ark / Google Vertex AI & Proxy 多后端适配与离线回退
-  - `app/src/main/java/com/lensstage/app/ui/` — 黑白极简双页导演台、电影取景监视器与分镜墙
+  - [`domain/`](app/src/main/java/com/lensstage/app/domain/) — 布景数据、沙盒 Code-to-Mesh、光学、动作轴与运镜
+  - [`state/`](app/src/main/java/com/lensstage/app/state/) — 场次与草稿、撤销与重做、分镜制作和 ZIP 导出
+  - [`ai/`](app/src/main/java/com/lensstage/app/ai/) — DeepSeek 导演规划、增量改景、Ark、Vertex AI 与离线回退
+  - [`render/`](app/src/main/java/com/lensstage/app/render/) — 镜头构图与离屏 OpenGL ES 白模渲染
+  - [`platform/`](app/src/main/java/com/lensstage/app/platform/) — PICO 空间应用生命周期与输入
+  - [`content/`](app/src/main/java/com/lensstage/app/content/) — ECS 舞台、MR↔VR 过渡与空间交互
+  - [`ui/`](app/src/main/java/com/lensstage/app/ui/) — Compose 导演台、VR 控制与分镜工作台
 
 ### 本地构建与测试
 
@@ -91,8 +102,8 @@
 # 如需在 debug 包预置本地调试 Key，可先复制环境变量模板（.env 已被 .gitignore 忽略）
 cp .env.example .env
 
-# 运行全部 JVM 单测并构建 Debug / Release APK
-./gradlew testDebugUnitTest assembleDebug assembleRelease
+# 运行 JVM 单测、构建两个 APK 并编译 Android 仪器测试
+./gradlew testDebugUnitTest assembleDebug assembleRelease compileDebugAndroidTestKotlin
 ```
 
 ---
