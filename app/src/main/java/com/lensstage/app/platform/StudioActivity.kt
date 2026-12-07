@@ -101,6 +101,7 @@ class StudioActivity : SpatialStubActivity() {
         StudioKeys.handle(event) || super.dispatchGenericMotionEvent(event)
     override fun onPause() {
         StudioKeys.clear()
+        LensStageStore.flushDraft()
         super.onPause()
     }
 }

@@ -18,14 +18,32 @@ internal class SceneProjectStore(filesDir: File) {
         .mapNotNull { file ->
             runCatching {
                 val doc = JSONObject(file.readText())
-                doc.takeUnless { it.optBoolean("trashed") }?.let(::info)?.takeIf { it.projectId == file.nameWithoutExtension }
+                doc.takeUnless { it.optBoolean("trashed") || it.optBoolean("draft") }
+                    ?.let(::info)?.takeIf { it.projectId == file.nameWithoutExtension }
             }.getOrNull()
         }.sortedByDescending(SceneProjectInfo::updatedAtMs)
 
     fun save(state: SetState, name: String): SceneProjectInfo {
         val id = state.currentProjectId ?: UUID.randomUUID().toString()
         val summary = SceneProjectInfo(id, name.trim().ifBlank { "未命名场次" }, System.currentTimeMillis())
-        val doc = JSONObject().put("projectId", id).put("name", summary.name).put("updatedAtMs", summary.updatedAtMs)
+        write(id, encodeScene(state).put("projectId", id).put("name", summary.name).put("updatedAtMs", summary.updatedAtMs))
+        return summary
+    }
+
+    fun saveDraft(state: SetState) = write("draft", encodeScene(state)
+        .put("draft", true).put("currentProjectId", state.currentProjectId).put("updatedAtMs", System.currentTimeMillis()))
+
+    fun loadDraft(newerThanMs: Long = Long.MIN_VALUE): SetState? = runCatching {
+        val doc = JSONObject(projectFile("draft").readText())
+        if (!doc.optBoolean("draft") || doc.optBoolean("cleared") || doc.getLong("updatedAtMs") <= newerThanMs) null
+        else decodeScene(doc, doc.textOrNull("currentProjectId"))
+    }.getOrNull()
+
+    fun clearDraft() {
+        if (projectFile("draft").isFile) write("draft", JSONObject().put("draft", true).put("cleared", true))
+    }
+
+    private fun encodeScene(state: SetState) = JSONObject()
             .put("style", state.style.name).put("script", state.script).put("customStylePrompt", state.customStylePrompt)
             .put("castImagePath", state.castImagePath).put("anchorShotId", state.anchorShotId)
             .put("builtInCastStyle", state.builtInCastStyle?.name)
@@ -33,16 +51,16 @@ internal class SceneProjectStore(filesDir: File) {
                 .put("pitch", state.camera.pitch).put("roll", state.camera.roll))
             .put("focal", state.focal).put("aspectScope", state.aspectScope).put("fullSet", state.fullSet)
             .put("selected", state.selected).put("props", JSONArray(state.props.map(::encodeProp)))
-        write(id, doc)
-        return summary
-    }
-
     fun load(id: String): SetState? {
         val file = projectFile(id)
         if (!file.isFile) return null
         val doc = JSONObject(file.readText())
+        if (doc.optBoolean("trashed") || doc.optBoolean("draft")) return null
         require(info(doc).projectId == id)
-        if (doc.optBoolean("trashed")) return null
+        return decodeScene(doc, id)
+    }
+
+    private fun decodeScene(doc: JSONObject, id: String?): SetState {
         val camera = doc.getJSONObject("camera")
         val props = doc.getJSONArray("props")
         return SetState(

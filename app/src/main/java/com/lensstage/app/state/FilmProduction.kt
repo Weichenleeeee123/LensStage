@@ -51,8 +51,8 @@ internal object FilmProduction {
                 val frame=Still(id,number,snap.focal,snap.style,snap.script,
                     snap.camera,snap.exposurePrompt(anchor),
                     guide.file,guide.millis,aspectScope=snap.aspectScope,
-                    castImagePath = snap.castImagePath, anchorImagePath = anchor)
-                LensStageStore.publish(frame)
+                    castImagePath = snap.castImagePath, anchorImagePath = anchor, projectId = snap.currentProjectId)
+                LensStageStore.publishExposure(frame, snap.sceneRevision)
                 pending = frame
                 onGuide("${guide.millis.toInt()} ms")
                 val completed=ImageGeneratorClient().generate(ctx,settings,frame,snap.castImagePath,anchor,snap.builtInCastStyle)
@@ -99,9 +99,10 @@ internal object FilmProduction {
             motion = clip,
             aspectScope = startSnap.aspectScope,
             castImagePath = startSnap.castImagePath,
-            anchorImagePath = anchor
+            anchorImagePath = anchor,
+            projectId = startSnap.currentProjectId,
         )
-        LensStageStore.publish(pending)
+        LensStageStore.publishExposure(pending, startSnap.sceneRevision)
         onReady("${analysis.summaryZh} (${samples.size}帧)")
         Log.i(
             "LensStageMotion",
@@ -244,7 +245,7 @@ internal object FilmProduction {
             .put("yaw",f.camera.yaw).put("pitch",f.camera.pitch).put("roll",f.camera.roll).put("aspectScope",f.aspectScope)
             .put("videoPath", f.videoPath).put("videoSource", f.videoSource)
             .put("starred", f.starred).put("actionPrompt", f.actionPrompt)
-            .put("castImagePath", f.castImagePath).put("anchorImagePath", f.anchorImagePath)
+            .put("castImagePath", f.castImagePath).put("anchorImagePath", f.anchorImagePath).put("projectId", f.projectId)
         f.motion?.let { m ->
             val a = m.analysis
             val ep = m.endCamera.position
@@ -402,7 +403,7 @@ internal object FilmProduction {
             Style.valueOf(d.getString("style")), d.getString("script"), c, d.getString("prompt"),
             guide, d.getDouble("millis"), still, source, motion, d.optBoolean("aspectScope"), vp, vs,
             d.optBoolean("starred"), d.textOrNull("actionPrompt").orEmpty(),
-            d.textOrNull("castImagePath"), d.textOrNull("anchorImagePath"))
+            d.textOrNull("castImagePath"), d.textOrNull("anchorImagePath"), d.textOrNull("projectId"))
     }
 
     private fun JSONObject.textOrNull(key: String): String? =
