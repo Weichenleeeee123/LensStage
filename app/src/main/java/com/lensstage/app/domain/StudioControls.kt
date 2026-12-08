@@ -55,7 +55,8 @@ data class VoiceUiState(
     val status: VoiceStatus = VoiceStatus.IDLE,
     val partialText: String = "",
     val finalText: String = "",
-    val message: String = ""
+    val message: String = "",
+    val audioLevel: Float = 0f,
 )
 
 /** Pure Kotlin state machine driving speech-recognition states & graceful fallback messages. */
@@ -111,19 +112,20 @@ class VoiceStateMachine(initial: VoiceUiState = VoiceUiState()) {
         return state
     }
 
-    fun onListeningProgress(message: String): VoiceUiState {
-        state = state.copy(status = VoiceStatus.LISTENING, message = message)
+    fun onListeningProgress(message: String, audioLevel: Float = 0f): VoiceUiState {
+        state = state.copy(status = VoiceStatus.LISTENING, message = message,
+            audioLevel = if (audioLevel.isNaN()) 0f else audioLevel.coerceIn(0f, 1f))
         return state
     }
 
     fun onProcessing(message: String = "正在转写语音…"): VoiceUiState {
-        state = state.copy(status = VoiceStatus.PROCESSING, message = message)
+        state = state.copy(status = VoiceStatus.PROCESSING, message = message, audioLevel = 0f)
         return state
     }
 
     fun onStopRequested(): VoiceUiState {
         state = if (state.partialText.isNotBlank()) {
-            state.copy(status = VoiceStatus.PROCESSING, message = "正在完成转写…")
+            state.copy(status = VoiceStatus.PROCESSING, message = "正在完成转写…", audioLevel = 0f)
         } else {
             VoiceUiState(status = VoiceStatus.IDLE)
         }

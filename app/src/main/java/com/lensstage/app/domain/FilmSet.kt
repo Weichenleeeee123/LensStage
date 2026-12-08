@@ -248,13 +248,14 @@ internal fun Prop.aimedLight(target: V3): Prop {
     return copy(rotation = rotation.copy(x = SliderMath.clampPitch(aim.pitch), y = SliderMath.normalizeYaw(aim.yaw)))
 }
 
-enum class Shot(val label: String) { DOLLY("推近"), TRUCK("横移"), CRANE("升摇"), ORBIT("环绕") }
+enum class Shot(val label: String) { DOLLY("推近"), TRUCK("横移"), CRANE("升摇"), ORBIT("环绕"), PAN("摇镜") }
 
 fun shotPose(shot: Shot, start: Camera, t: Float): Camera {
     val u = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
     return when (shot) {
         Shot.DOLLY -> start.translate(0f,0f,1.15f*u)
         Shot.TRUCK -> start.translate(1.45f*u,0f,0f)
+        Shot.PAN -> start.copy(yaw = start.yaw + 32f * u)
         Shot.CRANE -> start.translate(0f,.82f*u,.28f*u).copy(pitch = start.pitch - 10f*u)
         Shot.ORBIT -> {
             val angle = radians(32f*u)

@@ -37,7 +37,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /**
  * Hybrid voice input controller: uses Android [SpeechRecognizer] when the system ROM provides a
@@ -178,15 +177,14 @@ internal class VoiceInputController(
         if (cloudJob?.isActive == true) return
         val recorder = PcmAudioRecorder()
         activeRecorder = recorder
-        mutableState.value = machine.onListeningProgress("正在聆听 0.0s（点击停止）")
+        val listening = "正在聆听 · 说完自动识别"
+        mutableState.value = machine.onListeningProgress(listening)
         cloudJob = scope.launch {
             try {
-                val wav = recorder.record { elapsedSec, _ ->
+                val wav = recorder.record { _, level ->
                     mainHandler.post {
                         if (machine.state.status == VoiceStatus.LISTENING) {
-                            mutableState.value = machine.onListeningProgress(
-                                String.format(Locale.ROOT, "正在聆听 %.1fs（点击停止）", elapsedSec)
-                            )
+                            mutableState.value = machine.onListeningProgress(listening, level)
                         }
                     }
                 }
@@ -210,6 +208,7 @@ internal class VoiceInputController(
                 mutableState.value = machine.onErrorMessage("麦克风不可用，请点击输入框使用键盘语音")
             } finally {
                 activeRecorder = null
+                LensStageStore.refreshTrialQuotaAsync()
             }
         }
     }
@@ -220,7 +219,11 @@ internal class VoiceInputController(
         }
 
         override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onRmsChanged(rmsdB: Float) {
+            if (machine.state.status == VoiceStatus.LISTENING) {
+                mutableState.value = machine.onListeningProgress(machine.state.message, (rmsdB + 2f) / 12f)
+            }
+        }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() {
             mutableState.value = machine.onStopRequested()

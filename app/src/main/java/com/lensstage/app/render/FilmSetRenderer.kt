@@ -96,8 +96,10 @@ internal class FilmSetRenderer(
     private var frustumEdges: List<Pair<Int, Entity>> = emptyList()
     private var appliedFrustumFocal = -1
     private val shotPins = mutableMapOf<String, ShotPin>()
+    private val motionPaths = mutableMapOf<String, MotionPath>()
     private val shotPinMaterial by lazy { guideMaterial(Color4(.65f, .83f, .93f, .52f)) }
     private val shotHighlightMaterial by lazy { guideMaterial(Color4(1f, .74f, .35f, .92f)) }
+    private val motionPathMaterial by lazy { guideMaterial(Color4(.38f, .86f, 1f, .34f)) }
     private var actionAxisStrip: Entity? = null
 
     private var previous: SetState? = null
@@ -128,6 +130,9 @@ internal class FilmSetRenderer(
     )
 
     private data class ShotPin(val root: Entity, val highlight: Entity)
+    private data class MotionPath(
+        val root: Entity, val segments: List<Entity>, val samples: List<MotionSample>, var highlighted: Boolean,
+    )
 
     fun attachMonitor(entity: Entity) {
         val state = LensStageStore.state.value
@@ -709,7 +714,8 @@ internal class FilmSetRenderer(
             old.viewfinderVisible == state.viewfinderVisible && old.style == state.style &&
             old.mrPipVisible == state.mrPipVisible && old.space == state.space &&
             (studio || old.board === state.board && old.anchorShotId == state.anchorShotId &&
-                old.recalledShotId == state.recalledShotId && old.axisGuideVisible == state.axisGuideVisible) &&
+                old.recalledShotId == state.recalledShotId && old.axisGuideVisible == state.axisGuideVisible &&
+                old.activeMotionPlayback?.shotId == state.activeMotionPlayback?.shotId) &&
             old.fullSet == state.fullSet && old.selected == state.selected &&
             old.construction == state.construction && old.adjustment == state.adjustment
         ) return
@@ -743,6 +749,9 @@ internal class FilmSetRenderer(
         if (!studio) {
             if (old == null || old.board !== state.board || old.anchorShotId != state.anchorShotId ||
                 old.recalledShotId != state.recalledShotId || old.hasScene != state.hasScene) syncShotPins(state)
+            if (old == null || old.board !== state.board || old.anchorShotId != state.anchorShotId ||
+                old.recalledShotId != state.recalledShotId || old.hasScene != state.hasScene ||
+                old.activeMotionPlayback?.shotId != state.activeMotionPlayback?.shotId) syncMotionPaths(state)
             if (old == null || old.props !== state.props || old.axisGuideVisible != state.axisGuideVisible) syncActionAxis(state)
         }
 
@@ -871,6 +880,37 @@ internal class FilmSetRenderer(
         strip.pose.setEulerAngles(EulerAngles(0f, direction.yawDeg, 0f))
         strip.pose.setScaleVector(Vector3(.035f, .008f, direction.length + .64f))
         strip.enabled = true
+    }
+
+    private fun syncMotionPaths(state: SetState) {
+        val tracks = if (state.hasScene) state.board.mapNotNull { shot ->
+            shot.motion?.samples?.takeIf { it.size >= 2 }?.let { shot.id to it }
+        }.toMap() else emptyMap()
+        for (id in motionPaths.keys - tracks.keys) motionPaths.remove(id)?.root?.destroy()
+        for ((id, samples) in tracks) {
+            val highlighted = id == state.activeMotionPlayback?.shotId || id == state.recalledShotId || id == state.anchorShotId
+            val material = if (highlighted) shotHighlightMaterial else motionPathMaterial
+            var path = motionPaths[id]
+            if (path == null || path.samples != samples) {
+                path?.root?.destroy()
+                val root = Entity().also { stageGuides.addChild(it) }
+                val points = samples.map { mrTableCameraPosition(it.camera.position) + V3(y = .27f) }
+                val segments = points.zipWithNext().mapNotNull { (from, to) ->
+                    val direction = frustumRayOrientation(to.x - from.x, to.y - from.y, to.z - from.z)
+                    if (direction.length < .001f) null else {
+                        guideBox(root, (from + to) * .5f, V3(.022f, .022f, direction.length + .008f), material).also {
+                            it.pose.setEulerAngles(EulerAngles(direction.pitchDeg, direction.yawDeg, 0f))
+                        }
+                    }
+                }.ifEmpty { listOf(guideBox(root, points.first(), V3(.038f, .038f, .038f), material)) }
+                path = MotionPath(root, segments, samples, highlighted)
+                motionPaths[id] = path
+            }
+            if (path.highlighted != highlighted) {
+                path.segments.forEach { it.components.set(ModelComponent(mesh(Solid.BOX), material)) }
+                path.highlighted = highlighted
+            }
+        }
     }
 
     private fun refreshLightScale(state: SetState, scale: Float) {
@@ -1259,6 +1299,7 @@ internal class FilmSetRenderer(
         if (liveTable === this) liveTable = null
         finder?.close()
         if (root.valid) root.destroy()
+        motionPaths.clear()
         propMeshes.values.flatten().forEach { if (it.valid) it.close() }
         propMeshes.clear()
         buildNodes.clear()

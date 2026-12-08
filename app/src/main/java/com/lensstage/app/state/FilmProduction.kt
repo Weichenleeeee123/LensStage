@@ -47,6 +47,16 @@ internal object FilmProduction {
         shotSeq.set(value)
     }
 
+    internal fun captureFrame(snap: SetState, guide: Guide, number: Int, motion: MotionClip? = null): Still {
+        val anchor = snap.continuityAnchorPath()
+        val endSource = if (snap.autoRenderStill) END_GUIDE_SOURCE else "白模草稿"
+        return Still(guide.file.nameWithoutExtension.removePrefix("guide-"), number, snap.focal, snap.style, snap.script,
+            snap.camera, snap.exposurePrompt(anchor), guide.file, guide.millis,
+            source = if (snap.autoRenderStill) "生成中" else DRAFT_SOURCE,
+            motion = motion?.copy(endSource = endSource), aspectScope = snap.aspectScope,
+            castImagePath = snap.castImagePath, anchorImagePath = anchor, projectId = snap.currentProjectId ?: snap.draftBoardId)
+    }
+
     fun expose(ctx: Context,snap: SetState,pressed: Long,onGuide: (String)->Unit) {
         val settings=LensStageStore.config
         val number = allocateShotNumber(LensStageStore.state.value.board)
@@ -56,19 +66,13 @@ internal object FilmProduction {
             var pending: Still? = null
             try {
                 val guide=Shutter.shoot(ctx,snap,pressed)
-                val id=guide.file.nameWithoutExtension.removePrefix("guide-")
-                val anchor = snap.continuityAnchorPath()
-                val frame=Still(id,number,snap.focal,snap.style,snap.script,
-                    snap.camera,snap.exposurePrompt(anchor),
-                    guide.file,guide.millis,aspectScope=snap.aspectScope,
-                    source = if (snap.autoRenderStill) "生成中" else DRAFT_SOURCE,
-                    castImagePath = snap.castImagePath, anchorImagePath = anchor,
-                    projectId = snap.currentProjectId ?: snap.draftBoardId)
+                val frame = captureFrame(snap, guide, number)
                 LensStageStore.publishExposure(frame, snap.sceneRevision)
                 pending = frame
                 onGuide("${guide.millis.toInt()} ms")
                 if (!snap.autoRenderStill) return@launch
-                val completed=ImageGeneratorClient().generate(ctx,settings,frame,snap.castImagePath,anchor,snap.builtInCastStyle)
+                val completed = ImageGeneratorClient().generate(ctx, settings, frame, frame.castImagePath,
+                    frame.anchorImagePath, snap.builtInCastStyle)
                 finishStills(ctx, completed)
                 Log.i("LensStageBoard","Ready shot=${frame.number} source=${completed.source}")
             } catch (e: CancellationException) { throw e }
@@ -96,27 +100,8 @@ internal object FilmProduction {
         val settings = LensStageStore.config
         val boardSnapshot = LensStageStore.state.value.board
         val number = allocateShotNumber(boardSnapshot)
-        val id = startGuide.file.nameWithoutExtension.removePrefix("guide-")
-        val anchor = startSnap.continuityAnchorPath()
-        val clip = MotionClip(samples, analysis, endSnap.camera, endGuide.file,
-            endSource = if (startSnap.autoRenderStill) END_GUIDE_SOURCE else "白模草稿")
-        val pending = Still(
-            id = id,
-            number = number,
-            focal = startSnap.focal,
-            style = startSnap.style,
-            script = startSnap.script,
-            camera = startSnap.camera,
-            prompt = startSnap.exposurePrompt(anchor),
-            guide = startGuide.file,
-            millis = startGuide.millis,
-            source = if (startSnap.autoRenderStill) "生成中" else DRAFT_SOURCE,
-            motion = clip,
-            aspectScope = startSnap.aspectScope,
-            castImagePath = startSnap.castImagePath,
-            anchorImagePath = anchor,
-            projectId = startSnap.currentProjectId ?: startSnap.draftBoardId,
-        )
+        val clip = MotionClip(samples, analysis, endSnap.camera, endGuide.file)
+        val pending = captureFrame(startSnap, startGuide, number, clip)
         LensStageStore.publishExposure(pending, startSnap.sceneRevision)
         onReady("${analysis.summaryZh} (${samples.size}帧)")
         if (!startSnap.autoRenderStill) return
@@ -126,7 +111,7 @@ internal object FilmProduction {
         )
         scope.launch {
             try {
-                val completed = ImageGeneratorClient().generate(ctx, settings, pending, pending.castImagePath, anchor,
+                val completed = ImageGeneratorClient().generate(ctx, settings, pending, pending.castImagePath, pending.anchorImagePath,
                     startSnap.builtInCastStyle)
                 finishStills(ctx, completed)
                 Log.i("LensStageBoard", "Ready motion shot=$number source=${completed.source}")

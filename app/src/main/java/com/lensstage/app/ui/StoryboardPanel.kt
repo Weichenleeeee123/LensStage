@@ -499,7 +499,7 @@ private fun ReviewInspection(
                                 Text(if (store.config.mediaProvider == MediaProvider.TRIAL) "免费体验不含云端视频渲染" else videoReason,
                                     color = GlassPaper, fontSize = 18.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    if (!archived && motion != null) {
+                                    if (motion != null) {
                                         val playing = state.activeMotionPlayback?.shotId == frame.id
                                         Control(if (playing) "停止 3D 预演" else "▶ 3D 运镜预演") {
                                             if (playing) store.stopMotionPlayback() else store.startMotionPlayback(frame)
@@ -526,9 +526,11 @@ private fun ReviewInspection(
         Row(Modifier.fillMaxWidth().then(barBacking), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             ShotActionField(frame.actionPrompt, Modifier.weight(1f)) { store.updateShotActionPrompt(frame.id, it) }
-            Control(if (generating) "出剧照中…" else rerenderLabel, enabled = !generating && job?.active != true && mode != BoardMode.COMPARE,
-                tier = if (mode == BoardMode.STILL && rerenderLabel == "按新词重绘") ControlTier.PRIMARY else ControlTier.SECONDARY,
-                onClick = renderStill)
+            if (mode != BoardMode.COMPARE || stillPath != null) {
+                val primary = mode != BoardMode.VIDEO && rerenderLabel == "按新词重绘"
+                Control(if (generating) "出剧照中…" else rerenderLabel, enabled = !generating && job?.active != true,
+                    tier = if (primary) ControlTier.PRIMARY else ControlTier.SECONDARY, onClick = renderStill)
+            }
             if (!archived) AnchorControl(frame, state.anchorShotId == frame.id)
             Control("⌖ 回到机位", tier = ControlTier.GHOST) { store.jumpToShotCamera(frame) }
         }

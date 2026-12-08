@@ -3,6 +3,7 @@ package com.lensstage.app.ui
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -132,7 +133,8 @@ internal fun StatusPill(
     text: String,
     accent: Color = GlassMint,
     pulsing: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    audioLevel: Float? = null,
 ) {
     Row(
         modifier
@@ -144,7 +146,15 @@ internal fun StatusPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        if (pulsing) {
+        if (audioLevel != null) {
+            val volume by animateFloatAsState(kotlin.math.sqrt(audioLevel.coerceIn(0f, 1f)), tween(110), label = "voice-level")
+            Row(Modifier.height(14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (gain in listOf(.55f, 1f, .8f, .45f)) {
+                    Box(Modifier.width(3.dp).height((3f + 11f * volume * gain).dp).background(accent, CircleShape))
+                }
+            }
+        } else if (pulsing) {
             PulsingDot(accent, active = true, size = 8.dp)
         } else {
             Box(Modifier.size(7.dp).background(accent, CircleShape))

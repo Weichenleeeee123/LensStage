@@ -44,6 +44,8 @@ data class LanShotDetail(
     val promptEn: String,
     val promptFileRelPath: String,
     val motionJsonRelPath: String,
+    val startGuideRelPath: String? = null,
+    val endGuideRelPath: String? = null,
 )
 
 data class SceneExportResult(
@@ -237,7 +239,8 @@ object StoryboardExporter {
                 shot.actionPrompt, shot.starred,
                 relative(media["first_frame_still"] ?: media["first_frame_guide"]),
                 relative(media["last_frame_still"] ?: media["last_frame_guide"]),
-                relative(media["cinema_clip"]), zh, en, "$folder/jimeng_kling_prompt.txt", "$folder/camera_motion.json")
+                relative(media["cinema_clip"]), zh, en, "$folder/jimeng_kling_prompt.txt", "$folder/camera_motion.json",
+                relative(media["first_frame_guide"]), relative(media["last_frame_guide"]))
             files += shotPack.files.map { "$folder/$it" }
             prompts.appendLine()
                 .appendLine("## $shotLabel · ${summary.focal} mm · ${summary.aspect}")

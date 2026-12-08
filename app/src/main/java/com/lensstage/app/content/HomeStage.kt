@@ -254,6 +254,10 @@ fun HomeStage(studio: Boolean) {
         if (returning) {
             navigator.restoreWindowContainer(TABLE_ID)
             navigator.restoreWindowContainer(DESK_ID)
+            if (store.state.value.board.isNotEmpty()) {
+                val id = boardId(0)
+                if (!navigator.restoreWindowContainer(id, tag = "wall")) navigator.openWindowContainer(id, tag = "wall")
+            }
             withFrameNanos { }
             navigator.closeStage()
         } else {

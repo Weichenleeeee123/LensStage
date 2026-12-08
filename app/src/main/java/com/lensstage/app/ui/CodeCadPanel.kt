@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.ai.CodeCadClient
+import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.ai.SceneBlueprintClient
 import com.lensstage.app.ai.ScenePhase
@@ -39,6 +40,7 @@ import com.lensstage.app.domain.SceneEdit
 import com.lensstage.app.domain.SceneIntent
 import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.VoiceStatus
+import com.lensstage.app.domain.VoiceUiState
 import com.lensstage.app.domain.resolveSceneCommand
 import com.lensstage.app.domain.sceneHero
 import com.lensstage.app.platform.rememberVoiceInputController
@@ -126,7 +128,9 @@ internal fun AiDirectorPanel(visible: Boolean) {
                     return@runOperation
                 }
                 progress = "正在规划片场微调…"
-                client.planPatch(config, instruction, baseline.style, baseline.props)
+                client.planPatch(config, instruction, baseline.style, baseline.props).also {
+                    if (config.canUseTrialLlm) store.refreshTrialQuotaAsync()
+                }
             } else intent
             when (val approved = resolveSceneCommand(action, allowRebuild)) {
                 null -> {
@@ -139,6 +143,7 @@ internal fun AiDirectorPanel(visible: Boolean) {
                         useCustomDirection = baseline.customStylePrompt.isNotBlank() || castFile != null || baseline.builtInCastStyle != null) { phase ->
                         withContext(Dispatchers.Main.immediate) { progress = phase.label }
                     }
+                    if (config.canUseTrialLlm) store.refreshTrialQuotaAsync()
                     if (!store.replaceSceneIfUnchanged(baseline, result.props, instruction, result.style, result.camera)) {
                         report("片场已更新，请重新提交造景", error = true)
                         return@runOperation
@@ -217,11 +222,16 @@ internal fun AiDirectorPanel(visible: Boolean) {
         else -> notice
     }
     Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val quota = state.trialQuota
+        if (store.config.mediaProvider == MediaProvider.TRIAL && quota?.enabled == true) {
+            Control("免费体验 · 造景 ${quota.llmRemaining} · 剧照 ${quota.imageRemaining}",
+                fontSize = 14.sp, accentText = GlassMuted, tier = ControlTier.GHOST) { store.requestOpenSettings() }
+        }
         Column(Modifier.fillMaxWidth().glassCard(16.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             AiCommandRow(
                 input = sceneInput,
                 placeholder = if (state.hasScene) "微调当前片场，或描述一个新场景" else "说你想拍的场景，如“雨夜东方古亭庭院”",
-                actionLabel = "生成", busy = busy, listening = listening, partial = voiceState.partialText,
+                actionLabel = "生成", busy = busy, listening = listening, voiceState = voiceState,
                 allowEmpty = state.castImagePath != null, onVoice = { voice.toggle() },
                 onEdit = { sceneInput = it; replaceRequest = null }, onSubmit = { executeScene(sceneInput) }
             )
@@ -234,7 +244,7 @@ internal fun AiDirectorPanel(visible: Boolean) {
                     Control("取消", tier = ControlTier.GHOST, fontSize = 15.sp) { replaceRequest = null }
                 }
             }
-            if (status.isNotBlank()) StatusPill(status, accent = when {
+            if (status.isNotBlank() && voiceState.status != VoiceStatus.LISTENING) StatusPill(status, accent = when {
                 voiceError || (!busy && !listening && failed) -> GlassAmber
                 busy || listening -> GlassCyan
                 else -> GlassMint
@@ -425,10 +435,10 @@ internal fun CodeCadPropSection(visible: Boolean) {
             input = propInput,
             placeholder = if (refining) "说说想怎么修改「${selectedMesh?.title}」" else "说你想造的道具，如“螺旋楼梯”",
             actionLabel = if (refining) "改模" else "生成",
-            busy = busy, listening = listening, partial = voiceState.partialText,
+            busy = busy, listening = listening, voiceState = voiceState,
             onVoice = { voice.toggle() }, onEdit = { propInput = it }, onSubmit = { executeCodeCad(propInput) }
         )
-        if (status.isNotBlank()) StatusPill(status, accent = when {
+        if (status.isNotBlank() && voiceState.status != VoiceStatus.LISTENING) StatusPill(status, accent = when {
             voiceError || (!busy && !listening && failed) -> GlassAmber
             busy || listening -> GlassCyan
             else -> GlassMint
@@ -525,7 +535,7 @@ private fun AiCommandRow(
     actionLabel: String,
     busy: Boolean,
     listening: Boolean,
-    partial: String,
+    voiceState: VoiceUiState,
     allowEmpty: Boolean = false,
     onVoice: () -> Unit,
     onEdit: (String) -> Unit,
@@ -534,7 +544,7 @@ private fun AiCommandRow(
     val focus = remember { FocusRequester() }
     val shape = RoundedCornerShape(12.dp)
     val interactions = remember { MutableInteractionSource() }
-    val displayed = partial.takeIf { listening && it.isNotEmpty() } ?: input
+    val displayed = voiceState.partialText.takeIf { listening && it.isNotEmpty() } ?: input
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Control(if (listening) "停止" else "🎙 语音", chosen = listening, enabled = !busy,
@@ -564,6 +574,10 @@ private fun AiCommandRow(
             horizontalPadding = 20.dp, hapticType = HapticStrong, tier = ControlTier.PRIMARY) {
             if (input.isBlank() && !allowEmpty) focus.requestFocus() else onSubmit()
         }
+    }
+    if (voiceState.status == VoiceStatus.LISTENING) {
+        StatusPill(voiceState.message, accent = GlassCyan, modifier = Modifier.fillMaxWidth(),
+            audioLevel = voiceState.audioLevel)
     }
 }
 

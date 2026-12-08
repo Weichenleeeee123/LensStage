@@ -562,7 +562,9 @@ object LensStageStore {
         val arrived = old?.image == null && frame.image != null
         return copy(
             board = if (old == null) board + frame else board.map { if (it.id == frame.id) frame else it },
-            anchorShotId = anchorShotId ?: frame.id.takeIf { !anchorManuallyCleared && frame.generatedReferencePath() != null },
+            anchorShotId = anchorShotId ?: frame.id.takeIf {
+                !anchorManuallyCleared && old?.image != frame.image && frame.generatedReferencePath() != null
+            },
             shotArrivals = if (arrived) shotArrivals + (boardSlot(frame.number) to ShotArrival(frame.id, System.nanoTime()))
                 else shotArrivals
         )
@@ -610,7 +612,8 @@ object LensStageStore {
     fun deleteShot(id: String, ctx: Context? = null) = synchronized(historyLock) {
         val frame = mutable.value.findShot(id) ?: return@synchronized
         FilmProduction.deleteShotFiles(ctx, frame)
-        mutable.update { snapshot ->
+        mutable.update { current ->
+            val snapshot = if (current.activeMotionPlayback?.shotId == id) current.stopPlayback(restoreCamera = true) else current
             snapshot.copy(
                 board = snapshot.board.filterNot { it.id == id },
                 archivedShots = snapshot.archivedShots.filterNot { it.id == id },
@@ -929,10 +932,11 @@ object LensStageStore {
     }
     fun clearSet() = sceneChange {
         it.copy(props = emptyList(), selected = NO_SELECTION, fullSet = true, script = "",
-            camera = Camera(), focal = 24, shot = null, construction = null, adjustment = null)
+            camera = Camera(), focal = 24, shot = null, construction = null, adjustment = null, activeMotionPlayback = null)
     }
 
     fun resetSet() = sceneChange { s ->
-        s.copy(props = openingSet, selected = 2, fullSet = false, script = Style.RAIN.example, camera = Camera(), focal = 24, shot = null, construction = null, adjustment = null)
+        s.copy(props = openingSet, selected = 2, fullSet = false, script = Style.RAIN.example, camera = Camera(), focal = 24,
+            shot = null, construction = null, adjustment = null, activeMotionPlayback = null)
     }
 }
