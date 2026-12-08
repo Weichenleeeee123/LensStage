@@ -60,12 +60,12 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         withContext(Dispatchers.Default) {
             val llm = config.forLlm()
             val chosenStyle = if (useCustomDirection) style else styleFor(script, style)
-            val supportsVision = llm.key.isNotBlank() && !llm.base.contains("deepseek.com", ignoreCase = true)
+            val supportsVision = llm.llmReady && !llm.base.contains("deepseek.com", ignoreCase = true)
             fun BlueprintResult.withReferenceNote() = if (reference != null && !supportsVision) {
                 copy(source = "$source · 当前模型未读取参考图；图片已保留用于剧照定妆参考")
             } else this
             var reason = "无 Key"
-            if (llm.key.isNotBlank()) {
+            if (llm.llmReady) {
                 try {
                     onProgress(ScenePhase.PLAN)
                     val raw = withTimeoutOrNull(20_000) {
@@ -96,7 +96,11 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                     }
                     reason = "20 秒超时"
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用" }
+                catch (e: Exception) {
+                    reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) }
+                        ?.let { if (it == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else it }
+                        ?: "服务不可用"
+                }
             }
             onProgress(ScenePhase.BUILD)
             val fallback = if (llm.key.isBlank()) OfflineFilmSets.build(chosenStyle, "离线预设 · $reason")
@@ -108,7 +112,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         config: AiSettings, script: String, style: Style, props: List<Prop>
     ): SceneIntent = withContext(Dispatchers.Default) {
         val llm = config.forLlm()
-        require(llm.key.isNotBlank()) { "此项微调需要在线模型" }
+        require(llm.llmReady) { "此项微调需要在线模型" }
         val scene = JSONObject().put("style", style.name).put("hero_id", sceneHero(props)?.id ?: JSONObject.NULL)
         val contents = JSONArray()
         val lights = JSONArray()

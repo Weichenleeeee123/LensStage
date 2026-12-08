@@ -649,7 +649,7 @@ private suspend fun directStudioVoice(instruction: String, baseline: SetState): 
     val config = store.config
     val intent = SceneEdit.intent(instruction, baseline.props, baseline.selected)
     val plan = if (intent == SceneIntent.AskOnline) {
-        if (config.forLlm().key.isBlank()) return "此项微调需要在线模型"
+        if (!config.llmReady) return "此项微调需要在线模型"
         SceneBlueprintClient().planPatch(config, instruction, baseline.style, baseline.props)
     } else intent
     val patch = (resolveSceneCommand(plan, allowReplacement = false) as? SceneIntent.Patch)?.value
@@ -832,8 +832,14 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                 )
             }
 
-            Control("🎙 调度", enabled = studioReady && !voiceBusy, chosen = listening,
-                fontSize = 14.sp, horizontalPadding = 7.dp, tier = ControlTier.GHOST, accentText = GlassCyan.takeIf { listening }) {
+            val voiceLabel = when (voiceState.status) {
+                VoiceStatus.LISTENING -> "停止"
+                VoiceStatus.PROCESSING -> "识别中…"
+                else -> "🎙 调度"
+            }
+            Control(voiceLabel, enabled = studioReady && !voiceBusy && voiceState.status != VoiceStatus.PROCESSING,
+                chosen = listening, fontSize = 14.sp, horizontalPadding = 7.dp, tier = ControlTier.GHOST,
+                accentText = GlassCyan.takeIf { listening }) {
                 notice = ""
                 voice.toggle()
             }

@@ -38,7 +38,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         val cleanPrompt = prompt.trim().ifBlank { "造一座精致 3D 电影布景道具" }
         val derivedTitle = title ?: deriveTitle(cleanPrompt)
         var reason = "无 Key"
-        if (llm.key.isNotBlank()) {
+        if (llm.llmReady) {
             try {
                 val supportsVision = !llm.base.contains("deepseek.com", ignoreCase = true)
                 val userContent: Any = if (reference != null && supportsVision) {
@@ -61,7 +61,9 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                 throw e
             } catch (e: Exception) {
                 Log.w("LensStageCodeCad", "CodeCad generate fallback", e)
-                reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
+                reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) }
+                    ?.let { if (it == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else it }
+                    ?: "服务不可用"
             }
         }
         val preset = fallback ?: matchPreset(cleanPrompt)
@@ -78,7 +80,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         val llm = config.forLlm()
         val cleanInst = instruction.trim().ifBlank { "整体稍微加高并增强对比细节" }
         var reason = "无 Key"
-        if (llm.key.isNotBlank()) {
+        if (llm.llmReady) {
             try {
                 val request = """当前模型名：$title
 当前源码：
@@ -93,7 +95,9 @@ $currentCode
                 throw e
             } catch (e: Exception) {
                 Log.w("LensStageCodeCad", "CodeCad refine fallback", e)
-                reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
+                reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) }
+                    ?.let { if (it == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else it }
+                    ?: "服务不可用"
             }
         }
         val (model, report) = CodeCadEngine.compileToModel(title, currentCode)

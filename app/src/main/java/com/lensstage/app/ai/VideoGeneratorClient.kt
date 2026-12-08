@@ -39,7 +39,7 @@ internal class VideoGeneratorClient(
         props: List<Prop>,
         onProgress: (String) -> Unit = {}
     ): VideoResult = withContext(Dispatchers.IO) {
-        settings.mediaUnavailableReason?.let { return@withContext VideoResult(null, "离线动态预演 · $it") }
+        settings.videoUnavailableReason?.let { return@withContext VideoResult(null, "离线动态预演 · $it") }
         val useVertex = settings.mediaProvider != MediaProvider.ARK
         val reason = try {
             val result = withTimeoutOrNull(if (useVertex) vertexTimeoutMs else timeoutMs) {

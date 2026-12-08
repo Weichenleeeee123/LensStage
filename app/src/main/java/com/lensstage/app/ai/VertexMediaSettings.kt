@@ -3,7 +3,7 @@ package com.lensstage.app.ai
 import java.net.URI
 
 enum class MediaProvider(val videoName: String) {
-    ARK("Seedance"), VERTEX("Veo"), VERTEX_PROXY("Veo")
+    TRIAL("免费体验"), ARK("Seedance"), VERTEX("Veo"), VERTEX_PROXY("Veo")
 }
 
 class VertexMediaSettings(
@@ -60,4 +60,5 @@ internal enum class VertexMediaOperation(val action: String, val proxyPath: Stri
     IMAGE("generateContent", "/v1/image"),
     START_VIDEO("predictLongRunning", "/v1/video"),
     POLL_VIDEO("fetchPredictOperation", "/v1/video/status"),
+    TRANSCRIBE("generateContent", "/v1/transcribe"),
 }

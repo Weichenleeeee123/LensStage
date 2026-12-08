@@ -121,7 +121,7 @@ internal fun AiDirectorPanel(visible: Boolean) {
         runOperation(ScenePhase.PLAN.label) {
             val client = SceneBlueprintClient()
             val action = if (intent == SceneIntent.AskOnline) {
-                if (config.forLlm().key.isBlank()) {
+                if (!config.llmReady) {
                     report("此项微调需要在线模型；也可试试调整灯光、移动或缩放道具", error = true)
                     return@runOperation
                 }

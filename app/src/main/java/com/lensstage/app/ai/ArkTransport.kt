@@ -22,9 +22,11 @@ class AiSettings(
     val mediaProvider: MediaProvider = MediaProvider.ARK,
     val vertex: VertexMediaSettings = VertexMediaSettings(),
     val vertexProxy: VertexProxySettings = VertexProxySettings(),
+    val trialBase: String = "",
+    val trialClientId: String = "",
 ) {
     init {
-        for (raw in listOf(base, llmBase)) {
+        for (raw in listOf(base, llmBase) + listOfNotNull(trialBase.takeIf(String::isNotBlank))) {
             val url = URL(raw)
             require(
                 url.protocol == "https" && !url.host.isNullOrBlank() && url.userInfo == null &&
@@ -34,8 +36,20 @@ class AiSettings(
         require(vision.isNotBlank() && image.isNotBlank() && video.isNotBlank())
     }
 
+    internal val activeTrialBase: String? get() = trialBase.trimEnd('/').takeIf { it.isNotBlank() && trialClientId.isNotBlank() }
+    internal val hasOwnLlm: Boolean get() = llmKey.isNotBlank() || (mediaProvider == MediaProvider.ARK && key.isNotBlank())
+    internal val canUseTrialLlm: Boolean get() = !hasOwnLlm && mediaProvider == MediaProvider.TRIAL && activeTrialBase != null
+    internal val canUseProxyLlm: Boolean get() = !hasOwnLlm && mediaProvider == MediaProvider.VERTEX_PROXY &&
+        vertexProxy.base.isNotBlank() && vertexProxy.accessToken.isNotBlank()
+    internal val llmReady: Boolean get() = hasOwnLlm || canUseProxyLlm || canUseTrialLlm
+    internal val canTranscribeCloud: Boolean get() =
+        (mediaProvider == MediaProvider.VERTEX_PROXY && vertexProxy.base.isNotBlank() && vertexProxy.accessToken.isNotBlank()) ||
+            (mediaProvider == MediaProvider.VERTEX && vertex.project.isNotBlank() && vertex.accessToken.isNotBlank()) ||
+            activeTrialBase != null
+
     val mediaReady get() = mediaUnavailableReason == null
     val mediaUnavailableReason: String? get() = when (mediaProvider) {
+        MediaProvider.TRIAL -> if (activeTrialBase == null) "体验服务未就绪" else null
         MediaProvider.ARK -> if (key.isBlank()) "无 Key" else null
         MediaProvider.VERTEX -> when {
             vertex.project.isBlank() -> "未填写 GCP 项目 ID"
@@ -48,15 +62,19 @@ class AiSettings(
             else -> null
         }
     }
+    internal val videoUnavailableReason: String? get() = when (mediaProvider) {
+        MediaProvider.TRIAL -> "动态视频需自配 API Key（请在「设置」填写方舟或 Vertex 凭证）"
+        else -> mediaUnavailableReason
+    }
 
     internal val activeVertexProxy get() = vertexProxy.takeIf { mediaProvider == MediaProvider.VERTEX_PROXY }
 
     fun withMedia(provider: MediaProvider, vertex: VertexMediaSettings, proxy: VertexProxySettings = vertexProxy) =
-        AiSettings(base, key, vision, image, edits, video, llmBase, llmKey, provider, vertex, proxy)
+        AiSettings(base, key, vision, image, edits, video, llmBase, llmKey, provider, vertex, proxy, trialBase, trialClientId)
 
-    /** Returns settings routed to the dedicated LLM endpoint when [llmKey] is configured. */
-    fun forLlm(): AiSettings =
-        if (llmKey.isNotBlank()) AiSettings(
+    /** Returns settings routed to the dedicated LLM endpoint when [llmKey], Vertex proxy, or Trial is configured. */
+    fun forLlm(): AiSettings = when {
+        llmKey.isNotBlank() -> AiSettings(
             base = llmBase,
             key = llmKey,
             vision = vision,
@@ -64,8 +82,42 @@ class AiSettings(
             edits = edits,
             video = video,
             llmBase = llmBase,
-            llmKey = llmKey
-        ) else this
+            llmKey = llmKey,
+            trialBase = trialBase,
+            trialClientId = trialClientId,
+        )
+        canUseProxyLlm -> AiSettings(
+            base = "${vertexProxy.base.trimEnd('/')}/v1",
+            key = vertexProxy.accessToken,
+            vision = vision,
+            image = image,
+            edits = edits,
+            video = video,
+            llmBase = llmBase,
+            llmKey = llmKey,
+            mediaProvider = mediaProvider,
+            vertex = vertex,
+            vertexProxy = vertexProxy,
+            trialBase = trialBase,
+            trialClientId = trialClientId,
+        )
+        canUseTrialLlm -> AiSettings(
+            base = "${activeTrialBase}/v1",
+            key = "",
+            vision = vision,
+            image = image,
+            edits = edits,
+            video = video,
+            llmBase = llmBase,
+            llmKey = llmKey,
+            mediaProvider = MediaProvider.TRIAL,
+            vertex = vertex,
+            vertexProxy = vertexProxy,
+            trialBase = trialBase,
+            trialClientId = trialClientId,
+        )
+        else -> this
+    }
 }
 
 internal interface AiTransport {
@@ -86,12 +138,17 @@ internal object ArkTransport : AiTransport {
     }
 
     override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+        val trial = settings.activeTrialBase
+        val extraHeaders = if (settings.key.isBlank() && settings.canUseTrialLlm && trial != null && settings.base.startsWith(trial)) {
+            mapOf(TRIAL_CLIENT_HEADER to settings.trialClientId)
+        } else emptyMap()
         val bytes = AiHttp.request(
             URL(settings.base.trimEnd('/') + "/" + route),
             settings.key,
             body.toString().toByteArray(),
             "application/json",
-            readTimeout = if (route == "chat/completions") 40_000 else 25_000
+            readTimeout = if (route == "chat/completions") 40_000 else 25_000,
+            extraHeaders = extraHeaders,
         )
         return JSONObject(bytes.toString(Charsets.UTF_8))
     }
@@ -134,7 +191,8 @@ internal object AiHttp {
     private val workers = Executors.newCachedThreadPool()
 
     suspend fun request(
-        url: URL, token: String?, data: ByteArray?, contentType: String?, readTimeout: Int = 25_000
+        url: URL, token: String?, data: ByteArray?, contentType: String?, readTimeout: Int = 25_000,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): ByteArray =
         suspendCancellableCoroutine { continuation ->
             require(url.protocol == "https")
@@ -148,6 +206,9 @@ internal object AiHttp {
                     if (!continuation.isActive) return@execute
                     if (!token.isNullOrBlank()) {
                         conn.setRequestProperty("Authorization", "Bearer $token")
+                    }
+                    for ((header, value) in extraHeaders) {
+                        if (header.isNotBlank() && value.isNotBlank()) conn.setRequestProperty(header, value)
                     }
                     if (data != null) {
                         conn.requestMethod = "POST"

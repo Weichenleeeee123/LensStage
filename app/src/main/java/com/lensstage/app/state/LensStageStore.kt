@@ -4,8 +4,10 @@ import android.content.Context
 import android.util.Log
 import com.lensstage.app.BuildConfig
 import com.lensstage.app.ai.AiSettings
+import com.lensstage.app.ai.DEFAULT_TRIAL_BASE
 import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.ai.OfflineFilmSets
+import com.lensstage.app.ai.TrialClientIdentity
 import com.lensstage.app.ai.VertexMediaSettings
 import com.lensstage.app.ai.VertexProxySettings
 import com.lensstage.app.domain.*
@@ -180,7 +182,7 @@ object LensStageStore {
         llmKey = BuildConfig.DEFAULT_LLM_KEY
     )
     private val mutable = MutableStateFlow(
-        SetState(onlineReady = initialConfig.key.isNotBlank() || initialConfig.llmKey.isNotBlank())
+        SetState(onlineReady = initialConfig.llmReady || initialConfig.mediaReady)
     )
     val state = mutable.asStateFlow()
     internal val storyboardReveals = StoryboardReveals()
@@ -198,7 +200,7 @@ object LensStageStore {
         private set
     fun configure(value: AiSettings) {
         config = value
-        mutable.update { it.copy(onlineReady = value.key.isNotBlank() || value.llmKey.isNotBlank()) }
+        mutable.update { it.copy(onlineReady = value.llmReady || value.mediaReady) }
     }
     private const val MEDIA_PREFS = "media_connection"
     private const val SCENE_PREFS = "scene_projects"
@@ -221,9 +223,14 @@ object LensStageStore {
         }.orEmpty()
         val arkBase = if (initialConfig.key.isNotBlank()) initialConfig.base else savedConfig.base
         val llmBase = if (initialConfig.llmKey.isNotBlank()) initialConfig.llmBase else savedConfig.llmBase
+        val trialClientId = TrialClientIdentity.getOrCreate(context)
+        val trialBase = DEFAULT_TRIAL_BASE
         val defaults = initialConfig.vertex
         val providerName = BuildConfig.DEFAULT_MEDIA_PROVIDER.ifBlank { prefs.getString("provider", null).orEmpty() }
-        val provider = MediaProvider.entries.firstOrNull { it.name == providerName } ?: initialConfig.mediaProvider
+        val savedOrDefaultProvider = MediaProvider.entries.firstOrNull { it.name == providerName }
+        val hasExplicitCredentials = initialConfig.key.isNotBlank() || initialConfig.llmKey.isNotBlank() ||
+            BuildConfig.DEFAULT_VERTEX_ACCESS_TOKEN.isNotBlank() || BuildConfig.DEFAULT_VERTEX_PROXY_URL.isNotBlank()
+        val provider = savedOrDefaultProvider ?: if (hasExplicitCredentials) initialConfig.mediaProvider else MediaProvider.TRIAL
         val saved = runCatching {
             VertexMediaSettings(
                 project = prefs.getString("project", defaults.project).orEmpty(),
@@ -257,12 +264,23 @@ object LensStageStore {
         } else proxy
         configure(AiSettings(arkBase, initialConfig.key.ifBlank { secret("ark-key", arkBase) },
             savedConfig.vision, savedConfig.image, savedConfig.edits, savedConfig.video,
-            llmBase, initialConfig.llmKey.ifBlank { secret("llm-key", llmBase) }, provider, vertex, restoredProxy))
+            llmBase, initialConfig.llmKey.ifBlank { secret("llm-key", llmBase) }, provider, vertex, restoredProxy,
+            trialBase = trialBase, trialClientId = trialClientId))
     }
 
     internal fun saveConnection(context: Context, value: AiSettings) {
-        val vertex = value.vertex
-        val proxy = value.vertexProxy
+        val resolvedTrialBase = value.trialBase.ifBlank { config.trialBase.ifBlank { DEFAULT_TRIAL_BASE } }
+        val resolvedClientId = value.trialClientId.ifBlank {
+            config.trialClientId.ifBlank { TrialClientIdentity.getOrCreate(context) }
+        }
+        val persistedValue = if (value.trialBase == resolvedTrialBase && value.trialClientId == resolvedClientId) value
+        else AiSettings(
+            value.base, value.key, value.vision, value.image, value.edits, value.video,
+            value.llmBase, value.llmKey, value.mediaProvider, value.vertex, value.vertexProxy,
+            resolvedTrialBase, resolvedClientId,
+        )
+        val vertex = persistedValue.vertex
+        val proxy = persistedValue.vertexProxy
         val prefs = context.getSharedPreferences(MEDIA_PREFS, Context.MODE_PRIVATE)
         fun secret(tag: String, target: String, token: String, default: String, previousTarget: String?): String? = when {
             token.isBlank() -> null
@@ -277,25 +295,25 @@ object LensStageStore {
             else -> ProxyCredentialStore.seal(proxy.base, proxy.accessToken)
         }
         prefs.edit()
-            .putString("provider", value.mediaProvider.name)
+            .putString("provider", persistedValue.mediaProvider.name)
             .putString("project", vertex.project)
             .putString("region", vertex.region)
             .putString("image_model", vertex.imageModel)
             .putString("video_model", vertex.videoModel)
             .putString("proxy_url", proxy.base)
             .putString("proxy_credential", proxyCredential)
-            .putString("ark_base", value.base)
-            .putString("llm_base", value.llmBase)
-            .putString("vision_model", value.vision)
-            .putString("ark_image_model", value.image)
-            .putString("ark_video_model", value.video)
-            .putBoolean("ark_edits", value.edits)
-            .putString("ark-key", secret("ark-key", value.base, value.key, initialConfig.key, prefs.getString("ark_base", null)))
-            .putString("llm-key", secret("llm-key", value.llmBase, value.llmKey, initialConfig.llmKey, prefs.getString("llm_base", null)))
+            .putString("ark_base", persistedValue.base)
+            .putString("llm_base", persistedValue.llmBase)
+            .putString("vision_model", persistedValue.vision)
+            .putString("ark_image_model", persistedValue.image)
+            .putString("ark_video_model", persistedValue.video)
+            .putBoolean("ark_edits", persistedValue.edits)
+            .putString("ark-key", secret("ark-key", persistedValue.base, persistedValue.key, initialConfig.key, prefs.getString("ark_base", null)))
+            .putString("llm-key", secret("llm-key", persistedValue.llmBase, persistedValue.llmKey, initialConfig.llmKey, prefs.getString("llm_base", null)))
             .putString("vertex-oauth", secret("vertex-oauth", vertex.project, vertex.accessToken,
                 BuildConfig.DEFAULT_VERTEX_ACCESS_TOKEN, prefs.getString("project", null)))
             .apply()
-        configure(value)
+        configure(persistedValue)
     }
 
     private fun scenePrefs(context: Context) = context.getSharedPreferences(SCENE_PREFS, Context.MODE_PRIVATE)

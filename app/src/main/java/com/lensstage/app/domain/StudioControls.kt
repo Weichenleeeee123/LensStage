@@ -111,6 +111,16 @@ class VoiceStateMachine(initial: VoiceUiState = VoiceUiState()) {
         return state
     }
 
+    fun onListeningProgress(message: String): VoiceUiState {
+        state = state.copy(status = VoiceStatus.LISTENING, message = message)
+        return state
+    }
+
+    fun onProcessing(message: String = "正在转写语音…"): VoiceUiState {
+        state = state.copy(status = VoiceStatus.PROCESSING, message = message)
+        return state
+    }
+
     fun onStopRequested(): VoiceUiState {
         state = if (state.partialText.isNotBlank()) {
             state.copy(status = VoiceStatus.PROCESSING, message = "正在完成转写…")
@@ -134,6 +144,11 @@ class VoiceStateMachine(initial: VoiceUiState = VoiceUiState()) {
                 message = "未识别到清晰语音，请再试或直接输入"
             )
         }
+        return state
+    }
+
+    fun onErrorMessage(message: String): VoiceUiState {
+        state = VoiceUiState(status = VoiceStatus.ERROR, message = message)
         return state
     }
 

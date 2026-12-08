@@ -25,7 +25,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.ai.AiSettings
+import com.lensstage.app.ai.DEFAULT_TRIAL_BASE
 import com.lensstage.app.ai.MediaProvider
+import com.lensstage.app.ai.TrialClientIdentity
+import com.lensstage.app.ai.TrialQuota
+import com.lensstage.app.ai.TrialQuotaClient
 import com.lensstage.app.ai.VertexMediaSettings
 import com.lensstage.app.ai.VertexProxySettings
 import com.lensstage.app.state.LensStageStore
@@ -140,7 +144,20 @@ internal fun SettingsPanel(done: () -> Unit) {
     var edits by remember { mutableStateOf(store.config.edits) }
     var buildSound by remember { mutableStateOf(store.state.value.buildSoundEnabled) }
     var developerCode by remember { mutableStateOf(store.state.value.developerCodeMode) }
+    var quota by remember { mutableStateOf<TrialQuota?>(null) }
+    var quotaLoading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val trialBase = store.config.trialBase.ifBlank { DEFAULT_TRIAL_BASE }
+    val trialClientId = remember(context) {
+        store.config.trialClientId.ifBlank { TrialClientIdentity.getOrCreate(context) }
+    }
+    LaunchedEffect(provider, trialBase, trialClientId) {
+        if (provider == MediaProvider.TRIAL) {
+            quotaLoading = true
+            quota = TrialQuotaClient().fetch(trialBase, trialClientId)
+            quotaLoading = false
+        }
+    }
 
     Column(
         Modifier
@@ -152,19 +169,12 @@ internal fun SettingsPanel(done: () -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("模型连接设置", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
-        Text("LLM 建模与布景（默认 DeepSeek 官方）", color = GlassMuted, fontSize = 13.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) {
-                SpatialField("LLM API 基址", llmBase) {
-                    if (llmBase != it) llmKey = ""
-                    llmBase = it
-                }
-            }
-            Box(Modifier.weight(1f)) { SpatialField("LLM 模型 ID", vision) { vision = it } }
-        }
-        SpatialField("DeepSeek API Key · 加密保存在本机", llmKey, password = true) { llmKey = it }
-        Text("生图与生视频服务", color = GlassMuted, fontSize = 13.sp)
+        Text("AI 服务模式", color = GlassMuted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Control("免费体验", chosen = provider == MediaProvider.TRIAL, fontSize = 16.sp) {
+                provider = MediaProvider.TRIAL
+                error = null
+            }
             Control("火山方舟", chosen = provider == MediaProvider.ARK, fontSize = 16.sp) {
                 provider = MediaProvider.ARK
                 error = null
@@ -178,36 +188,71 @@ internal fun SettingsPanel(done: () -> Unit) {
                 error = null
             }
         }
-        if (provider == MediaProvider.ARK) {
-            SpatialField("视觉 API 基址", base) {
-                if (base != it) key = ""
-                base = it
-            }
-            SpatialField("方舟 API Key · 加密保存在本机", key, password = true) { key = it }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) { SpatialField("多图生成模型", image) { image = it } }
-                Box(Modifier.weight(1f)) { SpatialField("视频生成模型", video) { video = it } }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Control("方舟多图", chosen = !edits, fontSize = 16.sp) { edits = false }
-                Control("兼容 images/edits", chosen = edits, fontSize = 16.sp) { edits = true }
-            }
-        } else if (provider == MediaProvider.VERTEX) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) { SpatialField("GCP 项目 ID", gcpProject) { gcpProject = it } }
-                Box(Modifier.weight(1f)) { SpatialField("Vertex AI 区域", vertexRegion) { vertexRegion = it } }
-            }
-            SpatialField("Vertex AI OAuth 访问令牌 · 加密保存在本机", vertexToken, password = true) { vertexToken = it }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) { SpatialField("Gemini 生图模型", vertexImage) { vertexImage = it } }
-                Box(Modifier.weight(1f)) { SpatialField("Veo 生视频模型", vertexVideo) { vertexVideo = it } }
+        if (provider == MediaProvider.TRIAL) {
+            Column(
+                Modifier.fillMaxWidth().glassCard(12.dp).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("官方免费体验（免填 API Key）", color = GlassPaper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                val quotaText = when {
+                    quotaLoading -> "正在查询今日剩余额度…"
+                    quota != null && quota!!.enabled -> {
+                        val q = quota!!
+                        "今日剩余：语音转写 ${q.voiceRemaining}/${q.voiceLimit} · AI 造景 ${q.llmRemaining}/${q.llmLimit} · AI 剧照 ${q.imageRemaining}/${q.imageLimit}"
+                    }
+                    quota != null && !quota!!.enabled -> "当前体验通道已关闭，可切到上方服务填写自己的 API Key"
+                    else -> "每设备每日含：语音转写 30 次 · AI 造景/改景 10 次 · AI 剧照 5 张（当前离线）"
+                }
+                Text(quotaText, color = GlassCyan, fontSize = 14.sp)
+                Text(
+                    "动态视频需自配 API Key；如需更高额度或生成视频，可随时切到「火山方舟」或「Google Vertex AI」填入个人凭证。",
+                    color = GlassMuted,
+                    fontSize = 13.sp,
+                )
             }
         } else {
-            SpatialField("Vertex 代理 HTTPS 地址", proxyBase) {
-                if (proxyBase.trim().trimEnd('/') != it.trim().trimEnd('/')) proxyToken = ""
-                proxyBase = it
+            Text("LLM 建模与布景（默认 DeepSeek 官方）", color = GlassMuted, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    SpatialField("LLM API 基址", llmBase) {
+                        if (llmBase != it) llmKey = ""
+                        llmBase = it
+                    }
+                }
+                Box(Modifier.weight(1f)) { SpatialField("LLM 模型 ID", vision) { vision = it } }
             }
-            SpatialField("代理访问凭证 · 加密保存在本机", proxyToken, password = true) { proxyToken = it }
+            SpatialField("DeepSeek API Key · 加密保存在本机", llmKey, password = true) { llmKey = it }
+            if (provider == MediaProvider.ARK) {
+                SpatialField("视觉 API 基址", base) {
+                    if (base != it) key = ""
+                    base = it
+                }
+                SpatialField("方舟 API Key · 加密保存在本机", key, password = true) { key = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) { SpatialField("多图生成模型", image) { image = it } }
+                    Box(Modifier.weight(1f)) { SpatialField("视频生成模型", video) { video = it } }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Control("方舟多图", chosen = !edits, fontSize = 16.sp) { edits = false }
+                    Control("兼容 images/edits", chosen = edits, fontSize = 16.sp) { edits = true }
+                }
+            } else if (provider == MediaProvider.VERTEX) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) { SpatialField("GCP 项目 ID", gcpProject) { gcpProject = it } }
+                    Box(Modifier.weight(1f)) { SpatialField("Vertex AI 区域", vertexRegion) { vertexRegion = it } }
+                }
+                SpatialField("Vertex AI OAuth 访问令牌 · 加密保存在本机", vertexToken, password = true) { vertexToken = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) { SpatialField("Gemini 生图模型", vertexImage) { vertexImage = it } }
+                    Box(Modifier.weight(1f)) { SpatialField("Veo 生视频模型", vertexVideo) { vertexVideo = it } }
+                }
+            } else {
+                SpatialField("Vertex 代理 HTTPS 地址", proxyBase) {
+                    if (proxyBase.trim().trimEnd('/') != it.trim().trimEnd('/')) proxyToken = ""
+                    proxyBase = it
+                }
+                SpatialField("代理访问凭证 · 加密保存在本机", proxyToken, password = true) { proxyToken = it }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Control("建造音效", chosen = buildSound, fontSize = 16.sp) { buildSound = !buildSound }
@@ -234,6 +279,7 @@ internal fun SettingsPanel(done: () -> Unit) {
                     AiSettings(
                         base.trim(), key.trim(), vision.trim(), image.trim(), edits, video.trim(),
                         llmBase.trim(), llmKey.trim(), provider, vertex, proxy,
+                        trialBase = trialBase, trialClientId = trialClientId,
                     )
                 } catch (_: Exception) {
                     error = "请填写有效的 HTTPS 基址和方舟、LLM 模型 ID"

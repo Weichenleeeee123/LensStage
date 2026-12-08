@@ -1,10 +1,30 @@
-# LensStage Vertex AI 代理
+# LensStage Vertex AI & 免费体验后端网关
 
-Cloud Run 代理使用绑定的服务账号调用 Vertex AI，并在 Google 短期令牌到期前自动刷新。LensStage 用独立的代理访问凭证连接 HTTPS 服务。这个连接方式适合自己的头显或少量受信任的测试设备，每台设备通过设置页填写凭证。应用使用 Android Keystore 加密保存凭证。
+Cloud Run 网关使用绑定的服务账号调用 Vertex AI，并在 Google 短期令牌到期前自动刷新。除原有的私有 Bearer 凭证透传模式外，现已支持面向 LensStage 安装用户的**免配置限额免费体验**与**内置语音转写**：
 
-## 部署
+| 路由 | 认证模式 | 说明 |
+| --- | --- | --- |
+| `GET /health` | 公开 | 健康检查 |
+| `GET /v1/trial/quota` | 公开（读取 `X-LensStage-Client-Id` / 客户端 IP） | 查询当前体验配额与 UTC 重置时间 |
+| `POST /v1/transcribe` | 私有 Bearer（不限额）或 体验模式（默认 `30 次/设备·日`） | 将端上 WAV/音频经 `gemini-2.5-flash` 转写为中文导演指令 |
+| `POST /v1/chat/completions` | 私有 Bearer（不限额）或 体验模式（默认 `10 次/设备·日`） | OpenAI 兼容对话格式转发至 `gemini-2.5-flash` 完成 AI 造景/改景 |
+| `POST /v1/image` | 私有 Bearer（不限额）或 体验模式（默认 `5 张/设备·日`） | 调用 `gemini-2.5-flash-image` 生成电影剧照 |
+| `POST /v1/video` · `/v1/video/status` | **仅限私有 Bearer** | Veo 视频生成不开放免费体验（无密钥时返回 `403 VIDEO_TRIAL_DISABLED`） |
 
-项目需已启用计费。从这个目录执行以下 Cloud Shell 命令。将 `PROJECT` 换成部署项目的 ID。只上传当前代理目录。测试数据和 Android 应用的 `.env` 无需上传。
+## 限额与开关环境变量
+
+可通过 Cloud Run 环境变量随时调整配额或秒级关闭体验入口（私有 Bearer 模式不受影响）：
+
+- `VERTEX_LLM_MODEL`（默认 `gemini-2.5-flash`）
+- `TRIAL_ENABLED`（默认 `1`；设为 `0` 立即关闭所有免费体验接口）
+- `TRIAL_VOICE_DAILY` / `TRIAL_VOICE_GLOBAL`（默认 `30` / `600`）
+- `TRIAL_LLM_DAILY` / `TRIAL_LLM_GLOBAL`（默认 `10` / `200`）
+- `TRIAL_IMAGE_DAILY` / `TRIAL_IMAGE_GLOBAL`（默认 `5` / `100`）
+- `TRIAL_BURST_LIMIT`（默认 `8` 次 / 10 秒 / IP）
+
+## 首次部署
+
+项目需已启用计费。从 `deploy/vertex-proxy` 目录执行以下 Cloud Shell 命令：
 
 ```bash
 set -e
@@ -33,22 +53,28 @@ NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
 gcloud run deploy "$SERVICE" --source=. --project="$PROJECT" --region="$REGION" \
   --service-account="$RUNTIME" --build-service-account="projects/$PROJECT/serviceAccounts/$BUILD" \
   --set-secrets=LENSSTAGE_PROXY_KEY=lensstage-proxy-key:latest \
-  --set-env-vars="VERTEX_PROJECT_ID=$PROJECT,VERTEX_PROJECT_NUMBER=$NUMBER,VERTEX_REGION=$REGION" \
-  --no-invoker-iam-check --min=0 --max=1 --concurrency=4 --timeout=80s
+  --set-env-vars="VERTEX_PROJECT_ID=$PROJECT,VERTEX_PROJECT_NUMBER=$NUMBER,VERTEX_REGION=$REGION,TRIAL_ENABLED=1,TRIAL_VOICE_DAILY=30,TRIAL_LLM_DAILY=10,TRIAL_IMAGE_DAILY=5,TRIAL_VOICE_GLOBAL=600,TRIAL_LLM_GLOBAL=200,TRIAL_IMAGE_GLOBAL=100" \
+  --no-invoker-iam-check --min=0 --max=1 --concurrency=8 --timeout=80s
 ```
 
-代理 HTTPS 入口可由头显访问。应用层在转发请求前验证凭证，并检查三个固定的媒体接口。实例数上限约束 Cloud Run 扩容。Gemini 与 Veo 生成仍按项目用量计费。[Cloud Run 服务身份](https://docs.cloud.google.com/run/docs/securing/service-identity) · [Cloud Run 访问控制](https://docs.cloud.google.com/run/docs/securing/managing-access)
+## 升级现有 Cloud Run 服务（启用体验配额与语音转写）
 
-## 连通性检查和头显配置
+若 `lensstage-vertex-proxy` 已部署，在 `deploy/vertex-proxy` 目录执行一次更新即可：
 
 ```bash
-URL="$(gcloud run services describe "$SERVICE" --project="$PROJECT" \
-  --region="$REGION" --format='value(status.url)')"
-curl -fsS "$URL/health"
-curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
-  -d '{}' "$URL/v1/video"
+PROJECT="$(gcloud config get-value project)"
+REGION=us-central1
+NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
+gcloud run deploy lensstage-vertex-proxy --source=. --project="$PROJECT" --region="$REGION" \
+  --set-secrets=LENSSTAGE_PROXY_KEY=lensstage-proxy-key:latest \
+  --set-env-vars="VERTEX_PROJECT_ID=$PROJECT,VERTEX_PROJECT_NUMBER=$NUMBER,VERTEX_REGION=$REGION,TRIAL_ENABLED=1,TRIAL_VOICE_DAILY=30,TRIAL_LLM_DAILY=10,TRIAL_IMAGE_DAILY=5,TRIAL_VOICE_GLOBAL=600,TRIAL_LLM_GLOBAL=200,TRIAL_IMAGE_GLOBAL=100" \
+  --no-invoker-iam-check --min=0 --max=1 --concurrency=8 --timeout=80s
 ```
 
-健康检查返回 `{"status":"ok"}`，未携带凭证的调用返回 `401`。在可信终端用 `gcloud secrets versions access latest --secret=lensstage-proxy-key --project="$PROJECT"` 查看代理凭证。然后打开 LensStage 的「⚙ 设置 → Vertex 代理」，填服务 HTTPS 地址和代理凭证。直接连接 Vertex AI 的 OAuth 字段属于原有模式。
+## 连通性检查与单元测试
 
-本地模拟测试命令为 `python -B -m unittest discover -s deploy/vertex-proxy -p test_gateway.py`。
+```bash
+python -B -m unittest discover -s deploy/vertex-proxy -p test_gateway.py
+curl -fsS "$URL/health"
+curl -fsS "$URL/v1/trial/quota"
+```

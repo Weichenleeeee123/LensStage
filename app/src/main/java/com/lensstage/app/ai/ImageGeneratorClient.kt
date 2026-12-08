@@ -27,6 +27,7 @@ internal class ImageGeneratorClient(
         withContext(Dispatchers.IO) {
             val unavailable = settings.mediaUnavailableReason
             val useVertex = settings.mediaProvider != MediaProvider.ARK
+            val useTrial = settings.mediaProvider == MediaProvider.TRIAL
             val reason = if (unavailable != null) unavailable else try {
                 val timeoutSeconds = if (useVertex) 80 else 25
                 val result = withTimeoutOrNull(timeoutSeconds * 1_000L) {
@@ -38,7 +39,11 @@ internal class ImageGeneratorClient(
                     require(bounds.outWidth > 0 && bounds.outHeight > 0)
                     val dest = File(frame.guide.parentFile, "still-$outputId.img")
                     dest.writeBytes(bytes)
-                    val source = if (useVertex) "Vertex AI · Gemini" else "在线生成"
+                    val source = when {
+                        useTrial -> "免费体验 · Gemini"
+                        useVertex -> "Vertex AI · Gemini"
+                        else -> "在线生成"
+                    }
                     frame.copy(image = dest.absolutePath, source = source)
                 }
                 if (result != null) return@withContext result
@@ -46,7 +51,7 @@ internal class ImageGeneratorClient(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (useVertex) vertexMediaFailure(e, proxy = settings.activeVertexProxy != null)
+                if (useVertex) vertexMediaFailure(e, proxy = settings.activeVertexProxy != null, trial = useTrial)
                 else e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
             }
             frame.copy(image = frame.guide.absolutePath, source = "离线实拍 · $reason")
@@ -67,9 +72,15 @@ internal class ImageGeneratorClient(
         }
         val prompt = frame.prompt.withContinuityReference(continuity != null)
         val guide = frame.guide.readBytes()
-        return if (settings.mediaProvider != MediaProvider.ARK) {
-            vertex.image(settings.vertex, prompt, guide, cast, settings.activeVertexProxy, continuity)
-        } else arkImage(settings, prompt, guide, cast, continuity)
+        return when (settings.mediaProvider) {
+            MediaProvider.TRIAL -> vertex.image(
+                settings.vertex, prompt, guide, cast, proxy = null, continuity = continuity,
+                trialBase = settings.activeTrialBase, trialClientId = settings.trialClientId,
+            )
+            MediaProvider.VERTEX, MediaProvider.VERTEX_PROXY ->
+                vertex.image(settings.vertex, prompt, guide, cast, settings.activeVertexProxy, continuity)
+            MediaProvider.ARK -> arkImage(settings, prompt, guide, cast, continuity)
+        }
     }
 
     private suspend fun arkImage(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray, continuity: ByteArray?): ByteArray {
