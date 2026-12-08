@@ -322,14 +322,13 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                         })
                 }
             }
-            ReviewTab.ANIMATIC -> AnimaticPlayer(frames, close = { tab = ReviewTab.BOARD })
+            ReviewTab.ANIMATIC -> AnimaticPlayer(frames)
             ReviewTab.DELIVERY -> {
-                val current = frame ?: frames.firstOrNull()
+                val current = frame ?: frames.firstOrNull().takeUnless { showHistory }
                 if (current == null) {
                     EmptyReview(if (showHistory) "先选一镜历史分镜" else "拍下第一镜后即可交付")
                 } else {
-                    StoryboardExportSheet(state, current, archived = showHistory, forceShot = forceShotScope,
-                        close = { tab = ReviewTab.BOARD })
+                    StoryboardExportSheet(state, current, archived = showHistory, forceShot = forceShotScope)
                 }
             }
         }

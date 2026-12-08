@@ -29,6 +29,23 @@ data class ExportResult(
 
 data class ExportShotSummary(val number: Int, val focal: Int, val aspect: String, val motion: String)
 
+data class LanShotDetail(
+    val sequence: Int,
+    val number: Int,
+    val focal: Int,
+    val aspect: String,
+    val motion: String,
+    val actionPrompt: String,
+    val starred: Boolean,
+    val previewRelPath: String?,
+    val endPreviewRelPath: String?,
+    val videoRelPath: String?,
+    val promptZh: String,
+    val promptEn: String,
+    val promptFileRelPath: String,
+    val motionJsonRelPath: String,
+)
+
 data class SceneExportResult(
     val directory: File,
     val zip: File,
@@ -36,6 +53,7 @@ data class SceneExportResult(
     val promptText: String,
     val title: String,
     val shots: List<ExportShotSummary>,
+    val shotDetails: List<LanShotDetail> = emptyList(),
 )
 
 /** Packages white-model guides, generated stills, 10Hz camera trajectory JSON and Jimeng/Kling prompts. */
@@ -184,15 +202,17 @@ object StoryboardExporter {
         return result
     }
 
-    fun exportScenePack(ctx: Context, scene: SetState): SceneExportResult =
-        exportScenePack(exportDirectory(ctx), scene) { ctx.assets.open(it).use { stream -> stream.readBytes() } }
+    fun exportScenePack(ctx: Context, scene: SetState, shotsOverride: List<Still>? = null): SceneExportResult =
+        exportScenePack(exportDirectory(ctx), scene, shotsOverride) { ctx.assets.open(it).use { stream -> stream.readBytes() } }
 
     internal fun exportScenePack(
         base: File,
         scene: SetState,
+        shotsOverride: List<Still>? = null,
         readAsset: (String) -> ByteArray? = { null },
     ): SceneExportResult {
-        require(scene.board.isNotEmpty())
+        val selected = shotsOverride ?: scene.board
+        require(selected.isNotEmpty())
         val now = Date()
         val dir = createPackDirectory(base, "scene_${timestamp(now)}")
         val title = scene.projects.firstOrNull { it.projectId == scene.currentProjectId }?.name
@@ -201,9 +221,10 @@ object StoryboardExporter {
         val files = mutableListOf<String>()
         val shots = JSONArray()
         val summaries = mutableListOf<ExportShotSummary>()
+        val details = mutableListOf<LanShotDetail>()
         val rows = StringBuilder()
         val prompts = StringBuilder().appendLine("# $title · 分镜提示词")
-        for ((index, shot) in scene.board.withIndex()) {
+        for ((index, shot) in selected.withIndex()) {
             val folder = shotFolder(index + 1, shot.id)
             val shotPack = writeShotPack(File(dir, folder), shot, scene.props, exportedAt, readAsset)
             val media = shotPack.files.associateBy { it.substringBeforeLast('.') }
@@ -211,6 +232,12 @@ object StoryboardExporter {
             val (zh, en) = shot.videoPrompts(scene.props)
             val shotLabel = String.format(Locale.ROOT, "镜头 %02d", shot.number)
             summaries += summary
+            fun relative(name: String?) = name?.let { "$folder/$it" }
+            details += LanShotDetail(index + 1, shot.number, summary.focal, summary.aspect, summary.motion,
+                shot.actionPrompt, shot.starred,
+                relative(media["first_frame_still"] ?: media["first_frame_guide"]),
+                relative(media["last_frame_still"] ?: media["last_frame_guide"]),
+                relative(media["cinema_clip"]), zh, en, "$folder/jimeng_kling_prompt.txt", "$folder/camera_motion.json")
             files += shotPack.files.map { "$folder/$it" }
             prompts.appendLine()
                 .appendLine("## $shotLabel · ${summary.focal} mm · ${summary.aspect}")
@@ -236,7 +263,7 @@ object StoryboardExporter {
         }
         val promptText = prompts.toString()
         File(dir, "storyboard_prompts.md").writeText(promptText)
-        File(dir, "storyboard_sheet.html").writeText(sceneSheet(title, scene.board.size, rows.toString()))
+        File(dir, "storyboard_sheet.html").writeText(sceneSheet(title, selected.size, rows.toString()))
         val manifest = File(dir, "scene_manifest.json").apply {
             writeText(JSONObject().put("packId", dir.name).put("exportedAt", exportedAt)
                 .put("sceneId", scene.currentProjectId ?: JSONObject.NULL)
@@ -244,7 +271,7 @@ object StoryboardExporter {
                 .put("shots", shots).toString(2))
         }
         files += listOf("storyboard_prompts.md", "storyboard_sheet.html", manifest.name)
-        return SceneExportResult(dir, zipPack(dir, files), manifest, promptText, title, summaries)
+        return SceneExportResult(dir, zipPack(dir, files), manifest, promptText, title, summaries, details)
     }
 
     internal fun zipShot(pack: ExportResult): File = zipPack(pack.directory, pack.files)
