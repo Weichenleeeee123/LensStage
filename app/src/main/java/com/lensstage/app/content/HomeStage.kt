@@ -11,8 +11,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.boardId
-import com.lensstage.app.ui.GlassPaper
-import com.pico.spatial.ui.design.Text
 import com.lensstage.app.DESK_ID
 import com.lensstage.app.TABLE_ID
 import com.lensstage.app.audio.SoundCue
@@ -33,12 +31,16 @@ import com.lensstage.app.render.FilmSetRenderer
 import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.platform.FramingTracking
 import com.lensstage.app.state.LensStageStore
+import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.Space
 import com.lensstage.app.ui.ActionAxisWarning
 import com.lensstage.app.ui.Control
 import com.lensstage.app.ui.ControlTier
 import com.lensstage.app.ui.DropIn
+import com.lensstage.app.ui.GlassMint
+import com.lensstage.app.ui.PulsingDot
 import com.lensstage.app.ui.StudioBar
+import com.lensstage.app.ui.StudioDailiesCard
 import com.lensstage.app.ui.glassPanel
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
@@ -76,6 +78,9 @@ fun HomeStage(studio: Boolean) {
     val density = LocalDensity.current
     val lengths = LocalPhysicalLengthConverter.current
     val haptic = LocalHandControllerHaptic.current
+    val batch by FilmProduction.batchWork.collectAsState()
+    val videoWork by FilmProduction.videoWork.collectAsState()
+    val endWork by FilmProduction.endStillWork.collectAsState()
     var lastPlacementCue by remember { mutableLongStateOf(0L) }
 
     fun finishGesture() {
@@ -162,7 +167,7 @@ fun HomeStage(studio: Boolean) {
     LaunchedEffect(studio, navigator) {
         store.state.map { it.space to it.board }.distinctUntilChanged().collect { (space, _) ->
             if (studio || space == Space.STUDIO) return@collect
-            if (store.storyboardReveals.newSlots(store.state.value, includePending = false).isNotEmpty()) {
+            if (store.storyboardReveals.newSlots(store.state.value, includePending = true).isNotEmpty()) {
                 val id = boardId(0)
                 if (!navigator.restoreWindowContainer(id, tag = "wall")) {
                     navigator.openWindowContainer(id, tag = "wall")
@@ -218,6 +223,7 @@ fun HomeStage(studio: Boolean) {
             repeat(2) { withFrameNanos { } }
             navigator.minimizeWindowContainer(TABLE_ID)
             navigator.minimizeWindowContainer(DESK_ID)
+            navigator.minimizeWindowContainer(boardId(0))
         }
         StudioAudio.play(context, SoundCue.DROP_IN, scene.root)
         // Submit the handoff work before timing the first visible motion.
@@ -261,10 +267,20 @@ fun HomeStage(studio: Boolean) {
                 StudioKeys.advance(dt)
                 val shot = store.state.value.shot
                 store.advanceShot(dt)
+                store.advanceMotionPlayback(dt)
                 if (shot != null && store.state.value.shot == null)
                     Log.i("LensStage", "Completed $shot camera=${store.state.value.camera}")
                 frame = now
             }
+        }
+    }
+    LaunchedEffect(studio, state.space, state.activeMotionPlayback?.shotId) {
+        if (studio || state.space != Space.TABLE || state.activeMotionPlayback == null) return@LaunchedEffect
+        var previous = withFrameNanos { it }
+        while (isActive && store.state.value.activeMotionPlayback != null) {
+            val frame = withFrameNanos { it }
+            store.advanceMotionPlayback((frame - previous) * 1e-9f)
+            previous = frame
         }
     }
     val canManipulate = !studio || studioReady
@@ -285,6 +301,8 @@ fun HomeStage(studio: Boolean) {
                     val id = name.removePrefix("shot-pin-")
                     store.state.value.board.firstOrNull { it.id == id }?.let {
                         store.jumpToShotCamera(it)
+                        store.setMrPipVisible(true)
+                        if ((it.motion?.samples?.size ?: 0) >= 2) store.startMotionPlayback(it)
                         runCatching { haptic.feedback(HapticStep, HandController.Right) }
                     }
                 }
@@ -497,12 +515,6 @@ fun HomeStage(studio: Boolean) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val hint = when {
-                    !state.hasScene -> "① 在左侧说一句场景，或选一张灵感片场开始造景"
-                    !state.hasCapturedShot -> "可直接拖拽道具与沙盘相机"
-                    else -> null
-                }
-                hint?.let { Text(it, color = GlassPaper, fontSize = 16.sp, maxLines = 1) }
                 Control("布景台", tier = ControlTier.GHOST) {
                     if (!navigator.restoreWindowContainer(DESK_ID, tag = "controls")) {
                         navigator.openWindowContainer(DESK_ID, tag = "controls")
@@ -510,10 +522,20 @@ fun HomeStage(studio: Boolean) {
                 }
                 if (state.hasScene) {
                     Control("取景小窗", chosen = state.mrPipVisible, fontSize = 15.sp, tier = ControlTier.SECONDARY) { store.toggleMrPip() }
-                    Control("轴线", chosen = state.axisGuideVisible, fontSize = 15.sp, tier = ControlTier.SECONDARY) { store.toggleAxisGuide() }
-                    if (state.crossesActionAxis) ActionAxisWarning()
-                    DropIn()
                 }
+                if (state.board.isNotEmpty() || state.archivedShots.isNotEmpty()) {
+                    val busy = batch?.active == true || videoWork.values.any { it.active } || endWork.isNotEmpty() ||
+                        (state.board + state.archivedShots).any { it.source == "生成中" }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (busy) PulsingDot(GlassMint, active = true)
+                        Control("审片台 (${state.board.size})", fontSize = 15.sp) {
+                            val id = boardId(0)
+                            if (!navigator.restoreWindowContainer(id, tag = "wall")) navigator.openWindowContainer(id, tag = "wall")
+                        }
+                    }
+                }
+                if (state.crossesActionAxis) ActionAxisWarning()
+                if (state.hasScene) DropIn()
             }
         }
         AttachmentPanel("osd") {
@@ -522,7 +544,7 @@ fun HomeStage(studio: Boolean) {
         if (studio) {
             AttachmentPanel("storyboard") {
                 if (studioHud && state.board.isNotEmpty()) {
-                    Box(Modifier.size(700.dp, 500.dp)) { com.lensstage.app.ui.StoryboardPanel(slot = null, inStudio = true) }
+                    StudioDailiesCard()
                 }
             }
         }

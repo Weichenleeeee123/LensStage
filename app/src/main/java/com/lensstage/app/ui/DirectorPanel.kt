@@ -169,6 +169,14 @@ fun DirectorPanel() {
     var tab by rememberSaveable { mutableStateOf(DeskTab.AI) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var projectsOpen by rememberSaveable { mutableStateOf(false) }
+    var consumedSettings by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(state.openSettingsSeq) {
+        if (state.openSettingsSeq > consumedSettings) {
+            consumedSettings = state.openSettingsSeq
+            settingsOpen = true
+            projectsOpen = false
+        }
+    }
     Column(
         Modifier.fillMaxSize().glassPanel(22.dp).padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -352,6 +360,9 @@ private fun StageTuning(state: SetState) {
                 Control(if (catalogOpen) "＋ 添加道具 / AI 定制 ▴" else "＋ 添加道具 / AI 定制 ▾",
                     chosen = catalogOpen, fontSize = 16.sp, modifier = Modifier.weight(1f), tier = ControlTier.GHOST) {
                     catalogOpen = !catalogOpen
+                }
+                Control("轴线", chosen = state.axisGuideVisible, fontSize = 15.sp, tier = ControlTier.GHOST) {
+                    store.toggleAxisGuide()
                 }
                 Control(if (clearArmed) "确认清空?" else "清空", enabled = state.props.isNotEmpty(), fontSize = 15.sp,
                     chosen = clearArmed, tier = ControlTier.DANGER) {

@@ -9,6 +9,23 @@ import kotlin.math.sqrt
 
 data class MotionSample(val timeMs: Long, val camera: Camera)
 
+fun interpolateMotionCamera(samples: List<MotionSample>, elapsedMs: Float): Camera {
+    val first = samples.firstOrNull() ?: return Camera()
+    if (elapsedMs.isNaN() || elapsedMs <= first.timeMs) return first.camera
+    val last = samples.last()
+    if (elapsedMs >= last.timeMs) return last.camera
+    val nextIndex = samples.indexOfFirst { it.timeMs >= elapsedMs }
+    val (endTime, end) = samples[nextIndex]
+    if (elapsedMs == endTime.toFloat()) return end
+    val (startTime, start) = samples[nextIndex - 1]
+    val fraction = (elapsedMs - startTime) / (endTime - startTime)
+    fun angle(a: Float, b: Float) = MotionTranslator.wrapAngle(a + MotionTranslator.wrapAngle(b - a) * fraction)
+    return Camera(
+        start.position * (1f - fraction) + end.position * fraction,
+        angle(start.yaw, end.yaw), angle(start.pitch, end.pitch), angle(start.roll, end.roll),
+    )
+}
+
 data class BlockingKeyframe(
     val camera: Camera,
     val focal: Int,

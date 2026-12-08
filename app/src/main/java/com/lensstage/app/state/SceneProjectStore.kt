@@ -31,7 +31,8 @@ internal class SceneProjectStore(filesDir: File) {
     }
 
     fun saveDraft(state: SetState) = write("draft", encodeScene(state)
-        .put("draft", true).put("currentProjectId", state.currentProjectId).put("updatedAtMs", System.currentTimeMillis()))
+        .put("draft", true).put("currentProjectId", state.currentProjectId).put("draftBoardId", state.draftBoardId)
+        .put("updatedAtMs", System.currentTimeMillis()))
 
     fun loadDraft(newerThanMs: Long = Long.MIN_VALUE): SetState? = runCatching {
         val doc = JSONObject(projectFile("draft").readText())
@@ -46,10 +47,14 @@ internal class SceneProjectStore(filesDir: File) {
     private fun encodeScene(state: SetState) = JSONObject()
             .put("style", state.style.name).put("script", state.script).put("customStylePrompt", state.customStylePrompt)
             .put("castImagePath", state.castImagePath).put("anchorShotId", state.anchorShotId)
+            .put("anchorManuallyCleared", state.anchorManuallyCleared)
             .put("builtInCastStyle", state.builtInCastStyle?.name)
-            .put("camera", JSONObject().put("position", vector(state.camera.position)).put("yaw", state.camera.yaw)
-                .put("pitch", state.camera.pitch).put("roll", state.camera.roll))
-            .put("focal", state.focal).put("aspectScope", state.aspectScope).put("fullSet", state.fullSet)
+            .put("camera", (state.activeMotionPlayback?.returnCamera ?: state.camera).let { camera ->
+                JSONObject().put("position", vector(camera.position)).put("yaw", camera.yaw)
+                    .put("pitch", camera.pitch).put("roll", camera.roll)
+            })
+            .put("focal", state.activeMotionPlayback?.returnFocal ?: state.focal)
+            .put("aspectScope", state.activeMotionPlayback?.returnAspectScope ?: state.aspectScope).put("fullSet", state.fullSet)
             .put("selected", state.selected).put("props", JSONArray(state.props.map(::encodeProp)))
     fun load(id: String): SetState? {
         val file = projectFile(id)
@@ -67,6 +72,8 @@ internal class SceneProjectStore(filesDir: File) {
             currentProjectId = id, style = Style.valueOf(doc.getString("style")), script = doc.getString("script"),
             customStylePrompt = doc.optString("customStylePrompt"), castImagePath = doc.textOrNull("castImagePath"),
             anchorShotId = doc.textOrNull("anchorShotId"),
+            anchorManuallyCleared = doc.optBoolean("anchorManuallyCleared"),
+            draftBoardId = doc.textOrNull("draftBoardId").takeIf { doc.optBoolean("draft") },
             builtInCastStyle = doc.textOrNull("builtInCastStyle")?.let(Style::valueOf),
             camera = Camera(camera.getJSONArray("position").vector(), camera.float("yaw"), camera.float("pitch"),
                 camera.optDouble("roll", 0.0).toFloat()),

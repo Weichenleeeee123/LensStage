@@ -22,7 +22,7 @@ fun mainApp(scope: SpatialAppScope) = with(scope) {
     Stage(id = STUDIO_ID) { PicoTheme { HomeStage(studio = true) } }
     WindowContainer(
         id = boardId(0), form = Form.Planar,
-        defaultSize = WindowContainerSize(width = 820.dp, height = 560.dp),
+        defaultSize = WindowContainerSize(width = 860.dp, height = 580.dp),
         enableMaterialBackground = false,
         placement = { containers.firstOrNull { it.id == TABLE_ID }?.let { Placement.right(it, 205.dp) } ?: Placement.none() }
     ) { PicoTheme { StoryboardPanel(slot = null, inStudio = false) } }

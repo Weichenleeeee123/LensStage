@@ -8,10 +8,13 @@ import com.lensstage.app.ai.DEFAULT_TRIAL_BASE
 import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.ai.TrialClientIdentity
+import com.lensstage.app.ai.TrialQuota
+import com.lensstage.app.ai.TrialQuotaClient
 import com.lensstage.app.ai.VertexMediaSettings
 import com.lensstage.app.ai.VertexProxySettings
 import com.lensstage.app.domain.*
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +31,15 @@ private const val NO_SELECTION = -1
 
 enum class Space { TABLE, STUDIO }
 data class ShotArrival(val id: String, val atNanos: Long)
+data class MotionPlayback(
+    val shotId: String,
+    val samples: List<MotionSample>,
+    val durationMs: Float,
+    val elapsedMs: Float = 0f,
+    val returnCamera: Camera,
+    val returnFocal: Int,
+    val returnAspectScope: Boolean,
+)
 data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_SELECTION,
                     val space: Space = Space.TABLE, val camera: Camera = Camera(),
                     val progress: Float = 0f, val shot: Shot? = null, val focal: Int = 24,
@@ -55,7 +67,13 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     internal val followControllerPose: Boolean = false,
                     val motionDurationSec: Int = 5,
                     val pendingStartKeyframe: BlockingKeyframe? = null,
-                    internal val openHistorySeq: Long = 0L) {
+                    internal val openHistorySeq: Long = 0L,
+                    val autoRenderStill: Boolean = true,
+                    internal val anchorManuallyCleared: Boolean = false,
+                    internal val draftBoardId: String? = null,
+                    val activeMotionPlayback: MotionPlayback? = null,
+                    val trialQuota: TrialQuota? = null,
+                    internal val openSettingsSeq: Long = 0L) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
     internal val crossesActionAxis: Boolean get() {
@@ -96,15 +114,23 @@ object LensStageStore {
         val props: List<Prop>, val selected: Int, val style: Style, val script: String, val fullSet: Boolean,
         val customStylePrompt: String, val castImagePath: String?, val anchorShotId: String?,
         val camera: Camera, val focal: Int, val aspectScope: Boolean, val builtInCastStyle: Style?,
+        val anchorManuallyCleared: Boolean,
+        val boardIds: List<String>?,
+        val draftBoardId: String?,
+        val projectId: String?,
     ) {
         fun restore(state: SetState) = state.copy(props = props, selected = selected, style = style, script = script,
             fullSet = fullSet, customStylePrompt = customStylePrompt, castImagePath = castImagePath, anchorShotId = anchorShotId,
             camera = camera, focal = focal, aspectScope = aspectScope, builtInCastStyle = builtInCastStyle,
-            construction = null, adjustment = null, shot = null)
+            anchorManuallyCleared = anchorManuallyCleared,
+            construction = null, adjustment = null, shot = null, activeMotionPlayback = null)
     }
 
-    private fun SetState.sceneSnapshot() = SceneSnapshot(props, selected, style, script, fullSet,
-        customStylePrompt, castImagePath, anchorShotId, camera, focal, aspectScope, builtInCastStyle)
+    private fun SetState.sceneSnapshot(includeBoard: Boolean = false) = SceneSnapshot(props, selected, style, script, fullSet,
+        customStylePrompt, castImagePath, anchorShotId,
+        activeMotionPlayback?.returnCamera ?: camera, activeMotionPlayback?.returnFocal ?: focal,
+        activeMotionPlayback?.returnAspectScope ?: aspectScope, builtInCastStyle, anchorManuallyCleared,
+        if (includeBoard) board.map(Still::id) else null, draftBoardId, currentProjectId)
 
     private const val UNDO_LIMIT = 20
     private val historyLock = Any()
@@ -153,7 +179,7 @@ object LensStageStore {
             if (!mutable.compareAndSet(current, updated)) continue
             if (changed) scheduleDraft()
             if (record) {
-                undoStack.push(current.sceneSnapshot())
+                undoStack.push(current.sceneSnapshot(includeBoard = current.sceneRevision != next.sceneRevision))
                 redoStack.clear()
                 if (gesture == null) activeGestures.clear() else gestureRecorded = true
             }
@@ -166,10 +192,25 @@ object LensStageStore {
         val snapshot = from.removeLastOrNull() ?: return@synchronized
         while (true) {
             val current = mutable.value
-            val next = snapshot.restore(current).copy(canUndo = undoStack.isNotEmpty() || to === undoStack,
+            var restored = snapshot.restore(current)
+            val ids = snapshot.boardIds
+            if (ids != null) {
+                val shots = (current.board + current.archivedShots).associateBy(Still::id)
+                val active = ids.mapNotNull(shots::get)
+                val activeIds = ids.toHashSet()
+                restored = restored.copy(
+                    board = active,
+                    archivedShots = shots.values.filterNot { it.id in activeIds },
+                    draftBoardId = snapshot.draftBoardId, currentProjectId = snapshot.projectId,
+                    shotArrivals = emptyMap(), recalledShotId = null, pendingStartKeyframe = null,
+                    boardSlotOffset = active.minOfOrNull { it.number }?.minus(1) ?: shots.values.maxOfOrNull { it.number },
+                    sceneRevision = current.sceneRevision + 1,
+                )
+            }
+            val next = restored.copy(canUndo = undoStack.isNotEmpty() || to === undoStack,
                 canRedo = redoStack.isNotEmpty() || to === redoStack)
             if (!mutable.compareAndSet(current, next)) continue
-            to.push(current.sceneSnapshot())
+            to.push(current.sceneSnapshot(includeBoard = ids != null))
             scheduleDraft()
             break
         }
@@ -199,9 +240,27 @@ object LensStageStore {
     var config = initialConfig
         private set
     fun configure(value: AiSettings) {
+        val previous = config
         config = value
-        mutable.update { it.copy(onlineReady = value.llmReady || value.mediaReady) }
+        mutable.update { it.copy(onlineReady = value.llmReady || value.mediaReady,
+            trialQuota = it.trialQuota.takeIf { previous.mediaProvider == value.mediaProvider &&
+                previous.activeTrialBase == value.activeTrialBase && previous.trialClientId == value.trialClientId }) }
     }
+
+    internal fun requestOpenSettings() = mutable.update { it.copy(openSettingsSeq = it.openSettingsSeq + 1L) }
+    internal fun updateTrialQuota(quota: TrialQuota?) = mutable.update { it.copy(trialQuota = quota) }
+    @Synchronized
+    internal fun refreshTrialQuotaAsync() {
+        val settings = config
+        quotaJob?.cancel()
+        if (settings.mediaProvider != MediaProvider.TRIAL) return
+        val base = settings.activeTrialBase ?: return
+        quotaJob = draftScope.launch {
+            val quota = TrialQuotaClient().fetch(base, settings.trialClientId)
+            if (isActive && config === settings) updateTrialQuota(quota)
+        }
+    }
+    private var quotaJob: Job? = null
     private const val MEDIA_PREFS = "media_connection"
     private const val SCENE_PREFS = "scene_projects"
     private val debugProxy = VertexProxySettings.fromDebugEnv(
@@ -266,6 +325,7 @@ object LensStageStore {
             savedConfig.vision, savedConfig.image, savedConfig.edits, savedConfig.video,
             llmBase, initialConfig.llmKey.ifBlank { secret("llm-key", llmBase) }, provider, vertex, restoredProxy,
             trialBase = trialBase, trialClientId = trialClientId))
+        refreshTrialQuotaAsync()
     }
 
     internal fun saveConnection(context: Context, value: AiSettings) {
@@ -314,6 +374,7 @@ object LensStageStore {
                 BuildConfig.DEFAULT_VERTEX_ACCESS_TOKEN, prefs.getString("project", null)))
             .apply()
         configure(persistedValue)
+        refreshTrialQuotaAsync()
     }
 
     private fun scenePrefs(context: Context) = context.getSharedPreferences(SCENE_PREFS, Context.MODE_PRIVATE)
@@ -344,12 +405,13 @@ object LensStageStore {
     internal fun saveProject(filesDir: File, name: String): SceneProjectInfo = synchronized(historyLock) {
         val projects = SceneProjectStore(filesDir)
         val saved = projects.save(state.value, name)
+        val draftId = state.value.draftBoardId
         val board = state.value.board.map { frame ->
-            if (frame.projectId != null) frame
+            if (frame.projectId != null && frame.projectId != draftId) frame
             else frame.copy(projectId = saved.projectId).also(FilmProduction::save)
         }
         val list = projects.list()
-        mutable.update { it.copy(projects = list, currentProjectId = saved.projectId, board = board) }
+        mutable.update { it.copy(projects = list, currentProjectId = saved.projectId, draftBoardId = null, board = board) }
         clearDraft(filesDir, projects)
         saved
     }
@@ -435,10 +497,12 @@ object LensStageStore {
         activeGestures.clear()
         mutable.update { current ->
             val shots = (current.board + current.archivedShots).distinctBy { it.id }
-            val (board, archived) = shots.partition { scene.currentProjectId != null && it.projectId == scene.currentProjectId }
+            val activeId = scene.currentProjectId ?: scene.draftBoardId
+            val (board, archived) = shots.partition { activeId != null && it.projectId == activeId }
             val anchor = scene.anchorShotId?.takeIf { id -> shots.any { it.id == id } }
             scene.sceneSnapshot().restore(current).copy(
                 currentProjectId = scene.currentProjectId,
+                draftBoardId = scene.draftBoardId,
                 board = board, archivedShots = archived, shotArrivals = emptyMap(),
                 boardSlotOffset = board.minOfOrNull { it.number }?.minus(1) ?: shots.maxOfOrNull { it.number } ?: 0,
                 sceneRevision = current.sceneRevision + 1,
@@ -460,24 +524,34 @@ object LensStageStore {
     fun setCustomStylePrompt(text: String, gesture: Any? = null) = sceneChange(gesture) { it.copy(customStylePrompt = text) }
 
     internal fun requestOpenHistory() = mutable.update { it.copy(openHistorySeq = it.openHistorySeq + 1L) }
-    fun setAnchorShot(shotId: String?) = sceneChange { it.copy(anchorShotId = shotId) }
+    fun setAnchorShot(shotId: String?) = sceneChange {
+        it.copy(anchorShotId = shotId, anchorManuallyCleared = shotId == null)
+    }
+    fun setAutoRenderStill(enabled: Boolean) = mutable.update { it.copy(autoRenderStill = enabled) }
+    fun toggleAutoRenderStill() = mutable.update { it.copy(autoRenderStill = !it.autoRenderStill) }
     internal fun restoreShotHistory(shots: List<Still>) = synchronized(historyLock) {
         mutable.update { s -> s.copy(archivedShots = shots, boardSlotOffset = shots.maxOfOrNull { it.number } ?: 0) }
     }
 
     fun publish(frame: Still) = synchronized(historyLock) {
-        mutable.update { it.withShot(frame) }
+        val before = mutable.getAndUpdate { it.withShot(frame) }
+        if (before.anchorShotId != state.value.anchorShotId) scheduleDraft()
     }
 
     internal fun publishExposure(frame: Still, sceneRevision: Long) = synchronized(historyLock) {
         val current = state.value
         val sameScene = current.sceneRevision == sceneRevision
-        val scoped = if (sameScene && frame.projectId == null) frame.copy(projectId = current.currentProjectId) else frame
+        val draftId = if (sameScene && current.currentProjectId == null) {
+            current.draftBoardId ?: "draft-${UUID.randomUUID()}"
+        } else current.draftBoardId
+        val scoped = if (sameScene) frame.copy(projectId = current.currentProjectId ?: draftId) else frame
         FilmProduction.save(scoped)
         mutable.update {
-            if (sameScene || (scoped.projectId != null && scoped.projectId == it.currentProjectId)) it.withShot(scoped)
+            if (sameScene || (scoped.projectId != null && scoped.projectId == (it.currentProjectId ?: it.draftBoardId)))
+                it.copy(draftBoardId = draftId).withShot(scoped)
             else it.copy(archivedShots = it.archivedShots + scoped)
         }
+        if (current.draftBoardId != draftId || current.anchorShotId != state.value.anchorShotId) scheduleDraft()
     }
 
     private fun SetState.withShot(frame: Still): SetState {
@@ -488,6 +562,7 @@ object LensStageStore {
         val arrived = old?.image == null && frame.image != null
         return copy(
             board = if (old == null) board + frame else board.map { if (it.id == frame.id) frame else it },
+            anchorShotId = anchorShotId ?: frame.id.takeIf { !anchorManuallyCleared && frame.generatedReferencePath() != null },
             shotArrivals = if (arrived) shotArrivals + (boardSlot(frame.number) to ShotArrival(frame.id, System.nanoTime()))
                 else shotArrivals
         )
@@ -499,7 +574,8 @@ object LensStageStore {
             val updated = change(current)
             if (current != updated) {
                 if (persist) FilmProduction.save(updated)
-                mutable.update { it.withShot(updated) }
+                val before = mutable.getAndUpdate { it.withShot(updated) }
+                if (before.anchorShotId != state.value.anchorShotId) scheduleDraft()
             }
             true
         }
@@ -515,7 +591,7 @@ object LensStageStore {
     fun jumpToShotCamera(frame: Still) {
         draftChange {
             it.copy(camera = frame.camera, focal = frame.focal, aspectScope = frame.aspectScope, shot = null,
-                recalledShotId = frame.id)
+                recalledShotId = frame.id, activeMotionPlayback = null)
         }
     }
 
@@ -561,11 +637,17 @@ object LensStageStore {
 
     fun applyBlueprint(props: List<Prop>, script: String, style: Style? = null, setup: CameraSetup? = null) = sceneChange { s ->
         val start = s.nextPropId()
+        val base = if (s.hasScene && s.board.isNotEmpty()) {
+            s.copy(board = emptyList(), archivedShots = (s.board + s.archivedShots).distinctBy(Still::id),
+                currentProjectId = null, draftBoardId = null, shotArrivals = emptyMap(), recalledShotId = null,
+                boardSlotOffset = (s.board + s.archivedShots).maxOfOrNull { it.number })
+        } else s
         val next = props.mapIndexed { i,p -> p.copy(id=start+i) }
         val camera = setup ?: CameraPreset.WIDE.setup(next)
-        s.copy(props = next, selected = (next.firstOrNull { it.buildRole == BuildRole.HERO } ?: next.firstOrNull())?.id ?: NO_SELECTION,
+        base.copy(props = next, selected = (next.firstOrNull { it.buildRole == BuildRole.HERO } ?: next.firstOrNull())?.id ?: NO_SELECTION,
             script = script, style = style ?: s.style, fullSet = true,
-            camera = camera.camera, focal = camera.focal, shot = null, adjustment = null)
+            camera = camera.camera, focal = camera.focal, shot = null, adjustment = null, activeMotionPlayback = null,
+            pendingStartKeyframe = null, anchorShotId = null, anchorManuallyCleared = false, sceneRevision = s.sceneRevision + 1)
             .let { updated ->
                 if (next.isEmpty()) updated.copy(construction = null)
                 else updated.startConstruction(next.mapTo(mutableSetOf()) { it.id }, fullSet = true)
@@ -696,7 +778,7 @@ object LensStageStore {
     fun stage(entered: Boolean) = mutable.update { s ->
         s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null,
             construction = null, adjustment = null, mrPipVisible = !entered && s.mrPipVisible,
-            followHeadPose = false, followControllerPose = false, pendingStartKeyframe = null)
+            followHeadPose = false, followControllerPose = false, pendingStartKeyframe = null, activeMotionPlayback = null)
     }
     internal fun markStudioReady(ready: Boolean) = mutable.update {
         it.copy(progress = if (ready) 1f else 0f,
@@ -704,16 +786,17 @@ object LensStageStore {
             pendingStartKeyframe = it.pendingStartKeyframe.takeIf { ready })
     }
     fun toggleFollowHeadPose() = mutable.update {
-        it.copy(followHeadPose = !it.followHeadPose, followControllerPose = false, shot = null)
+        it.copy(followHeadPose = !it.followHeadPose, followControllerPose = false, shot = null, activeMotionPlayback = null)
     }
     fun setFollowHeadPose(enabled: Boolean) = mutable.update {
-        it.copy(followHeadPose = enabled, followControllerPose = false, shot = if (enabled) null else it.shot)
+        it.copy(followHeadPose = enabled, followControllerPose = false, shot = if (enabled) null else it.shot,
+            activeMotionPlayback = null)
     }
     internal fun toggleFollowControllerPose() = mutable.update {
-        it.copy(followHeadPose = false, followControllerPose = !it.followControllerPose, shot = null)
+        it.copy(followHeadPose = false, followControllerPose = !it.followControllerPose, shot = null, activeMotionPlayback = null)
     }
     internal fun setFollowControllerPose() = mutable.update {
-        it.copy(followHeadPose = false, followControllerPose = true, shot = null)
+        it.copy(followHeadPose = false, followControllerPose = true, shot = null, activeMotionPlayback = null)
     }
     internal fun applyTrackedFraming(delta: V3, yaw: Float, pitch: Float) = draftChange {
         if (it.space != Space.STUDIO || it.progress != 1f || (!it.followHeadPose && !it.followControllerPose)) it
@@ -724,21 +807,24 @@ object LensStageStore {
         ).bounded())
     }
     fun move(right: Float, up: Float, forward: Float) = draftChange {
-        it.copy(camera = it.camera.translate(right,up,forward).bounded(), shot = null)
+        it.copy(camera = it.camera.translate(right,up,forward).bounded(), shot = null, activeMotionPlayback = null)
     }
     internal fun dragMrCamera(delta: V3) = draftChange {
-        it.copy(camera = moveCameraFromMrTable(it.camera, delta), shot = null)
+        it.copy(camera = moveCameraFromMrTable(it.camera, delta), shot = null, activeMotionPlayback = null)
     }
     fun look(yaw: Float, pitch: Float) = draftChange {
-        it.copy(camera = it.camera.copy(yaw = it.camera.yaw+yaw, pitch = (it.camera.pitch+pitch).coerceIn(-80f,80f)), shot = null)
+        it.copy(camera = it.camera.copy(yaw = it.camera.yaw+yaw, pitch = (it.camera.pitch+pitch).coerceIn(-80f,80f)),
+            shot = null, activeMotionPlayback = null)
     }
     fun setCameraRoll(roll: Float) {
-        if (roll.isFinite()) draftChange { it.copy(camera = it.camera.copy(roll = roll).bounded(), shot = null) }
+        if (roll.isFinite()) draftChange {
+            it.copy(camera = it.camera.copy(roll = roll).bounded(), shot = null, activeMotionPlayback = null)
+        }
     }
     fun startShot(shot: Shot) {
         shotStart = state.value.camera
         shotTime = 0f
-        mutable.update { it.copy(shot = shot, followHeadPose = false, followControllerPose = false) }
+        mutable.update { it.copy(shot = shot, followHeadPose = false, followControllerPose = false, activeMotionPlayback = null) }
     }
     fun advanceShot(dt: Float) {
         val shot = state.value.shot ?: return
@@ -748,10 +834,51 @@ object LensStageStore {
     fun cameraPreset(preset: CameraPreset) = draftChange {
         val setup = preset.setup(it.props)
         it.copy(camera = setup.camera, focal = it.pendingStartKeyframe?.focal ?: setup.focal, shot = null,
-            followHeadPose = false, followControllerPose = false)
+            followHeadPose = false, followControllerPose = false, activeMotionPlayback = null)
     }
     fun resetCamera() = draftChange {
-        it.copy(camera = if (it.fullSet) CameraPreset.WIDE.setup(it.props).camera else Camera(), shot = null)
+        it.copy(camera = if (it.fullSet) CameraPreset.WIDE.setup(it.props).camera else Camera(), shot = null,
+            activeMotionPlayback = null)
+    }
+
+    fun startMotionPlayback(shot: Still) {
+        val samples = shot.motion?.samples?.takeIf { it.size >= 2 } ?: return
+        val duration = samples.last().timeMs.toFloat() - samples.first().timeMs.toFloat()
+        if (duration <= 0f) return
+        mutable.update { state ->
+            val original = state.stopPlayback(restoreCamera = true)
+            val playback = MotionPlayback(shot.id, samples, duration, returnCamera = original.camera,
+                returnFocal = original.focal, returnAspectScope = original.aspectScope)
+            original.copy(activeMotionPlayback = playback, camera = samples.first().camera,
+                focal = shot.focal, aspectScope = shot.aspectScope, shot = null, followHeadPose = false,
+                followControllerPose = false, recalledShotId = shot.id,
+                mrPipVisible = original.mrPipVisible || original.space == Space.TABLE && original.hasScene,
+                viewfinderVisible = original.viewfinderVisible || original.space == Space.STUDIO)
+        }
+    }
+
+    fun advanceMotionPlayback(dtSec: Float) {
+        if (!dtSec.isFinite() || dtSec <= 0f) return
+        mutable.update { state ->
+            val playback = state.activeMotionPlayback ?: return@update state
+            val elapsed = playback.elapsedMs + dtSec * 1000f
+            if (elapsed > playback.durationMs && playback.elapsedMs == playback.durationMs) {
+                state.stopPlayback(restoreCamera = true)
+            } else {
+                val progress = elapsed.coerceAtMost(playback.durationMs)
+                state.copy(camera = interpolateMotionCamera(playback.samples, progress + playback.samples.first().timeMs),
+                    activeMotionPlayback = playback.copy(elapsedMs = progress))
+            }
+        }
+    }
+
+    fun stopMotionPlayback(restoreCamera: Boolean = true) = mutable.update { it.stopPlayback(restoreCamera) }
+
+    private fun SetState.stopPlayback(restoreCamera: Boolean): SetState {
+        val playback = activeMotionPlayback ?: return this
+        if (!restoreCamera) return copy(activeMotionPlayback = null)
+        return copy(activeMotionPlayback = null, camera = playback.returnCamera, focal = playback.returnFocal,
+            aspectScope = playback.returnAspectScope)
     }
     fun triggerFlash() = mutable.update { it.copy(flashSeq = it.flashSeq + 1L, construction = null, adjustment = null) }
     fun setMotionDuration(sec: Int) {
@@ -779,6 +906,9 @@ object LensStageStore {
     fun toggleViewfinder() = mutable.update { it.copy(viewfinderVisible = !it.viewfinderVisible) }
     fun toggleMrPip() = mutable.update {
         if (it.hasScene && it.space == Space.TABLE) it.copy(mrPipVisible = !it.mrPipVisible) else it
+    }
+    internal fun setMrPipVisible(visible: Boolean) = mutable.update {
+        it.copy(mrPipVisible = visible && it.hasScene && it.space == Space.TABLE)
     }
     internal fun hideMrPip() = mutable.update { it.copy(mrPipVisible = false) }
     fun toggleAxisGuide() = mutable.update { it.copy(axisGuideVisible = !it.axisGuideVisible) }

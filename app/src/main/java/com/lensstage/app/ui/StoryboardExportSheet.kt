@@ -85,17 +85,17 @@ private class StoryboardExportControls(
 }
 
 @Composable
-internal fun StoryboardExportSheet(scene: SetState, frame: Still, archived: Boolean, close: () -> Unit) {
+internal fun StoryboardExportSheet(scene: SetState, frame: Still, archived: Boolean, forceShot: Boolean = false, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snapshot = remember { scene }
-    val initial = remember { if (snapshot.board.size > 1 && !archived) ExportScope.SCENE else ExportScope.SHOT }
+    val initial = remember { if (snapshot.board.size > 1 && !archived && !forceShot) ExportScope.SCENE else ExportScope.SHOT }
     val controls = remember(context, scope, frame.id) {
         StoryboardExportControls(context.applicationContext, scope, snapshot, frame, initial)
     }
     LaunchedEffect(controls) { controls.select(initial) }
     val pack = controls.pack
-    var share by remember { mutableStateOf(false) }
+    var share by remember { mutableStateOf(true) }
     var url by remember(pack, share) { mutableStateOf<String?>(null) }
     var lanError by remember(pack, share) { mutableStateOf(false) }
     var copied by remember(pack) { mutableStateOf(false) }
@@ -126,9 +126,11 @@ internal fun StoryboardExportSheet(scene: SetState, frame: Still, archived: Bool
                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Control("关闭", fontSize = 15.sp, tier = ControlTier.GHOST, onClick = close)
         }
-        if (snapshot.board.size > 1) {
+        if (archived) {
+            StatusPill("历史镜头 (#${sequenceLabel(snapshot.archivedShots.indexOfFirst { it.id == frame.id } + 1)})")
+        } else if (snapshot.board.size > 1) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val number = frame.number.toString().padStart(2, '0')
+                val number = sequenceLabel(snapshot.board.indexOfFirst { it.id == frame.id } + 1)
                 Control("整场制片包 (${snapshot.board.size}镜)", chosen = controls.selected == ExportScope.SCENE,
                     enabled = !controls.busy, fontSize = 15.sp) { controls.select(ExportScope.SCENE) }
                 Control("当前镜头 (#$number)", chosen = controls.selected == ExportScope.SHOT,
@@ -147,11 +149,10 @@ internal fun StoryboardExportSheet(scene: SetState, frame: Still, archived: Bool
             return@Column
         }
         Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("本机 ZIP · ${pack.shots.size} 镜", color = GlassMuted, fontSize = 14.sp)
-            Text(pack.zip.absolutePath, color = GlassPaper, fontSize = 15.sp, style = MonoNumStyle, maxLines = 3)
+            Text("本机 ZIP 已保存 · ${pack.zip.name}", color = GlassMuted, fontSize = 14.sp, maxLines = 1)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Control(if (copied) "已复制" else "复制提示词", chosen = copied, fontSize = 15.sp) {
+            Control(if (copied) "已复制" else "复制全部提示词", chosen = copied, fontSize = 15.sp) {
                 context.getSystemService(ClipboardManager::class.java)
                     ?.setPrimaryClip(ClipData.newPlainText("LensStage 分镜提示词", pack.prompts))
                 copied = true

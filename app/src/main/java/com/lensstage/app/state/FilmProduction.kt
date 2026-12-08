@@ -3,6 +3,7 @@ package com.lensstage.app.state
 import android.content.Context
 import android.util.Log
 import com.lensstage.app.ai.ImageGeneratorClient
+import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.audio.SoundCue
 import com.lensstage.app.audio.StudioAudio
 import com.lensstage.app.domain.*
@@ -28,6 +29,14 @@ internal object FilmProduction {
     private val mutableVideo = MutableStateFlow<Map<String, VideoWork>>(emptyMap())
     private val videoJobs = mutableMapOf<String, Job>()
     internal val videoWork = mutableVideo.asStateFlow()
+    private val mutableBatch = MutableStateFlow<BatchStillWork?>(null)
+    val batchWork = mutableBatch.asStateFlow()
+    private val mutableEndStills = MutableStateFlow<Set<String>>(emptySet())
+    val endStillWork = mutableEndStills.asStateFlow()
+    private var batchJob: Job? = null
+
+    private const val DRAFT_SOURCE = "白模草稿 · 可出剧照"
+    private const val END_GUIDE_SOURCE = "白模可查看 · 可按需补全尾帧"
 
     internal fun allocateShotNumber(board: List<Still>): Int {
         val floor = board.maxOfOrNull { it.number } ?: 0
@@ -52,10 +61,13 @@ internal object FilmProduction {
                 val frame=Still(id,number,snap.focal,snap.style,snap.script,
                     snap.camera,snap.exposurePrompt(anchor),
                     guide.file,guide.millis,aspectScope=snap.aspectScope,
-                    castImagePath = snap.castImagePath, anchorImagePath = anchor, projectId = snap.currentProjectId)
+                    source = if (snap.autoRenderStill) "生成中" else DRAFT_SOURCE,
+                    castImagePath = snap.castImagePath, anchorImagePath = anchor,
+                    projectId = snap.currentProjectId ?: snap.draftBoardId)
                 LensStageStore.publishExposure(frame, snap.sceneRevision)
                 pending = frame
                 onGuide("${guide.millis.toInt()} ms")
+                if (!snap.autoRenderStill) return@launch
                 val completed=ImageGeneratorClient().generate(ctx,settings,frame,snap.castImagePath,anchor,snap.builtInCastStyle)
                 finishStills(ctx, completed)
                 Log.i("LensStageBoard","Ready shot=${frame.number} source=${completed.source}")
@@ -86,7 +98,8 @@ internal object FilmProduction {
         val number = allocateShotNumber(boardSnapshot)
         val id = startGuide.file.nameWithoutExtension.removePrefix("guide-")
         val anchor = startSnap.continuityAnchorPath()
-        val clip = MotionClip(samples, analysis, endSnap.camera, endGuide.file)
+        val clip = MotionClip(samples, analysis, endSnap.camera, endGuide.file,
+            endSource = if (startSnap.autoRenderStill) END_GUIDE_SOURCE else "白模草稿")
         val pending = Still(
             id = id,
             number = number,
@@ -97,30 +110,24 @@ internal object FilmProduction {
             prompt = startSnap.exposurePrompt(anchor),
             guide = startGuide.file,
             millis = startGuide.millis,
+            source = if (startSnap.autoRenderStill) "生成中" else DRAFT_SOURCE,
             motion = clip,
             aspectScope = startSnap.aspectScope,
             castImagePath = startSnap.castImagePath,
             anchorImagePath = anchor,
-            projectId = startSnap.currentProjectId,
+            projectId = startSnap.currentProjectId ?: startSnap.draftBoardId,
         )
         LensStageStore.publishExposure(pending, startSnap.sceneRevision)
         onReady("${analysis.summaryZh} (${samples.size}帧)")
+        if (!startSnap.autoRenderStill) return
         Log.i(
             "LensStageMotion",
             "Recorded shot=$number samples=${samples.size} primary=${analysis.primary} secondary=${analysis.secondary} intensity=${analysis.intensity} startMs=${startGuide.millis.toInt()} endMs=${endGuide.millis.toInt()}"
         )
         scope.launch {
             try {
-                val client = ImageGeneratorClient()
-                val endSeed = pending.copy(
-                    id = "$id-end",
-                    camera = endSnap.camera,
-                    guide = endGuide.file,
-                    millis = endGuide.millis
-                )
-                val completed = generateMotionFrames(pending, endSeed, startSnap, endSnap) { frame, cast, continuity ->
-                    client.generate(ctx, settings, frame, cast, continuity, startSnap.builtInCastStyle)
-                }
+                val completed = ImageGeneratorClient().generate(ctx, settings, pending, pending.castImagePath, anchor,
+                    startSnap.builtInCastStyle)
                 finishStills(ctx, completed)
                 Log.i("LensStageBoard", "Ready motion shot=$number source=${completed.source}")
             } catch (e: CancellationException) { throw e }
@@ -152,32 +159,11 @@ internal object FilmProduction {
     fun rerollStill(ctx: Context, frame: Still, snap: SetState, customActionPrompt: String) {
         val original = LensStageStore.state.value.findShot(frame.id) ?: return
         if (original.source == "生成中") return
-        val anchor = snap.continuityAnchorPath()
-        val direction = snap.copy(camera = original.camera, focal = original.focal, style = original.style,
-            script = original.script, aspectScope = original.aspectScope)
-        val seed = original.copy(
-            prompt = direction.exposurePrompt(anchor, customActionPrompt),
-            actionPrompt = customActionPrompt,
-            castImagePath = snap.castImagePath,
-            anchorImagePath = anchor,
-        )
         LensStageStore.updateShotActionPrompt(frame.id, customActionPrompt)
         LensStageStore.updateExistingShot(frame.id, persist = false) { it.copy(source = "生成中") }
-        val settings = LensStageStore.config
-        val version = UUID.randomUUID()
         scope.launch {
             try {
-                val client = ImageGeneratorClient()
-                val motion = seed.motion
-                val result = if (motion == null) {
-                    client.generate(ctx, settings, seed, seed.castImagePath, anchor, snap.builtInCastStyle, "${seed.id}.$version")
-                } else {
-                    val end = seed.copy(id = "${seed.id}-end", camera = motion.endCamera, guide = motion.endGuide)
-                    generateMotionFrames(seed, end, direction, direction.copy(camera = motion.endCamera), anchor) { shot, cast, continuity ->
-                        client.generate(ctx, settings, shot, cast, continuity, snap.builtInCastStyle, "${shot.id}.$version")
-                    }
-                }
-                finishStills(ctx, result)
+                renderStartStill(ctx, original.copy(actionPrompt = customActionPrompt), snap, ImageGeneratorClient())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -187,14 +173,117 @@ internal object FilmProduction {
         }
     }
 
+    fun renderEndFrameStill(ctx: Context, frame: Still, snap: SetState) {
+        val original = LensStageStore.state.value.findShot(frame.id) ?: return
+        val motion = original.motion ?: return
+        if (original.id in mutableEndStills.value || motion.generatedEndPath() != null) return
+        mutableEndStills.update { it + original.id }
+        scope.launch {
+            val anchor = original.generatedReferencePath()
+            val direction = snap.copy(camera = motion.endCamera, focal = original.focal,
+                style = original.style, script = original.script, aspectScope = original.aspectScope,
+                castImagePath = original.castImagePath)
+            val seed = original.copy(id = "${original.id}-end", camera = motion.endCamera, guide = motion.endGuide,
+                prompt = direction.exposurePrompt(anchor, original.actionPrompt))
+            val settings = LensStageStore.config
+            try {
+                val result = ImageGeneratorClient().generate(ctx, settings, seed, original.castImagePath, anchor, snap.builtInCastStyle)
+                withContext(Dispatchers.IO) {
+                    LensStageStore.updateExistingShot(original.id) {
+                        it.copy(motion = it.motion?.copy(endImage = result.generatedReferencePath(), endSource = result.source))
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                LensStageStore.updateExistingShot(original.id, persist = false) {
+                    it.copy(motion = it.motion?.copy(endSource = "尾帧保存失败 · 白模可查看"))
+                }
+            } finally {
+                mutableEndStills.update { it - original.id }
+                if (settings.mediaProvider == MediaProvider.TRIAL) LensStageStore.refreshTrialQuotaAsync()
+            }
+        }
+    }
+
+    fun renderPendingStills(ctx: Context, shots: List<Still>, snap: SetState) {
+        if (batchJob?.isCompleted == false) return
+        val ids = shots.map(Still::id).distinct()
+        if (ids.isEmpty()) return
+        val initial = BatchStillWork(true, 0, ids.size, null, "准备出剧照")
+        mutableBatch.value = initial
+        batchJob = scope.launch {
+            var progress = initial
+            var interrupted: Still? = null
+            var message = "剧照队列已完成"
+            try {
+                val client = ImageGeneratorClient()
+                for (id in ids) {
+                    ensureActive()
+                    val current = LensStageStore.state.value
+                    if (current.sceneRevision != snap.sceneRevision) {
+                        message = "已切换场次 · 剩余剧照未生成"
+                        break
+                    }
+                    val shot = current.board.firstOrNull {
+                        it.id == id && it.generatedReferencePath() == null && it.source != "生成中"
+                    }
+                    progress = progress.copy(currentShotId = shot?.id, message = "正在出剧照")
+                    mutableBatch.value = progress
+                    if (shot != null) {
+                        interrupted = shot
+                        LensStageStore.updateExistingShot(shot.id, persist = false) { it.copy(source = "生成中") }
+                        val result = renderStartStill(ctx, shot, current, client)
+                        interrupted = null
+                        if (result.generatedReferencePath() == null &&
+                            listOf("429", "配额", "上限", "用完", "请求过于频繁").any(result.source::contains)) {
+                            message = "${result.source.removePrefix("离线实拍 · ")} · 剩余剧照未生成"
+                            break
+                        }
+                    }
+                    progress = progress.copy(completed = progress.completed + 1)
+                }
+            } catch (e: CancellationException) {
+                message = "剧照队列已取消"
+                throw e
+            } catch (_: Exception) {
+                message = "剧照保存失败 · 剩余剧照未生成"
+            } finally {
+                interrupted?.let { shot ->
+                    LensStageStore.updateExistingShot(shot.id, persist = false) {
+                        if (it.source == "生成中") it.copy(source = shot.source) else it
+                    }
+                }
+                mutableBatch.value = progress.copy(active = false, currentShotId = null, message = message)
+            }
+        }
+    }
+
+    fun cancelBatchStills() { batchJob?.cancel() }
+
+    private suspend fun renderStartStill(ctx: Context, shot: Still, direction: SetState, client: ImageGeneratorClient): Still {
+        val anchor = LensStageStore.state.value.takeIf { it.sceneRevision == direction.sceneRevision }?.continuityAnchorPath()
+        val settings = LensStageStore.config
+        val frame = direction.copy(camera = shot.camera, focal = shot.focal, style = shot.style,
+            script = shot.script, aspectScope = shot.aspectScope)
+        val seed = shot.copy(prompt = frame.exposurePrompt(anchor, shot.actionPrompt),
+            castImagePath = direction.castImagePath, anchorImagePath = anchor)
+        return client.generate(ctx, settings, seed, seed.castImagePath, anchor,
+            direction.builtInCastStyle, "${seed.id}.${UUID.randomUUID()}").also { finishStills(ctx, it) }
+    }
+
     private suspend fun finishStills(ctx: Context, result: Still) = withContext(Dispatchers.IO) {
+        val generated = result.generatedReferencePath() != null
         val found = LensStageStore.updateExistingShot(result.id) { current ->
             current.copy(
-                prompt = result.prompt, image = result.image, source = result.source, motion = result.motion,
+                prompt = result.prompt.takeIf { generated } ?: current.prompt,
+                image = if (generated) result.image else current.image ?: result.image,
+                source = result.source,
                 castImagePath = result.castImagePath, anchorImagePath = result.anchorImagePath,
+                renderedActionPrompt = if (generated) result.actionPrompt else current.renderedActionPrompt,
             )
         }
         if (!found) deleteShotFiles(ctx, result)
+        if (LensStageStore.config.mediaProvider == MediaProvider.TRIAL) LensStageStore.refreshTrialQuotaAsync()
     }
 
     internal fun clearVideoWork(id: String) {
@@ -280,6 +369,7 @@ internal object FilmProduction {
             .put("yaw",f.camera.yaw).put("pitch",f.camera.pitch).put("roll",f.camera.roll).put("aspectScope",f.aspectScope)
             .put("videoPath", f.videoPath).put("videoSource", f.videoSource)
             .put("starred", f.starred).put("actionPrompt", f.actionPrompt)
+            .put("renderedActionPrompt", f.renderedActionPrompt)
             .put("castImagePath", f.castImagePath).put("anchorImagePath", f.anchorImagePath).put("projectId", f.projectId)
         f.motion?.let { m ->
             val a = m.analysis
@@ -438,14 +528,20 @@ internal object FilmProduction {
             Style.valueOf(d.getString("style")), d.getString("script"), c, d.getString("prompt"),
             guide, d.getDouble("millis"), still, source, motion, d.optBoolean("aspectScope"), vp, vs,
             d.optBoolean("starred"), d.textOrNull("actionPrompt").orEmpty(),
-            d.textOrNull("castImagePath"), d.textOrNull("anchorImagePath"), d.textOrNull("projectId"))
+            d.textOrNull("castImagePath"), d.textOrNull("anchorImagePath"), d.textOrNull("projectId"),
+            d.optString("renderedActionPrompt").takeUnless { d.isNull("renderedActionPrompt") })
     }
 
     private fun JSONObject.textOrNull(key: String): String? =
         if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
 }
 
-internal fun Still.generatedReferencePath(): String? = image?.takeIf { path ->
+internal data class BatchStillWork(val active: Boolean, val completed: Int, val total: Int, val currentShotId: String?, val message: String)
+
+internal fun Still.generatedReferencePath(): String? = generatedPath(image, guide)
+internal fun MotionClip.generatedEndPath(): String? = generatedPath(endImage, endGuide)
+
+private fun generatedPath(image: String?, guide: File): String? = image?.takeIf { path ->
     path.isNotBlank() && path != guide.absolutePath && (path.startsWith("asset:") || File(path).isFile)
 }
 

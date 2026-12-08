@@ -24,7 +24,7 @@ data class Still(val id: String,val number: Int,val focal: Int,val style: Style,
                  val aspectScope: Boolean = false,val videoPath: String? = null,val videoSource: String? = null,
                  val starred: Boolean = false,val actionPrompt: String = "",
                  val castImagePath: String? = null,val anchorImagePath: String? = null,
-                 val projectId: String? = null)
+                 val projectId: String? = null, val renderedActionPrompt: String? = null)
 
 internal fun Still.videoPrompts(props: List<Prop>): Pair<String, String> {
     val (zh, en) = motion?.analysis?.let { it.promptZh to it.promptEn }
