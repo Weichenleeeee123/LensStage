@@ -256,10 +256,11 @@ class Gateway:
         project = env["VERTEX_PROJECT_ID"]
         number = env.get("VERTEX_PROJECT_NUMBER", "")
         region = env.get("VERTEX_REGION", "us-central1")
+        text_region = env.get("VERTEX_TEXT_REGION", "global").strip()
         image = env.get("VERTEX_IMAGE_MODEL", "gemini-2.5-flash-image")
         video = env.get("VERTEX_VIDEO_MODEL", "veo-3.1-generate-001")
-        llm = env.get("VERTEX_LLM_MODEL", "gemini-2.5-flash")
-        asr = env.get("VERTEX_ASR_MODEL", "gemini-2.5-flash-lite")
+        llm = env.get("VERTEX_LLM_MODEL", "gemini-3-flash-preview")
+        asr = env.get("VERTEX_ASR_MODEL", "gemini-3.1-flash-lite")
         self.deepseek_key = env.get("DEEPSEEK_API_KEY", "").strip()
         self.deepseek_model = env.get("DEEPSEEK_MODEL", "deepseek-chat").strip()
         self.deepseek_base = env.get("DEEPSEEK_BASE", "https://api.deepseek.com").strip().rstrip("/")
@@ -268,15 +269,21 @@ class Gateway:
             and re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
             and (not number or number.isdecimal())
             and re.fullmatch(r"[a-z]+(?:-[a-z]+)+[0-9]+", region)
+            and re.fullmatch(r"global|[a-z]+(?:-[a-z]+)+[0-9]+", text_region)
             and all(re.fullmatch(r"[a-z][a-z0-9.-]{1,99}", model) for model in (image, video, llm, asr))
             and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", self.deepseek_model)
             and self.deepseek_base.startswith("https://")
         ):
             raise ValueError("Invalid LensStage gateway configuration")
-        base = f"https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/{region}/publishers/google/models/"
+
+        def vertex_base(loc):
+            host = "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
+            return f"https://{host}/v1/projects/{project}/locations/{loc}/publishers/google/models/"
+
+        kind_region = {"image": region, "video": region, "llm": text_region, "asr": text_region}
         models = {"image": image, "video": video, "llm": llm, "asr": asr}
         self.targets = {
-            path: base + models[kind] + ":" + action
+            path: vertex_base(kind_region[kind]) + models[kind] + ":" + action
             for path, (kind, action) in PATHS.items()
         }
         prefixes = [

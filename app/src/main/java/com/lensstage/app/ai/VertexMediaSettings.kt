@@ -26,6 +26,12 @@ class VertexMediaSettings(
             "/publishers/google/models/$model:$action"
     }
 
+    internal fun globalEndpoint(model: String, action: String): String {
+        require(project.isNotBlank())
+        return "https://aiplatform.googleapis.com/v1/projects/$project/locations/global" +
+            "/publishers/google/models/$model:$action"
+    }
+
     private companion object {
         val MODEL_ID = Regex("[a-z][a-z0-9.-]{1,99}")
     }

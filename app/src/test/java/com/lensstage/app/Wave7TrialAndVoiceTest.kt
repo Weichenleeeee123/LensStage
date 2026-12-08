@@ -103,7 +103,7 @@ class Wave7TrialAndVoiceTest {
             vertex = VertexMediaSettings(project = "lensstage-test", accessToken = "oauth-123"),
         )
         val directClient = SpeechTranscribeClient { url, headers, body ->
-            assertTrue(url.endsWith("/models/gemini-2.5-flash-lite:generateContent"))
+            assertEquals("https://aiplatform.googleapis.com/v1/projects/lensstage-test/locations/global/publishers/google/models/gemini-3.1-flash-lite:generateContent", url)
             assertEquals("Bearer oauth-123", headers["Authorization"])
             assertEquals(0, body.getJSONObject("generationConfig").getJSONObject("thinkingConfig").getInt("thinkingBudget"))
             JSONObject("""{"candidates":[{"content":{"parts":[{"thought":true,"text":"thinking"},{"text":"雨夜古亭"}]}}]}""")

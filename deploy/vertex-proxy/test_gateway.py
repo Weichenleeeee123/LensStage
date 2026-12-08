@@ -143,7 +143,7 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(29, body["remaining"])
         self.assertEqual("29", hdrs["X-LensStage-Quota-Remaining"])
         url, req_body, _ = self.upstream.requests[-1]
-        self.assertTrue(url.endswith("/gemini-2.5-flash-lite:generateContent"))
+        self.assertEqual("https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/publishers/google/models/gemini-3.1-flash-lite:generateContent", url)
         self.assertEqual(0, req_body["generationConfig"]["thinkingConfig"]["thinkingBudget"])
 
         self.assertEqual(400, self.request("/v1/transcribe", {"audioBase64": "YQ==", "mimeType": "audio/flac"}, client_id=CID)[0])
@@ -172,7 +172,7 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual('{"style":"RAIN"}', resp["choices"][0]["message"]["content"])
         self.assertEqual("9", hdrs["X-LensStage-Quota-Remaining"])
         url, gbody, _ = self.upstream.requests[-1]
-        self.assertTrue(url.endswith("/gemini-2.5-flash:generateContent"))
+        self.assertEqual("https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/publishers/google/models/gemini-3-flash-preview:generateContent", url)
         self.assertEqual("sys prompt", gbody["systemInstruction"]["parts"][0]["text"])
         self.assertEqual("application/json", gbody["generationConfig"]["responseMimeType"])
         self.assertEqual(1600, gbody["generationConfig"]["maxOutputTokens"])

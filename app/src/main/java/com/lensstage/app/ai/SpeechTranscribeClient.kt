@@ -42,7 +42,7 @@ internal class SpeechTranscribeClient(
                 false,
             )
             isDirectVertex -> Route(
-                vertex.endpoint(TRANSCRIBE_MODEL, VertexMediaOperation.TRANSCRIBE.action),
+                vertex.globalEndpoint(TRANSCRIBE_MODEL, VertexMediaOperation.TRANSCRIBE.action),
                 mapOf("Authorization" to "Bearer ${vertex.accessToken}"),
                 directVertexBody(audioB64),
                 true,
@@ -114,7 +114,7 @@ internal class SpeechTranscribeClient(
         }
 
     private companion object {
-        const val TRANSCRIBE_MODEL = "gemini-2.5-flash-lite"
+        const val TRANSCRIBE_MODEL = "gemini-3.1-flash-lite"
         const val DIRECT_PROMPT = "请准确转写这段语音中的电影场景或导演控制指令（中文或英文）。只输出纯转写文字，不要加引号、前缀或任何解释；若无清晰人声只输出空字符串。"
     }
 }
