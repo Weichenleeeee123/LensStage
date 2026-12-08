@@ -32,7 +32,7 @@ PATHS = {
     "/v1/image": ("image", "generateContent"),
     "/v1/video": ("video", "predictLongRunning"),
     "/v1/video/status": ("video", "fetchPredictOperation"),
-    "/v1/transcribe": ("llm", "generateContent"),
+    "/v1/transcribe": ("asr", "generateContent"),
     "/v1/chat/completions": ("llm", "generateContent"),
 }
 TRIAL_RESOURCE_FOR_PATH = {
@@ -259,16 +259,22 @@ class Gateway:
         image = env.get("VERTEX_IMAGE_MODEL", "gemini-2.5-flash-image")
         video = env.get("VERTEX_VIDEO_MODEL", "veo-3.1-generate-001")
         llm = env.get("VERTEX_LLM_MODEL", "gemini-2.5-flash")
+        asr = env.get("VERTEX_ASR_MODEL", "gemini-2.5-flash-lite")
+        self.deepseek_key = env.get("DEEPSEEK_API_KEY", "").strip()
+        self.deepseek_model = env.get("DEEPSEEK_MODEL", "deepseek-chat").strip()
+        self.deepseek_base = env.get("DEEPSEEK_BASE", "https://api.deepseek.com").strip().rstrip("/")
         if not (
             re.fullmatch(r"[A-Za-z0-9_-]{32,128}", self.key)
             and re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
             and (not number or number.isdecimal())
             and re.fullmatch(r"[a-z]+(?:-[a-z]+)+[0-9]+", region)
-            and all(re.fullmatch(r"[a-z][a-z0-9.-]{1,99}", model) for model in (image, video, llm))
+            and all(re.fullmatch(r"[a-z][a-z0-9.-]{1,99}", model) for model in (image, video, llm, asr))
+            and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", self.deepseek_model)
+            and self.deepseek_base.startswith("https://")
         ):
             raise ValueError("Invalid LensStage gateway configuration")
         base = f"https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/{region}/publishers/google/models/"
-        models = {"image": image, "video": video, "llm": llm}
+        models = {"image": image, "video": video, "llm": llm, "asr": asr}
         self.targets = {
             path: base + models[kind] + ":" + action
             for path, (kind, action) in PATHS.items()
@@ -283,6 +289,10 @@ class Gateway:
         self.opener = opener or build_opener(NoRedirect())
         self.tokens = ServiceToken(self.opener)
         self.limiter = TrialLimiter(env, utc_now=utc_now, monotonic_clock=monotonic_clock)
+
+    @property
+    def uses_deepseek(self):
+        return bool(self.deepseek_key)
 
     def authorized(self, header):
         return hmac.compare_digest(header.encode("utf-8"), ("Bearer " + self.key).encode("ascii"))
@@ -342,6 +352,38 @@ class Gateway:
                 raise ValueError("Expected 1 to 12 chat messages")
             if len(json.dumps(messages, ensure_ascii=False).encode("utf-8")) > MAX_CHAT_BYTES:
                 raise ValueError("Chat payload too large")
+            raw_max = body.get("max_tokens", 2048)
+            if type(raw_max) is not int:
+                raise ValueError("Invalid max_tokens")
+            max_tokens = max(64, min(4096, raw_max))
+            resp_fmt = body.get("response_format")
+            json_mode = isinstance(resp_fmt, dict) and resp_fmt.get("type") == "json_object"
+
+            if self.uses_deepseek:
+                out_messages = []
+                has_non_system = False
+                for msg in messages:
+                    if not isinstance(msg, dict):
+                        raise ValueError("Invalid message object")
+                    role = msg.get("role")
+                    if role not in ("system", "user", "assistant"):
+                        raise ValueError("Unsupported message role")
+                    _, text_only = _openai_content_to_parts(msg.get("content", ""))
+                    if text_only:
+                        out_messages.append({"role": role, "content": text_only})
+                        if role != "system":
+                            has_non_system = True
+                if not has_non_system:
+                    raise ValueError("No non-system messages supplied")
+                ds_req = {
+                    "model": self.deepseek_model,
+                    "messages": out_messages,
+                    "max_tokens": max_tokens,
+                }
+                if json_mode:
+                    ds_req["response_format"] = {"type": "json_object"}
+                return ds_req
+
             system_texts = []
             contents = []
             for msg in messages:
@@ -359,16 +401,12 @@ class Gateway:
                     raise ValueError("Unsupported message role")
             if not contents:
                 raise ValueError("No non-system messages supplied")
-            raw_max = body.get("max_tokens", 2048)
-            if type(raw_max) is not int:
-                raise ValueError("Invalid max_tokens")
             gen_cfg = {
                 "temperature": 0.4,
-                "maxOutputTokens": max(64, min(4096, raw_max)),
+                "maxOutputTokens": max_tokens,
                 "thinkingConfig": {"thinkingBudget": 0},
             }
-            resp_fmt = body.get("response_format")
-            if isinstance(resp_fmt, dict) and resp_fmt.get("type") == "json_object":
+            if json_mode:
                 gen_cfg["responseMimeType"] = "application/json"
             vertex_req = {"contents": contents, "generationConfig": gen_cfg}
             if system_texts:
@@ -377,10 +415,16 @@ class Gateway:
         raise ValueError("Unknown path")
 
     def call(self, path, body):
+        if path == "/v1/chat/completions" and self.uses_deepseek:
+            target = f"{self.deepseek_base}/chat/completions"
+            bearer = self.deepseek_key
+        else:
+            target = self.targets[path]
+            bearer = self.tokens.get()
         req = Request(
-            self.targets[path], data=json.dumps(body, separators=(",", ":")).encode(),
+            target, data=json.dumps(body, separators=(",", ":")).encode(),
             headers={
-                "Authorization": f"Bearer {self.tokens.get()}",
+                "Authorization": f"Bearer {bearer}",
                 "Content-Type": "application/json",
             },
         )
@@ -391,9 +435,9 @@ class Gateway:
             # Keep provider HTTP status useful to LensStage without relaying error bodies.
             with error:
                 code = error.code if error.code in (400, 403, 404, 429, 500, 503, 504) else 502
-            return code, {"error": "Vertex request failed"}
+            return code, {"error": "Upstream request failed"}
         if len(response) > MAX_RESPONSE:
-            return 502, {"error": "Vertex response too large"}
+            return 502, {"error": "Upstream response too large"}
         return 200, response
 
 
@@ -481,6 +525,15 @@ def handler_for(gateway):
                     out["remaining"] = remaining
                 return self.reply(200, out, extra_headers=extra_headers)
             if code == 200 and self.path == "/v1/chat/completions":
+                if gateway.uses_deepseek:
+                    try:
+                        parsed = json.loads(body)
+                        content = parsed["choices"][0]["message"]["content"]
+                        if not isinstance(content, str):
+                            raise ValueError("Missing DeepSeek content")
+                    except (ValueError, KeyError, IndexError, TypeError):
+                        return self.reply(502, {"error": "Invalid DeepSeek response"})
+                    return self.reply(200, body, extra_headers=extra_headers)
                 try:
                     text = _extract_gemini_text(body)
                 except (ValueError, KeyError, IndexError):

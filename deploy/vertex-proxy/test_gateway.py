@@ -27,8 +27,9 @@ class Upstream:
             self.reads += 1
             assert req.headers["Metadata-flavor"] == "Google"
             return io.BytesIO(b'{"access_token":"metadata-test-token","expires_in":3600}')
-        assert req.headers["Authorization"] == "Bearer metadata-test-token"
-        self.requests.append((req.full_url, json.loads(req.data)))
+        if not req.full_url.startswith("https://api.deepseek.com/"):
+            assert req.headers["Authorization"] == "Bearer metadata-test-token"
+        self.requests.append((req.full_url, json.loads(req.data), dict(req.headers)))
         if self.next_error is not None:
             err = self.next_error
             self.next_error = None
@@ -81,7 +82,7 @@ class GatewayTest(unittest.TestCase):
                  "generationConfig": {"candidateCount": 999}}
         status, data, _ = self.request("/v1/image", image, KEY)
         self.assertEqual((200, {"result": "upstream"}), (status, data))
-        url, body = self.upstream.requests[-1]
+        url, body, _ = self.upstream.requests[-1]
         self.assertIn("/projects/test-project/locations/us-central1/", url)
         self.assertTrue(url.endswith("/gemini-2.5-flash-image:generateContent"))
         self.assertEqual(image["contents"], body["contents"])
@@ -90,7 +91,7 @@ class GatewayTest(unittest.TestCase):
         video = {"instances": [{"image": {}, "lastFrame": {}, "prompt": "push in"}],
                  "parameters": {"sampleCount": 4, "storageUri": "gs://ignored"}}
         self.assertEqual(200, self.request("/v1/video", video, KEY)[0])
-        url, body = self.upstream.requests[-1]
+        url, body, _ = self.upstream.requests[-1]
         self.assertTrue(url.endswith("/veo-3.1-generate-001:predictLongRunning"))
         self.assertIn("lastFrame", body["instances"][0])
         self.assertEqual(1, body["parameters"]["sampleCount"])
@@ -141,8 +142,8 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual("把灯光调暗换成暖黄", body["text"])
         self.assertEqual(29, body["remaining"])
         self.assertEqual("29", hdrs["X-LensStage-Quota-Remaining"])
-        url, req_body = self.upstream.requests[-1]
-        self.assertTrue(url.endswith("/gemini-2.5-flash:generateContent"))
+        url, req_body, _ = self.upstream.requests[-1]
+        self.assertTrue(url.endswith("/gemini-2.5-flash-lite:generateContent"))
         self.assertEqual(0, req_body["generationConfig"]["thinkingConfig"]["thinkingBudget"])
 
         self.assertEqual(400, self.request("/v1/transcribe", {"audioBase64": "YQ==", "mimeType": "audio/flac"}, client_id=CID)[0])
@@ -170,7 +171,7 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(200, st)
         self.assertEqual('{"style":"RAIN"}', resp["choices"][0]["message"]["content"])
         self.assertEqual("9", hdrs["X-LensStage-Quota-Remaining"])
-        url, gbody = self.upstream.requests[-1]
+        url, gbody, _ = self.upstream.requests[-1]
         self.assertTrue(url.endswith("/gemini-2.5-flash:generateContent"))
         self.assertEqual("sys prompt", gbody["systemInstruction"]["parts"][0]["text"])
         self.assertEqual("application/json", gbody["generationConfig"]["responseMimeType"])
@@ -233,6 +234,56 @@ class GatewayTest(unittest.TestCase):
             srv2.shutdown()
             srv2.server_close()
             t2.join()
+
+    def test_chat_completions_uses_deepseek_when_key_configured(self):
+        ds_upstream = Upstream()
+        ds_upstream.next_response = json.dumps({
+            "choices": [{"message": {"role": "assistant", "content": '{"style":"RAIN"}'}}]
+        }).encode()
+        gw_ds = Gateway({**CFG, "DEEPSEEK_API_KEY": "sk-deepseek-test"}, ds_upstream)
+        srv_ds = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(gw_ds))
+        t_ds = threading.Thread(target=srv_ds.serve_forever, kwargs={"poll_interval": 0.05})
+        t_ds.start()
+        try:
+            def req_ds(body):
+                c = HTTPConnection("127.0.0.1", srv_ds.server_port, timeout=2)
+                c.request("POST", "/v1/chat/completions", json.dumps(body), {"X-LensStage-Client-Id": CID})
+                r = c.getresponse()
+                return r.status, json.loads(r.read()), dict(r.getheaders())
+
+            payload = {
+                "model": "ignored-client-model",
+                "max_tokens": 1600,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": [
+                        {"type": "text", "text": "雨夜古亭"},
+                        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ"}},
+                    ]},
+                ],
+            }
+            st, resp, hdrs = req_ds(payload)
+            self.assertEqual(200, st)
+            self.assertEqual('{"style":"RAIN"}', resp["choices"][0]["message"]["content"])
+            self.assertEqual("9", hdrs["X-LensStage-Quota-Remaining"])
+            self.assertEqual(0, ds_upstream.reads)  # Zero GCP metadata token fetches
+            url, forwarded, up_hdrs = ds_upstream.requests[-1]
+            self.assertEqual("https://api.deepseek.com/chat/completions", url)
+            self.assertEqual("Bearer sk-deepseek-test", up_hdrs["Authorization"])
+            self.assertEqual("deepseek-chat", forwarded["model"])
+            self.assertEqual({"type": "json_object"}, forwarded["response_format"])
+            self.assertEqual("雨夜古亭", forwarded["messages"][1]["content"])
+
+            ds_upstream.next_error = HTTPError("https://api.deepseek.com", 503, "down", {}, io.BytesIO(b""))
+            st_err, _, _ = req_ds(payload)
+            self.assertEqual(503, st_err)
+            snap = gw_ds.limiter.snapshot(CID, "127.0.0.1")
+            self.assertEqual(9, snap["remaining"]["llm"])  # 503 error refunded cleanly
+        finally:
+            srv_ds.shutdown()
+            srv_ds.server_close()
+            t_ds.join()
 
 
 if __name__ == "__main__":
