@@ -44,7 +44,7 @@
 | :---: | :---: | :---: |
 | ![雨夜庭院](vibelab-assets/detail-6.jpg) | ![赛博长街](vibelab-assets/detail-3.jpg) | ![暖阳山城](vibelab-assets/detail-4.jpg) |
 
-| 桌面沙盘、取景小窗与多镜分镜墙 | 白模构图与 AI 电影剧照实时对拉对比 |
+| 桌面沙盘与全新二维分镜墙 | 白模构图与 AI 电影剧照实时对拉对比 |
 | :---: | :---: |
 | ![桌面沙盘调度](vibelab-assets/detail-2.jpg) | ![白模与AI剧照对比](vibelab-assets/detail-5.jpg) |
 
