@@ -429,23 +429,44 @@ object StoryboardExporter {
         <html lang="zh-CN">
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>${htmlEscape(title)} · LensStage 分镜表</title>
+        <title>${htmlEscape(title)} · LensStage 造景台分镜表</title>
         <style>
-        :root { color-scheme: dark; background: #101012; color: #f5f5f7; font: 16px/1.55 "Trebuchet MS", sans-serif; }
-        body { margin: 0; } main { max-width: 1160px; margin: auto; padding: clamp(20px,5vw,64px); }
-        header { border-top: 5px solid #f5f5f7; padding-top: 24px; }
-        h1 { font-size: clamp(30px,5vw,54px); line-height: 1.12; margin: 0 0 12px; }
-        p { color: #bcbcc2; } a { color: inherit; text-underline-offset: 3px; }
-        .sheet { overflow-x: auto; margin-top: 30px; }
+        :root {
+          color-scheme: dark;
+          --bg: #09090b; --card: #111115; --line: rgba(255,255,255,0.09);
+          --ink: #f5f5f7; --soft: #b8b8c2; --muted: #7e7e8a;
+          font-family: "PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI",-apple-system,sans-serif;
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.55; }
+        main { max-width: 1200px; margin: 0 auto; padding: clamp(20px,4vw,48px) clamp(16px,3vw,32px); }
+        header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+        .brand { font-size: 12px; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; margin-bottom: 8px; }
+        h1 { font-size: clamp(24px,3.6vw,38px); line-height: 1.18; margin: 0; letter-spacing: -0.02em; }
+        p { color: var(--soft); margin: 8px 0 0; font-size: 14px; }
+        a.pill { display: inline-flex; align-items: center; padding: 8px 16px; border-radius: 999px; background: #18181d; border: 1px solid var(--line); color: var(--ink); text-decoration: none; font-size: 13.5px; font-weight: 600; }
+        a.pill:hover { background: #24242c; }
+        .sheet { overflow-x: auto; margin-top: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
         table { border-collapse: collapse; width: 100%; text-align: left; }
-        th, td { border-bottom: 1px solid #3f3f45; padding: 12px; vertical-align: top; overflow-wrap: anywhere; }
-        thead { background: #232326; } tbody th, td:nth-child(3) { white-space: nowrap; font-variant-numeric: tabular-nums; }
-        .preview { width: clamp(160px,32vw,350px); } img, video { display: block; width: 100%; min-width: 140px; background: #080809; }
-        .preview :nth-child(2) { margin-top: 7px; }
+        th, td { border-bottom: 1px solid var(--line); padding: 14px 16px; vertical-align: top; overflow-wrap: anywhere; font-size: 14px; }
+        thead { background: rgba(255,255,255,0.04); color: var(--muted); font-size: 12.5px; }
+        tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+        tbody th, td:nth-child(3) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .preview { width: clamp(190px,32vw,360px); }
+        img, video { display: block; width: 100%; min-width: 150px; border-radius: 10px; background: #050507; border: 1px solid var(--line); }
+        .preview :nth-child(2) { margin-top: 8px; }
+        td a { display: inline-block; padding: 4px 10px; margin: 2px 0; border-radius: 999px; background: rgba(255,255,255,0.06); color: var(--soft); text-decoration: none; font-size: 12.5px; }
+        td a:hover { background: rgba(255,255,255,0.14); color: #fff; }
         </style>
         <main>
-        <header><h1>${htmlEscape(title)}</h1>
-        <p>LensStage 分镜表 · $shotCount 镜 · <a href="storyboard_prompts.md">全部提示词</a></p></header>
+        <header>
+          <div>
+            <div class="brand">LENSSTAGE · 造景台离线分镜表</div>
+            <h1>${htmlEscape(title)}</h1>
+            <p>共 $shotCount 镜 · 打开对应镜头目录即可获取全部剧照、白模与运镜参数</p>
+          </div>
+          <a class="pill" href="storyboard_prompts.md">查看全部提示词 (.md)</a>
+        </header>
         <div class="sheet"><table>
         <thead><tr><th>镜头</th><th>画面</th><th>焦段与画幅</th><th>运镜</th><th>单镜表演词</th><th>附件</th></tr></thead>
         <tbody>$rows</tbody>

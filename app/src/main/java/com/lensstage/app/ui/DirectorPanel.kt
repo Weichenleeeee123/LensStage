@@ -801,8 +801,14 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
     ) {
         val selected = subject
         if (onboarding) {
-            StatusPill("左摇杆走位 · 右摇杆转向 · 点「手持取景」举右手柄像电影机一样取景",
-                accent = GlassCyan, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Text(
+                "左摇杆走位 · 右摇杆转向 · 点「手持取景」举右手柄像电影机一样取景",
+                color = GlassPaper.copy(alpha = 0.72f),
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 1.dp, bottom = 2.dp)
+            )
         }
         if (blockingStart != null) {
             Row(Modifier.fillMaxWidth().glassCard().padding(horizontal = 10.dp),
@@ -819,7 +825,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
             StudioSubjectHud(selected, lead, "")
         }
         if (status.isNotBlank()) {
-            StatusPill(status, accent = GlassCyan, pulsing = voiceBusy || listening,
+            StatusPill(status, accent = GlassPaper, pulsing = voiceBusy || listening,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
                 audioLevel = voiceState.audioLevel.takeIf { voiceState.status == VoiceStatus.LISTENING })
         }
@@ -885,8 +891,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                 else -> "🎙 调度"
             }
             Control(voiceLabel, enabled = studioReady && !voiceBusy && voiceState.status != VoiceStatus.PROCESSING,
-                chosen = listening, fontSize = 14.sp, horizontalPadding = 7.dp, tier = ControlTier.GHOST,
-                accentText = GlassCyan.takeIf { listening }) {
+                chosen = listening, fontSize = 14.sp, horizontalPadding = 7.dp, tier = ControlTier.GHOST) {
                 notice = ""
                 voice.toggle()
             }
