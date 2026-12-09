@@ -25,7 +25,7 @@ app:
   videos:
     - file: vibelab-assets/demo.mp4
       cover: vibelab-assets/demo-cover.jpg
-  version:
+version:
   name: 1.3.0
   notes: |
     v1.3.0 拍摄与审片工作流重构、桌面三标签审片台与全新暗夜分镜交付网页：
