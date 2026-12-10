@@ -144,11 +144,11 @@ fun radians(degrees: Float) = Math.toRadians(degrees.toDouble()).toFloat()
 data class Camera(
     val position: V3 = V3(0f,1.43f,4.2f), val yaw: Float = 0f, val pitch: Float = 0f, val roll: Float = 0f,
 ) {
-    fun bounded() = copy(position = V3(
+    fun bounded(rollLimit: Float = 30f) = copy(position = V3(
         position.x.coerceIn(-7.5f, 7.5f),
         position.y.coerceIn(.25f, 6f),
         position.z.coerceIn(-7.5f, 9.5f)
-    ), roll = roll.coerceIn(-30f, 30f))
+    ), roll = roll.coerceIn(-rollLimit, rollLimit))
 
     companion object {
         fun aimed(position: V3, subject: V3): Camera {

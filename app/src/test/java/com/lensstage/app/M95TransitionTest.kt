@@ -20,9 +20,8 @@ class M95TransitionTest {
     }
 
     @Test fun rendererPosesMatchBothEndFramesAndConvergeContinuously() {
-        fun at(progress: Float) = stageTransitionFrame(progress, anchor, camera, openingDeck)
+        fun at(progress: Float) = stageTransitionFrame(progress, anchor, StageOrigin.at(camera), openingDeck)
         val start = at(0f)
-        assertEquals(0f, start.pitch, 0f)
         assertEquals(0f, start.yaw, 0f)
         assertEquals(anchor.position.y - STAGE_EYE_HEIGHT, start.worldPosition.y, 0f)
         assertEquals(anchor.position.x, start.worldPosition.x, 0f)
@@ -32,9 +31,8 @@ class M95TransitionTest {
         assertEquals(openingDeck, start.deck)
         assertEquals(0f, start.skyAlpha, 0f)
         val end = at(1f)
-        assertEquals(-camera.pitch, end.pitch, 0f)
         assertEquals(-camera.yaw, end.yaw, 0f)
-        assertEquals(camera.position * -1f, end.worldPosition)
+        assertEquals(V3(-camera.position.x, -STAGE_EYE_HEIGHT, -camera.position.z), end.worldPosition)
         assertEquals(V3(), end.worldRotation)
         assertEquals(1f, end.scale, 0f)
         assertEquals(studioDeck, end.deck)
@@ -43,7 +41,6 @@ class M95TransitionTest {
             assertEquals(edge.worldPosition.x, near.worldPosition.x, 1e-5f)
             assertEquals(edge.worldPosition.y, near.worldPosition.y, 1e-5f)
             assertEquals(edge.worldPosition.z, near.worldPosition.z, 1e-5f)
-            assertEquals(edge.pitch, near.pitch, 1e-5f)
             assertEquals(edge.yaw, near.yaw, 1e-5f)
             assertEquals(edge.scale, near.scale, 1e-5f)
             assertEquals(edge.skyAlpha, near.skyAlpha, 0f)

@@ -42,6 +42,7 @@ import com.lensstage.app.ai.presetNeonSign
 import com.lensstage.app.ai.presetRailing
 import com.lensstage.app.domain.*
 import com.lensstage.app.platform.rememberVoiceInputController
+import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.MotionRecorder
 import com.lensstage.app.state.SetState
@@ -794,6 +795,31 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
         }
     }
 
+    fun capture() {
+        if (!readyToCapture || busy) return
+        if (blockingStart != null) {
+            captureBlocking(start = false)
+            return
+        }
+        val pressed = android.os.SystemClock.elapsedRealtimeNanos()
+        store.finishConstruction()
+        store.finishSceneAdjustment()
+        busy = true
+        val snapshot = store.state.value
+        com.lensstage.app.state.FilmProduction.expose(ctx, snapshot, pressed) { result ->
+            notice = if (!result.endsWith(" ms")) result else ""
+            busy = false
+        }
+    }
+    val shutterAction by rememberUpdatedState { capture() }
+    LaunchedEffect(studioReady) {
+        if (!studioReady) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { }
+            if (StudioKeys.consumeShutterPress()) shutterAction()
+        }
+    }
+
     Column(
         Modifier.width(910.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
             .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -802,7 +828,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
         val selected = subject
         if (onboarding) {
             Text(
-                "左摇杆走位 · 右摇杆转向 · 点「手持取景」举右手柄像电影机一样取景",
+                "站起来走两步，蹲低试试。举起右手柄取景，扣扳机就拍。",
                 color = GlassPaper.copy(alpha = 0.72f),
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -861,21 +887,8 @@ internal fun StudioBar(studioReady: Boolean, onReturn: () -> Unit) {
                     else -> "拍分镜"
                 }
                 Control(shutter, enabled = readyToCapture, fontSize = 16.sp, minHeight = 48.dp, horizontalPadding = 9.dp,
-                    hapticType = HapticStrong, accentFill = GlassCrimson, accentText = Paper, tier = ControlTier.PRIMARY) {
-                    if (blockingStart != null) captureBlocking(start = false) else {
-                        val pressed = android.os.SystemClock.elapsedRealtimeNanos()
-                        store.finishConstruction()
-                        store.finishSceneAdjustment()
-                        busy = true
-                        val capture = store.state.value
-                        com.lensstage.app.state.FilmProduction.expose(ctx, capture, pressed) { result ->
-                            notice = if (!result.endsWith(" ms")) result else if (capture.autoRenderStill) {
-                                "白模已拍摄 · 剧照生成中"
-                            } else "已拍白模草稿"
-                            busy = false
-                        }
-                    }
-                }
+                    hapticType = HapticStrong, accentFill = GlassCrimson, accentText = Paper, tier = ControlTier.PRIMARY,
+                    onClick = ::capture)
                 StudioRecordControl(
                     active = controls.recording, enabled = readyToCapture && blockingStart == null, duration = duration,
                     onRecord = { MotionRecorder.start(ctx) { result ->

@@ -111,7 +111,7 @@ fun HomeStage(studio: Boolean) {
         val controller = if (studio && studioReady) tracking.startControllerInput() else null
         onDispose { controller?.close() }
     }
-    LaunchedEffect(studio, studioReady, state.followHeadPose, state.followControllerPose) {
+    LaunchedEffect(studio, studioReady, state.followHeadPose, state.followControllerPose, state.framingCalibration) {
         if (studio && studioReady && (state.followHeadPose || state.followControllerPose)) {
             tracking.follow(state.followControllerPose)
         }

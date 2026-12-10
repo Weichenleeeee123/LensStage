@@ -4,7 +4,6 @@ import android.util.Log
 import androidx.compose.runtime.withFrameNanos
 import com.lensstage.app.domain.MotionTranslator
 import com.lensstage.app.domain.V3
-import com.lensstage.app.domain.frustumRayOrientation
 import com.lensstage.app.domain.radians
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.core.math.Quat
@@ -19,7 +18,25 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal data class FramingPose(val position: V3, val yaw: Float, val pitch: Float)
+internal data class FramingPose(val position: V3, val yaw: Float, val pitch: Float, val roll: Float = 0f)
+internal enum class FramingSource { RIGHT_HAND, HEADSET }
+
+/** Rebase when a source recovers or is switched so the view never jumps between devices. */
+internal class FramingSession {
+    private var source: FramingSource? = null
+    private var anchor: FramingAnchor? = null
+
+    fun advance(hand: FramingPose?, head: FramingPose?, cameraYaw: Float): FramingPose? {
+        val next = if (hand != null) FramingSource.RIGHT_HAND else head?.let { FramingSource.HEADSET }
+        if (next != source) {
+            source = next
+            anchor = null
+        }
+        val pose = hand ?: head ?: return null
+        val current = anchor ?: FramingAnchor(pose, cameraYaw).also { anchor = it }
+        return current.advance(pose)
+    }
+}
 
 /** Converts tracking-space motion to the direction the optical camera faced at activation. */
 internal class FramingAnchor(private val start: FramingPose, cameraYaw: Float) {
@@ -32,19 +49,24 @@ internal class FramingAnchor(private val start: FramingPose, cameraYaw: Float) {
             V3(d.x * cos(turn) + d.z * sin(turn), d.y, -d.x * sin(turn) + d.z * cos(turn)),
             MotionTranslator.wrapAngle(pose.yaw - start.yaw),
             pose.pitch - start.pitch,
+            MotionTranslator.wrapAngle(pose.roll - start.roll),
         )
         val movement = offset.position + applied.position * -1f
         val yaw = MotionTranslator.wrapAngle(offset.yaw - applied.yaw)
         val pitch = offset.pitch - applied.pitch
+        val roll = MotionTranslator.wrapAngle(offset.roll - applied.roll)
         val translate = maxOf(abs(movement.x), abs(movement.y), abs(movement.z)) >= .001f
         val pan = abs(yaw) >= .08f
         val tilt = abs(pitch) >= .08f
+        val bank = abs(roll) >= .08f
         applied = FramingPose(
             if (translate) offset.position else applied.position,
             if (pan) offset.yaw else applied.yaw,
             if (tilt) offset.pitch else applied.pitch,
+            if (bank) offset.roll else applied.roll,
         )
-        return FramingPose(if (translate) movement else V3(), if (pan) yaw else 0f, if (tilt) pitch else 0f)
+        return FramingPose(if (translate) movement else V3(), if (pan) yaw else 0f, if (tilt) pitch else 0f,
+            if (bank) roll else 0f)
     }
 }
 
@@ -60,8 +82,7 @@ internal class FramingTracking {
                 StudioKeys.setSpatialAxes(StudioAxes(
                     left.thumbstickValue.x, -left.thumbstickValue.y,
                     right.thumbstickValue.x, -right.thumbstickValue.y,
-                    left.triggerValue, right.triggerValue,
-                ))
+                ), right.triggerValue)
             }
         }
         val started = runCatching {
@@ -78,24 +99,26 @@ internal class FramingTracking {
     }
 
     suspend fun follow(controller: Boolean) {
-        if (controller) {
-            sample(controllers) {
-                controllers.latestData?.right?.let { pose(it.position, it.rotation) }
-            }
-        } else {
-            val provider = HMDTrackingProvider()
-            try {
-                provider.start()
-                sample(provider) {
-                    provider.latestData?.hmdPose?.let { pose(it.position, it.rotation) }
+        val headset = runCatching { HMDTrackingProvider().also { it.start() } }
+            .onFailure { Log.w("LensStageTracking", "Headset tracking unavailable", it) }.getOrNull()
+        val session = FramingSession()
+        try {
+            while (currentCoroutineContext().isActive) {
+                withFrameNanos { }
+                val hand = if (controller && controllers.state == DataProvider.State.STARTED) {
+                    controllers.latestData?.right?.let { pose(it.position, it.rotation) }
+                } else null
+                val head = if (headset?.state == DataProvider.State.STARTED) {
+                    headset.latestData?.hmdPose?.let { pose(it.position, it.rotation) }
+                } else null
+                val store = LensStageStore
+                val delta = session.advance(hand, head, store.state.value.camera.yaw) ?: continue
+                if (delta != FramingPose(V3(), 0f, 0f)) {
+                    store.applyTrackedFraming(delta.position, delta.yaw, delta.pitch, delta.roll)
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("LensStageTracking", "Pose streaming unavailable", e)
-            } finally {
-                stop(provider)
             }
+        } finally {
+            headset?.let(::stop)
         }
     }
 
@@ -104,27 +127,8 @@ internal class FramingTracking {
         val point = V3(position.x, position.y, position.z)
         if (!point.x.isFinite() || !point.y.isFinite() || !point.z.isFinite()) return null
         if (point == V3() && rotation.equivalentCheck(Quat.identity())) return null
-        val forward = rotation.normalize().rotateVector(Vector3(0f, 0f, -1f))
-        val heading = frustumRayOrientation(forward.x, forward.y, forward.z)
-        return FramingPose(point, heading.yawDeg, heading.pitchDeg)
-    }
-
-    private suspend fun sample(provider: DataProvider<*>, readPose: () -> FramingPose?) {
-        var anchor: FramingAnchor? = null
-        while (currentCoroutineContext().isActive) {
-            withFrameNanos { }
-            val pose = if (provider.state == DataProvider.State.STARTED) readPose() else null
-            if (pose == null) {
-                anchor = null
-                continue
-            }
-            val store = LensStageStore
-            val activeAnchor = anchor ?: FramingAnchor(pose, store.state.value.camera.yaw).also { anchor = it }
-            val delta = activeAnchor.advance(pose)
-            if (delta.position != V3() || delta.yaw != 0f || delta.pitch != 0f) {
-                store.applyTrackedFraming(delta.position, delta.yaw, delta.pitch)
-            }
-        }
+        val angles = rotation.normalize().toEulerAngles()
+        return FramingPose(point, angles.yaw, angles.pitch, angles.roll)
     }
 
     private fun stop(provider: DataProvider<*>) {

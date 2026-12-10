@@ -210,7 +210,8 @@ internal class FilmSetRenderer(
     fun showTravelFrame(state: SetState, progress: Float) {
         travelProgress = progress
         val frame = stageTransitionFrame(progress,
-            handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.camera, state.miniatureDeck)
+            handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.stageOrigin ?: StageOrigin.at(state.camera),
+            state.miniatureDeck)
         applyStageFrame(frame)
         if (lastScale != frame.scale) {
             if (previous?.props === state.props) refreshLightScale(state, frame.scale)
@@ -224,12 +225,6 @@ internal class FilmSetRenderer(
         val old = lastTravelFrame
         if (frame == old) return
         lastTravelFrame = frame
-        if (old?.pitch != frame.pitch || old?.roll != frame.roll) {
-            // Invert the optical rotation in reverse order. The yaw child applies the last factor.
-            val roll = EulerAngles(0f, 0f, frame.roll).toQuat()
-            val pitch = EulerAngles(frame.pitch, 0f, 0f).toQuat()
-            root.pose.setQuaternion(roll * pitch)
-        }
         if (old?.yaw != frame.yaw) viewYaw.pose.setEulerAngles(EulerAngles(0f, frame.yaw, 0f))
         if (old?.worldPosition != frame.worldPosition) world.pose.setPosition(frame.worldPosition.vector())
         if (old?.worldRotation != frame.worldRotation) world.pose.setEulerAngles(frame.worldRotation.angles())
@@ -709,7 +704,7 @@ internal class FilmSetRenderer(
 
     fun sync(state: SetState) {
         val old = previous
-        if (old != null && old.props === state.props && old.camera == state.camera &&
+        if (old != null && old.props === state.props && old.camera == state.camera && old.stageOrigin == state.stageOrigin &&
             old.focal == state.focal && old.aspectScope == state.aspectScope &&
             old.viewfinderVisible == state.viewfinderVisible && old.style == state.style &&
             old.mrPipVisible == state.mrPipVisible && old.space == state.space &&
@@ -734,7 +729,8 @@ internal class FilmSetRenderer(
         val scale = if (studio) {
             prepareSky(state.style)
             val frame = stageTransitionFrame(travelProgress,
-                handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.camera, state.miniatureDeck)
+                handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.stageOrigin ?: StageOrigin.at(state.camera),
+                state.miniatureDeck)
             applyStageFrame(frame)
             setSkyFade(frame.skyAlpha)
             frame.scale

@@ -60,8 +60,10 @@ class Wave4VrOpticsTest {
         assertEquals(-sin(radians(roll)), up.x, .0001f)
         assertEquals(cos(radians(pitch)) * cos(radians(roll)), up.y, .0001f)
         assertEquals(sin(radians(pitch)) * cos(radians(roll)), up.z, .0001f)
-        val entrance = stageTransitionFrame(1f, TableAnchor.calibrated(.03f), Camera(roll = roll), studioDeck)
-        assertEquals(-roll, entrance.roll, 0f)
+        val anchor = TableAnchor.calibrated(.03f)
+        fun entrance(camera: Camera) = stageTransitionFrame(1f, anchor, StageOrigin.at(camera), studioDeck)
+        val camera = Camera()
+        assertEquals(entrance(camera), entrance(camera.copy(position = camera.position.copy(y = .6f), pitch = pitch, roll = roll)))
     }
 
     @Test fun rollRoundTripsAndLegacyMotionMetadataDefaultsToLevel() {

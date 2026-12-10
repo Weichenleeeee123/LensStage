@@ -1,6 +1,5 @@
 package com.lensstage.app.platform
 
-import android.util.Log
 import android.view.KeyEvent
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -8,14 +7,14 @@ import com.lensstage.app.domain.Shot
 import com.lensstage.app.domain.V3
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.ui.platform.stub.SpatialStubActivity
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 internal data class StudioAxes(
     val leftX: Float = 0f, val leftY: Float = 0f,
     val rightX: Float = 0f, val rightY: Float = 0f,
-    val leftTrigger: Float = 0f, val rightTrigger: Float = 0f,
 ) {
-    fun translation() = V3(deadzone(leftX), deadzone(rightTrigger) - deadzone(leftTrigger), deadzone(-leftY))
+    fun translation() = V3(deadzone(leftX), 0f, deadzone(-leftY))
     fun look() = V3(deadzone(-rightY), deadzone(-rightX))
 
     fun isMoving() = translation() != V3() || look() != V3()
@@ -27,11 +26,25 @@ internal data class StudioAxes(
     }
 }
 
+internal class ShutterEdge {
+    private var down = false
+
+    @Synchronized fun sample(value: Float): Boolean {
+        if (value <= .35f) down = false
+        if (down || !value.isFinite() || value < .65f) return false
+        down = true
+        return true
+    }
+}
+
 /** Spatial attachments have their own Android window and forward keys to this same controller. */
 internal object StudioKeys {
     private val held = mutableSetOf<Int>()
     private var sticks = StudioAxes()
     @Volatile private var spatialSticks = StudioAxes()
+    private val spatialShutter = ShutterEdge()
+    private val androidShutter = ShutterEdge()
+    private val shutterPressed = AtomicBoolean()
     private val axes = mapOf(
         KeyEvent.KEYCODE_W to floatArrayOf(0f,0f,1f), KeyEvent.KEYCODE_S to floatArrayOf(0f,0f,-1f),
         KeyEvent.KEYCODE_A to floatArrayOf(-1f,0f,0f), KeyEvent.KEYCODE_D to floatArrayOf(1f,0f,0f),
@@ -43,27 +56,37 @@ internal object StudioKeys {
         held.clear()
         sticks = StudioAxes()
         spatialSticks = StudioAxes()
+        spatialShutter.sample(0f)
+        androidShutter.sample(0f)
+        shutterPressed.set(false)
     }
-    fun setSpatialAxes(axes: StudioAxes) { spatialSticks = axes }
+    fun setSpatialAxes(axes: StudioAxes, rightTrigger: Float = 0f) {
+        spatialSticks = axes
+        if (spatialShutter.sample(rightTrigger)) shutterPressed.set(true)
+    }
+    fun consumeShutterPress() = shutterPressed.getAndSet(false)
 
     fun handle(event: MotionEvent): Boolean {
         if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.actionMasked != MotionEvent.ACTION_MOVE) return false
         sticks = StudioAxes(
             event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y),
             event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ),
-            event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
         )
+        if (androidShutter.sample(event.getAxisValue(MotionEvent.AXIS_RTRIGGER))) shutterPressed.set(true)
         return true
     }
     fun handle(event: KeyEvent): Boolean {
         val key = event.keyCode
+        if (key == KeyEvent.KEYCODE_SPACE || key == KeyEvent.KEYCODE_BUTTON_R2) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) shutterPressed.set(true)
+            return true
+        }
         if (key in axes) {
             if (event.action == KeyEvent.ACTION_UP) {
                 held.remove(key)
-                Log.i("LensStage", "Key ${KeyEvent.keyCodeToString(key)} camera=${LensStageStore.state.value.camera}")
             } else if (event.action == KeyEvent.ACTION_DOWN && held.add(key)) {
                 val axis = axes.getValue(key)
-                LensStageStore.move(axis[0]*.055f,axis[1]*.055f,axis[2]*.055f)
+                LensStageStore.walkStudio(axis[0] * .055f, axis[1] * .055f, axis[2] * .055f, 0f, 0f)
             }
             return true
         }
@@ -86,12 +109,11 @@ internal object StudioKeys {
         }
         val step = dt.coerceIn(0f, .08f)
         val distance = 1.6f * step
-        if (x != 0f || y != 0f || z != 0f) {
-            LensStageStore.move(x.coerceIn(-1f, 1f) * distance, y.coerceIn(-1f, 1f) * distance,
-                z.coerceIn(-1f, 1f) * distance)
-        }
         val look = input.look()
-        if (look != V3()) LensStageStore.look(look.y * 95f * step, look.x * 75f * step)
+        if (x != 0f || y != 0f || z != 0f || look != V3()) {
+            LensStageStore.walkStudio(x.coerceIn(-1f, 1f) * distance, y.coerceIn(-1f, 1f) * distance,
+                z.coerceIn(-1f, 1f) * distance, look.y * 95f * step, look.x * 75f * step)
+        }
     }
 }
 

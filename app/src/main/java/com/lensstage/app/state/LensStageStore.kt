@@ -73,7 +73,9 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     internal val draftBoardId: String? = null,
                     val activeMotionPlayback: MotionPlayback? = null,
                     val trialQuota: TrialQuota? = null,
-                    internal val openSettingsSeq: Long = 0L) {
+                    internal val openSettingsSeq: Long = 0L,
+                    internal val stageOrigin: StageOrigin? = null,
+                    internal val framingCalibration: Long = 0L) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
     internal val crossesActionAxis: Boolean get() {
@@ -781,7 +783,8 @@ object LensStageStore {
     fun stage(entered: Boolean) = mutable.update { s ->
         s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null,
             construction = null, adjustment = null, mrPipVisible = !entered && s.mrPipVisible,
-            followHeadPose = false, followControllerPose = false, pendingStartKeyframe = null, activeMotionPlayback = null)
+            followHeadPose = false, followControllerPose = entered, pendingStartKeyframe = null, activeMotionPlayback = null,
+            stageOrigin = if (entered) StageOrigin.at(s.camera) else null)
     }
     internal fun markStudioReady(ready: Boolean) = mutable.update {
         it.copy(progress = if (ready) 1f else 0f,
@@ -801,13 +804,27 @@ object LensStageStore {
     internal fun setFollowControllerPose() = mutable.update {
         it.copy(followHeadPose = false, followControllerPose = true, shot = null, activeMotionPlayback = null)
     }
-    internal fun applyTrackedFraming(delta: V3, yaw: Float, pitch: Float) = draftChange {
+    internal fun calibrateFraming() = mutable.update {
+        it.copy(framingCalibration = it.framingCalibration + 1)
+    }
+    internal fun applyTrackedFraming(delta: V3, yaw: Float, pitch: Float, roll: Float = 0f) = draftChange {
         if (it.space != Space.STUDIO || it.progress != 1f || (!it.followHeadPose && !it.followControllerPose)) it
         else it.copy(camera = it.camera.copy(
             position = it.camera.position + delta,
             yaw = it.camera.yaw + yaw,
-            pitch = (it.camera.pitch + pitch).coerceIn(-80f, 80f)
-        ).bounded())
+            pitch = (it.camera.pitch + pitch).coerceIn(-80f, 80f),
+            roll = MotionTranslator.wrapAngle(it.camera.roll + roll)
+        ).bounded(180f))
+    }
+    internal fun walkStudio(right: Float, up: Float, forward: Float, turn: Float, pitch: Float) = draftChange {
+        val origin = it.stageOrigin
+        if (origin == null || it.progress != 1f) it else {
+            val next = origin.walk(right, forward, turn)
+            val move = V3(next.x - origin.x, up, next.z - origin.z)
+            val optical = it.camera.copy(position = it.camera.position + move, yaw = it.camera.yaw + turn,
+                pitch = (it.camera.pitch + pitch).coerceIn(-80f, 80f))
+            it.copy(stageOrigin = next, camera = optical.bounded(180f), shot = null, activeMotionPlayback = null)
+        }
     }
     fun move(right: Float, up: Float, forward: Float) = draftChange {
         it.copy(camera = it.camera.translate(right,up,forward).bounded(), shot = null, activeMotionPlayback = null)
