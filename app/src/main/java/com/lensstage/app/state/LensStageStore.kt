@@ -84,6 +84,8 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
         return isCrossingActionAxis(axis, reference.camera, camera)
     }
     val hasCapturedShot: Boolean get() = board.any { it.image != null }
+    internal fun latestStudioExposure(entryNumber: Int, dismissedId: String?): Still? =
+        board.maxByOrNull(Still::number)?.takeIf { it.number > entryNumber && it.id != dismissedId }
     internal fun boardSlot(number: Int): Int =
         Math.floorMod(number - (boardSlotOffset ?: archivedShots.maxOfOrNull { it.number } ?: 0) - 1, 3)
 

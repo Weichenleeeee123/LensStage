@@ -597,10 +597,10 @@ private fun InspirationCard(style: Style, selected: Boolean, enabled: Boolean, m
     val image = remember(style) {
         assets.open("inspiration/${style.folder}.jpg").use(BitmapFactory::decodeStream).asImageBitmap()
     }
-    val atmosphere = when (style) {
-        Style.RAIN -> "冷雨里一亭暖灯"
-        Style.NEON -> "穿过光轨天桥，望向长街尽头"
-        Style.SUN -> "沿石阶拾级而上，迎着落日"
+    val title = when (style) {
+        Style.RAIN -> "雨夜庭院"
+        Style.NEON -> "霓虹长街"
+        Style.SUN -> "落日山城"
     }
     val shape = RoundedCornerShape(14.dp)
     Column(
@@ -611,9 +611,8 @@ private fun InspirationCard(style: Style, selected: Boolean, enabled: Boolean, m
         Image(image, null, Modifier.fillMaxWidth().height(102.dp), contentScale = ContentScale.Crop)
         Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(OfflineFilmSets.title(style), color = if (selected) GlassMint else GlassPaper,
+            Text(title, color = if (selected) GlassMint else GlassPaper,
                 fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(atmosphere, color = GlassMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

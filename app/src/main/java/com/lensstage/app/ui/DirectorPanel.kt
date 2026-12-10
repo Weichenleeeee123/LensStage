@@ -707,7 +707,7 @@ private suspend fun directStudioVoice(instruction: String, baseline: SetState): 
 }
 
 @Composable
-internal fun StudioBar(studioReady: Boolean, onReturn: (review: Boolean) -> Unit) {
+internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (review: Boolean) -> Unit) {
     val store = LensStageStore
     val snapshot = store.state.collectAsState()
     val controls by remember {
@@ -728,6 +728,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: (review: Boolean) -> Unit
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var lastCapture by remember { mutableLongStateOf(0L) }
     var more by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var voiceBusy by remember { mutableStateOf(false) }
@@ -825,6 +826,8 @@ internal fun StudioBar(studioReady: Boolean, onReturn: (review: Boolean) -> Unit
             return
         }
         val pressed = android.os.SystemClock.elapsedRealtimeNanos()
+        if (pressed - lastCapture < 300_000_000L) return
+        lastCapture = pressed
         store.finishConstruction()
         store.finishSceneAdjustment()
         busy = true
@@ -834,7 +837,7 @@ internal fun StudioBar(studioReady: Boolean, onReturn: (review: Boolean) -> Unit
             busy = false
         }
     }
-    val shutterAction by rememberUpdatedState { capture() }
+    val shutterAction by rememberUpdatedState { if (!more && !revealVisible) capture() }
     LaunchedEffect(studioReady) {
         if (!studioReady) return@LaunchedEffect
         while (true) {

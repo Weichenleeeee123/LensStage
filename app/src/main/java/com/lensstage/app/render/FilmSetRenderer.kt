@@ -746,7 +746,7 @@ internal class FilmSetRenderer(
                 val pixels = IntArray(size * size) { index ->
                     val u = 2f * (index % size + .5f) / size - 1f
                     val v = 2f * (index / size + .5f) / size - 1f
-                    val spread = if (rain) 350f else 4f
+                    val spread = if (rain) 210f else 4f
                     val shape = (1f - v * v).coerceAtLeast(0f)
                     val a = (kotlin.math.exp(-u * u * spread - v * v * 3f) * shape * 255f).toInt()
                     (a shl 24) or 0xFFFFFF
@@ -757,17 +757,18 @@ internal class FilmSetRenderer(
                 emitterShape = ParticleEmitterShape(ParticleEmitterShapeType.BOX,
                     Vector3(13f, if (rain) .12f else 3.3f, 17f), ParticleEmissionLocation.VOLUME,
                     Int3(1, 1, 1), ParticleEmissionSpace.LOCAL, look.particleVelocity.vector().normalize(), 1f, 0f)
-                birthRate = look.particlesPerSecond
-                lifetime = look.particleLifetime
-                startSpeed = look.particleVelocity.vector().length()
-                startSize = look.particleSize
-                startColor = ParticleColorVaryingProperty(ParticleVaryingPropertyType.CONSTANT,
-                    Color4(look.particleTint.x, look.particleTint.y, look.particleTint.z, look.particleOpacity))
-                emitSpreadingAngle = if (rain) 3f else 70f
-                maxParticleCount = 280
+                val constant = ParticleVaryingPropertyType.CONSTANT
+                birthRateFull = ParticleFloatVaryingProperty(constant, look.particlesPerSecond)
                 isLoop = true
                 isEmitting = true
                 mainSimulation.apply {
+                    lifetime = ParticleFloatVaryingProperty(constant, look.particleLifetime)
+                    startSpeed = ParticleFloatVaryingProperty(constant, look.particleVelocity.vector().length())
+                    startSize = ParticleFloatVaryingProperty(constant, look.particleSize)
+                    startColor = ParticleColorVaryingProperty(constant,
+                        Color4(look.particleTint.x, look.particleTint.y, look.particleTint.z, look.particleOpacity))
+                    emitSpreadingAngle = if (rain) 3f else 70f
+                    maxParticleCount = 280
                     simulationSpace = ParticleSpace.LOCAL
                     facingMode = ParticleFacingMode.CAMERA_POSITION
                     material.materialType = ParticleMaterialType.DEFAULT_UNLIT
@@ -1195,7 +1196,7 @@ internal class FilmSetRenderer(
         val points = ArrayList<Vector3>()
         val uv = ArrayList<Vector2>()
         val indices = ArrayList<Int>()
-        val planes = 10
+        val planes = 18
         repeat(planes) { plane ->
             val angle = kotlin.math.PI * plane / planes
             val edge = Vector3(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat(), 0f)
@@ -1268,7 +1269,7 @@ internal class FilmSetRenderer(
             val diameter = 1.92f * tan(radians(settings.beam.outerAngle / 2f)) / tan(radians(SPOT_OUTER / 2f))
             guide.beamEntity.pose.setScaleVector(if (studio) Vector3(diameter, diameter, LAMP_GUIDE_LENGTH)
                 else Vector3(diameter, LAMP_GUIDE_LENGTH, diameter))
-            val alpha = if (studio) (.048f + .047f * power) * gain else (.20f + .12f * power) * gain
+            val alpha = if (studio) (.018f + .021f * power) * gain else (.20f + .12f * power) * gain
             guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, alpha))
         }
     }

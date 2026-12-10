@@ -30,6 +30,18 @@ import org.junit.Test
 class Wave8WorkflowPolishTest {
     private val store = LensStageStore
 
+    @Test fun studioShowsOnlyNewExposuresAndKeepsDismissedResultsClosedWhenTheyFinish() = withScene { _, storyboard ->
+        val old = draftShot(storyboard, "before-entry", 7)
+        assertNull(store.state.value.latestStudioExposure(old.number, null))
+        val take = draftShot(storyboard, "in-studio", 8)
+        assertEquals(take.id, store.state.value.latestStudioExposure(old.number, null)?.id)
+        assertNull(store.state.value.latestStudioExposure(old.number, take.id))
+        store.updateExistingShot(take.id) { it.copy(image = "asset:in-studio.jpg", source = "在线生成") }
+        assertNull(store.state.value.latestStudioExposure(old.number, take.id))
+        val next = draftShot(storyboard, "next-take", 9)
+        assertEquals(next.id, store.state.value.latestStudioExposure(old.number, take.id)?.id)
+    }
+
     @Test fun recordedCameraUsesExactEndpointsAndInterpolatesShortestAngles() {
         val first = Camera(V3(-2f, 1f, 3f), 170f, -12f, 15f)
         val last = Camera(V3(4f, 3f, -1f), -170f, 20f, -5f)

@@ -59,8 +59,6 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -96,8 +94,7 @@ fun HomeStage(studio: Boolean) {
     var studioHud by remember { mutableStateOf(false) }
     val entryShot = remember { state.board.maxOfOrNull { it.number } ?: 0 }
     var dismissedShot by remember { mutableStateOf<String?>(null) }
-    val latestExposure = if (studio) state.board.maxByOrNull { it.number }
-        ?.takeIf { it.number > entryShot && it.id != dismissedShot } else null
+    val latestExposure = if (studio) state.latestStudioExposure(entryShot, dismissedShot) else null
     val showReveal = studioHud && latestExposure != null
     var returnToReview by remember { mutableStateOf(false) }
 
@@ -168,17 +165,6 @@ fun HomeStage(studio: Boolean) {
             if (progress >= 1f) break
         }
         store.finishSceneAdjustment(adjustment)
-    }
-    LaunchedEffect(studio, navigator) {
-        store.state.map { it.space to it.board }.distinctUntilChanged().collect { (space, _) ->
-            if (studio || space == Space.STUDIO) return@collect
-            if (store.storyboardReveals.newSlots(store.state.value, includePending = true).isNotEmpty()) {
-                val id = boardId(0)
-                if (!navigator.restoreWindowContainer(id, tag = "wall")) {
-                    navigator.openWindowContainer(id, tag = "wall")
-                }
-            }
-        }
     }
     DisposableEffect(Unit) {
         onDispose {
@@ -509,7 +495,7 @@ fun HomeStage(studio: Boolean) {
     }
     SpatialView(modifier = Modifier.fillMaxSize().then(tap).then(drag).then(scale).then(rotate), attachments = {
         AttachmentPanel("director") {
-            if (studio) StudioBar(studioReady) { review ->
+            if (studio) StudioBar(studioReady, showReveal) { review ->
                 if (studioReady) {
                     returnToReview = review
                     store.finishConstruction()
@@ -564,13 +550,13 @@ fun HomeStage(studio: Boolean) {
             content.addEntity(monitor)
             scene.attachMonitor(monitor)
             attachments.entity("osd")?.let { osd ->
-                osd.components.get<TransformComponent>()?.setPosition(Vector3(0f, 1.965f, -1.545f))
+                osd.components.get<TransformComponent>()?.setPosition(Vector3(-.72f, 1.86f, -1.73f))
                 osd.enabled = false
                 content.addEntity(osd)
                 osdEntity = osd
             }
             attachments.entity("storyboard")?.let { wall ->
-                wall.components.get<TransformComponent>()?.setPosition(Vector3(0f, 1.65f, -1.5f))
+                wall.components.get<TransformComponent>()?.setPosition(Vector3(0f, 1.63f, -1.19f))
                 wall.enabled = false
                 content.addEntity(wall)
                 storyboardEntity = wall
@@ -594,8 +580,4 @@ fun HomeStage(studio: Boolean) {
         storyboardEntity?.enabled = showReveal
     })
 
-    LaunchedEffect(osdEntity, state.recording) {
-        val position = if (state.recording) Vector3(0f, 1.827f, -1.54f) else Vector3(0f, 1.965f, -1.545f)
-        osdEntity?.components?.get<TransformComponent>()?.setPosition(position)
-    }
 }

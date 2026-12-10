@@ -58,7 +58,7 @@ internal class Viewfinder(
         camera.captureMode = SceneCaptureMode.MANUAL
 
         val group = child(root, "Cinema monitor group",
-            if (tabletop) Vector3(.145f, .144f, .10f) else Vector3(0f, 1.64f, -1.55f))
+            if (tabletop) Vector3(.145f, .144f, .10f) else Vector3(-.72f, 1.58f, -1.74f))
         if (tabletop) group.components.get<TransformComponent>()!!.setScaleVector(Vector3(.42f / SCREEN_W))
         group.enabled = false
         screenGroup = group

@@ -23,7 +23,7 @@ internal data class StudioAtmosphere(
 
 internal fun studioAtmosphere(style: Style): StudioAtmosphere = when (style) {
     Style.RAIN -> StudioAtmosphere(V3(.09f, .15f, .22f), StudioFill(V3(.76f, .87f, 1f), 530f),
-        -1.1f, 185f, 1.28f, .17f, V3(.28f, -4.6f, .12f), V3(.66f, .78f, 1f), .52f)
+        -1.1f, 185f, 1.28f, .17f, V3(.28f, -4.6f, .12f), V3(.66f, .78f, 1f), .63f)
     Style.NEON -> StudioAtmosphere(V3(.20f, .12f, .13f), StudioFill(V3(.88f, .78f, 1f), 570f),
         -1.3f, 42f, 2.8f, .055f, V3(.20f, -.38f, .18f), V3(.75f, .69f, 1f), .34f)
     Style.SUN -> StudioAtmosphere(V3(.39f, .32f, .25f), StudioFill(V3(1f, .92f, .81f), 870f),

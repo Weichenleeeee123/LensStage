@@ -579,7 +579,7 @@ internal fun StudioShotReveal(frame: Still, onContinue: () -> Unit) = key(frame.
     }
     val comparison = still ?: guide.takeIf { offline }
     Column(
-        Modifier.size(650.dp, 420.dp).glassPanel(20.dp).padding(12.dp),
+        Modifier.size(790.dp, 484.dp).glassPanel(20.dp).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
