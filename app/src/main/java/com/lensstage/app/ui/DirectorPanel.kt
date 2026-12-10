@@ -43,6 +43,9 @@ import com.lensstage.app.ai.presetRailing
 import com.lensstage.app.domain.*
 import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.platform.StudioKeys
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import com.lensstage.app.domain.FramingMode
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.MotionRecorder
 import com.lensstage.app.state.SetState
@@ -623,9 +626,18 @@ internal fun ViewfinderOsd() {
 private data class StudioControls(
     val focal: Int, val scope: Boolean, val recording: Boolean,
     val finder: Boolean, val style: Style, val shot: Shot?,
-    val followHead: Boolean, val followController: Boolean,
+    val framingMode: FramingMode,
     val canUndo: Boolean, val developerCodeMode: Boolean, val autoRenderStill: Boolean, val shotCount: Int,
 )
+
+internal fun Modifier.studioPointer() = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (StudioKeys.gripHeld) event.changes.forEach { it.consume() }
+        }
+    }
+}
 
 @Composable
 private fun StudioSubjectHud(prop: Prop, lead: Prop?, status: String) {
@@ -714,7 +726,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         derivedStateOf {
             val s = snapshot.value
             StudioControls(s.focal, s.aspectScope, s.recording, s.viewfinderVisible, s.style, s.shot,
-                s.followHeadPose, s.followControllerPose, s.canUndo, s.developerCodeMode, s.autoRenderStill, s.board.size)
+                s.framingMode, s.canUndo, s.developerCodeMode, s.autoRenderStill, s.board.size)
         }
     }
     val subject by remember { derivedStateOf { snapshot.value.subject } }
@@ -752,21 +764,13 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     val flash by remember { derivedStateOf { snapshot.value.flashSeq } }
     var flashRim by remember { mutableStateOf(false) }
     var onboarding by remember { mutableStateOf(false) }
-    val entryCamera = remember(studioReady) { store.state.value.camera }
-    val entryFlash = remember(studioReady) { store.state.value.flashSeq }
-    val framingChanged by remember(entryCamera, entryFlash) {
-        derivedStateOf { snapshot.value.camera != entryCamera || snapshot.value.flashSeq != entryFlash }
-    }
     LaunchedEffect(studioReady) {
         if (studioReady && !studioOnboardingShown) {
             studioOnboardingShown = true
             onboarding = true
-            delay(4500)
+            delay(7000)
             onboarding = false
         } else onboarding = false
-    }
-    LaunchedEffect(framingChanged) {
-        if (framingChanged) onboarding = false
     }
 
     LaunchedEffect(studioReady) {
@@ -837,7 +841,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
             busy = false
         }
     }
-    val shutterAction by rememberUpdatedState { if (!more && !revealVisible) capture() }
+    val shutterAction by rememberUpdatedState { if (!revealVisible) capture() }
     LaunchedEffect(studioReady) {
         if (!studioReady) return@LaunchedEffect
         while (true) {
@@ -847,14 +851,14 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     }
 
     Column(
-        Modifier.width(if (more) 880.dp else 520.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
+        Modifier.width(if (more) 880.dp else 520.dp).studioPointer().glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         val selected = subject
-        if (onboarding) {
+        if (onboarding && !revealVisible) {
             Text(
-                "站起来走两步，蹲低试试。举起右手柄取景，扣扳机就拍。",
+                "走动蹲下就能取景，握住右手侧键掌镜，扣扳机拍，松手定格。",
                 color = GlassPaper.copy(alpha = 0.72f),
                 fontSize = 15.sp,
                 maxLines = 2,
@@ -896,21 +900,14 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         if (more) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                val framing = when {
-                    controls.followController -> "右手掌镜"
-                    controls.followHead -> "头显掌镜"
-                    else -> "手动取景"
+                val framing = when (controls.framingMode) {
+                    FramingMode.FOLLOW -> "跟身取景"
+                    FramingMode.HANDHELD -> "手持取景"
+                    FramingMode.LOCKED -> "定格 · 切回跟身"
                 }
-                Control(framing, enabled = editable, chosen = controls.followHead || controls.followController, fontSize = 14.sp) {
-                    when {
-                        controls.followController -> store.setFollowHeadPose(true)
-                        controls.followHead -> store.setFollowHeadPose(false)
-                        else -> store.setFollowControllerPose()
-                    }
-                }
-                Control("校准", enabled = editable, fontSize = 14.sp, tier = ControlTier.GHOST) {
-                    store.calibrateFraming()
-                    notice = "已校准当前位置"
+                Control(framing, enabled = editable && controls.framingMode != FramingMode.HANDHELD,
+                    chosen = controls.framingMode == FramingMode.FOLLOW, fontSize = 14.sp) {
+                    if (controls.framingMode == FramingMode.LOCKED) store.followBody()
                 }
                 Row(Modifier.glassCard(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     for (mm in cinemaFocals) {
@@ -984,7 +981,6 @@ private fun StudioDrawer(
             }
             Control("机位回正", enabled = editable, fontSize = 14.sp, tier = ControlTier.GHOST) {
                 store.resetCamera()
-                store.calibrateFraming()
                 preset = null
             }
         }

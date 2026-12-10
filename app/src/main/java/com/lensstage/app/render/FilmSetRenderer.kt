@@ -7,6 +7,8 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.util.Log
 import com.lensstage.app.domain.*
+import com.lensstage.app.platform.FramingPose
+import com.lensstage.app.platform.TrackedDevice
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.SetState
 import com.lensstage.app.state.Space
@@ -152,6 +154,22 @@ internal class FilmSetRenderer(
             it.lens(state.focal)
             it.setAspectScope(state.aspectScope)
         }
+    }
+
+    fun deviceInStudio(device: TrackedDevice): FramingPose {
+        val position = root.convertPositionFrom(device.position, null)
+        val rotation = root.convertRotationFrom(device.rotation, null).toEulerAngles()
+        return FramingPose(position.point(), rotation.yaw, rotation.pitch, rotation.roll)
+    }
+
+    fun cameraInSet(device: TrackedDevice): Camera {
+        val position = world.convertPositionFrom(device.position, null)
+        val rotation = world.convertRotationFrom(device.rotation, null).toEulerAngles()
+        return Camera(position.point(), rotation.yaw, rotation.pitch, rotation.roll)
+    }
+
+    fun placeMonitor(pose: FramingPose, handheld: Boolean) {
+        finder?.mount(pose, handheld)
     }
 
     fun setFlash(alpha: Float) {

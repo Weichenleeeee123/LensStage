@@ -5,6 +5,7 @@ import com.lensstage.app.domain.CAMERA_FAR
 import com.lensstage.app.domain.CAMERA_NEAR
 import com.lensstage.app.domain.scopeBarHeight
 import com.lensstage.app.domain.verticalFov
+import com.lensstage.app.platform.FramingPose
 import com.pico.spatial.core.ecs.*
 import com.pico.spatial.core.ecs.resource.*
 import com.pico.spatial.core.math.Color4
@@ -36,6 +37,7 @@ internal class Viewfinder(
     private var flashMat: UnlitMaterial? = null
     private var visibleState = false
     private var scopeState = false
+    private var lastMount: Pair<FramingPose, Boolean>? = null
 
     fun initialize() {
         val target = own(
@@ -197,6 +199,19 @@ internal class Viewfinder(
         }
         observer.components.get<TransformComponent>()!!.setQuaternion(opticalPitchRoll(pose.pitch, pose.roll))
         lastPose = pose
+    }
+
+    fun mount(pose: FramingPose, handheld: Boolean) {
+        val mount = pose to handheld
+        if (mount == lastMount) return
+        val transform = screenGroup?.components?.get<TransformComponent>() ?: return
+        val rotation = EulerAngles(0f, pose.yaw, 0f).toQuat() * opticalPitchRoll(pose.pitch, pose.roll)
+        val base = Vector3(pose.position.x, pose.position.y, pose.position.z)
+        val offset = if (handheld) rotation.rotateVector(Vector3(0f, .11f, .035f)) else Vector3(0f)
+        transform.setPosition(base + offset)
+        transform.setQuaternion(rotation)
+        transform.setScaleVector(Vector3(if (handheld) .44f else 1f))
+        lastMount = mount
     }
 
     fun lens(mm: Int) {

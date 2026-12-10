@@ -37,13 +37,37 @@ internal class ShutterEdge {
     }
 }
 
+internal data class GripFrame(val held: Boolean, val shutter: Boolean)
+
+/** Samples trigger edges even during UI use so a held UI trigger cannot turn into a shutter. */
+internal class GripShutter {
+    private val trigger = ShutterEdge()
+    private var held = false
+    private var shutter = false
+
+    @Synchronized fun sample(pressed: Boolean, grip: Float, triggerValue: Float): Boolean {
+        held = pressed || (grip.isFinite() && grip >= if (held) .35f else .58f)
+        if (trigger.sample(triggerValue) && held) shutter = true
+        if (!held) shutter = false
+        return held
+    }
+
+    @Synchronized fun takeFrame() = GripFrame(held, shutter).also { shutter = false }
+
+    @Synchronized fun clear() {
+        held = false
+        shutter = false
+        trigger.sample(0f)
+    }
+}
+
 /** Spatial attachments have their own Android window and forward keys to this same controller. */
 internal object StudioKeys {
     private val held = mutableSetOf<Int>()
     private var sticks = StudioAxes()
     @Volatile private var spatialSticks = StudioAxes()
-    private val spatialShutter = ShutterEdge()
-    private val androidShutter = ShutterEdge()
+    @Volatile var gripHeld = false
+        private set
     private val shutterPressed = AtomicBoolean()
     private val axes = mapOf(
         KeyEvent.KEYCODE_W to floatArrayOf(0f,0f,1f), KeyEvent.KEYCODE_S to floatArrayOf(0f,0f,-1f),
@@ -56,14 +80,14 @@ internal object StudioKeys {
         held.clear()
         sticks = StudioAxes()
         spatialSticks = StudioAxes()
-        spatialShutter.sample(0f)
-        androidShutter.sample(0f)
+        gripHeld = false
         shutterPressed.set(false)
     }
-    fun setSpatialAxes(axes: StudioAxes, rightTrigger: Float = 0f) {
+    fun setSpatialInput(axes: StudioAxes, held: Boolean) {
         spatialSticks = axes
-        if (spatialShutter.sample(rightTrigger)) shutterPressed.set(true)
+        gripHeld = held
     }
+    fun queueShutter() = shutterPressed.set(true)
     fun consumeShutterPress() = shutterPressed.getAndSet(false)
 
     fun handle(event: MotionEvent): Boolean {
@@ -72,13 +96,12 @@ internal object StudioKeys {
             event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y),
             event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ),
         )
-        if (androidShutter.sample(event.getAxisValue(MotionEvent.AXIS_RTRIGGER))) shutterPressed.set(true)
         return true
     }
     fun handle(event: KeyEvent): Boolean {
         val key = event.keyCode
-        if (key == KeyEvent.KEYCODE_SPACE || key == KeyEvent.KEYCODE_BUTTON_R2) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) shutterPressed.set(true)
+        if (key == KeyEvent.KEYCODE_SPACE) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) queueShutter()
             return true
         }
         if (key in axes) {

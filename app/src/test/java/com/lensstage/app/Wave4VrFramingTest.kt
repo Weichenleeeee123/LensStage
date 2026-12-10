@@ -1,12 +1,15 @@
 package com.lensstage.app
 
+import com.lensstage.app.domain.Camera
+import com.lensstage.app.domain.FramingMode
 import com.lensstage.app.domain.Shot
 import com.lensstage.app.domain.V3
-import com.lensstage.app.platform.FramingAnchor
 import com.lensstage.app.platform.FramingPose
-import com.lensstage.app.platform.FramingSession
+import com.lensstage.app.platform.GripFrame
+import com.lensstage.app.platform.GripShutter
 import com.lensstage.app.platform.ShutterEdge
 import com.lensstage.app.platform.StudioAxes
+import com.lensstage.app.platform.StudioHudFollow
 import com.lensstage.app.state.LensStageStore
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,57 +26,65 @@ class Wave4VrFramingTest {
         assertEquals(.5f, axes.look().x, .0001f)
     }
 
-    @Test fun trackingUsesAnchorAndAppliesStaticPoseOnlyOnce() {
-        val at = FramingPose(V3(1f, 2f, 3f), 0f, 5f, 178f)
-        val anchor = FramingAnchor(at, 90f)
-        assertEquals(FramingPose(V3(), 0f, 0f), anchor.advance(at))
-        val leaned = FramingPose(V3(1f, 2.1f, 2.5f), 15f, 9f, -176f)
-        val delta = anchor.advance(leaned)
-        assertEquals(-.5f, delta.position.x, .0001f)
-        assertEquals(.1f, delta.position.y, .0001f)
-        assertEquals(0f, delta.position.z, .0001f)
-        assertEquals(15f, delta.yaw, .0001f)
-        assertEquals(4f, delta.pitch, .0001f)
-        assertEquals(6f, delta.roll, .0001f)
-        assertEquals(FramingPose(V3(), 0f, 0f), anchor.advance(leaned))
-    }
-
-    @Test fun controllerTakesPriorityAndSourceSwitchesRebaseWithoutJumping() {
-        val session = FramingSession()
-        val head = FramingPose(V3(0f, 1.5f, 0f), 0f, 0f)
-        val hand = FramingPose(V3(.35f, 1f, -.5f), 10f, 5f)
-        val still = FramingPose(V3(), 0f, 0f)
-        assertEquals(still, session.advance(null, head, 0f))
-        assertEquals(-.5f, session.advance(null, head.copy(position = V3(0f, 1f, 0f)), 0f)!!.position.y, .001f)
-        assertEquals(still, session.advance(hand, head, 0f))
-        assertEquals(15f, session.advance(hand.copy(roll = 15f), head, 0f)!!.roll, 0f)
-        assertEquals(still, session.advance(null, head, 0f))
-        assertNull(session.advance(null, null, 0f))
-    }
-
-    @Test fun walkingAndWristPoseChangeCameraWhileOnlyStickInputMovesStageOrigin() {
+    @Test fun headsetFollowAndHandheldTripodKeepTheSetAnchored() {
         val store = LensStageStore
         store.resetCamera()
         store.stage(true)
         try {
             store.markStudioReady(true)
             val entry = store.state.value
-            assertTrue(entry.followControllerPose)
-            assertFalse(entry.followHeadPose)
-            store.applyTrackedFraming(V3(.4f, -.5f, -.55f), 25f, 12f, 35f)
-            val tracked = store.state.value
-            assertEquals(entry.stageOrigin, tracked.stageOrigin)
-            assertEquals(entry.camera.position.y - .5f, tracked.camera.position.y, 0f)
-            assertEquals(35f, tracked.camera.roll, 0f)
+            val crouched = Camera(V3(.4f, .84f, 3.6f), 25f, 12f)
+            val pointer = Camera(V3(.34f, .65f, 4f), 5f, -68f, 46f)
+            assertEquals(FramingMode.FOLLOW, entry.framingMode)
+            store.applyTrackedFraming(false, crouched, pointer)
+            assertEquals(crouched, store.state.value.camera)
+
+            val raised = Camera(V3(.7f, 2.05f, 3.1f), 11f, -32f, 15f)
+            store.applyTrackedFraming(true, crouched, raised)
+            assertEquals(FramingMode.HANDHELD, store.state.value.framingMode)
+            assertEquals(raised, store.state.value.camera)
+            val lowered = raised.copy(position = V3(.7f, .27f, 2.9f), pitch = 22f)
+            store.applyTrackedFraming(true, null, lowered)
+            assertEquals(lowered, store.state.value.camera)
+
+            store.applyTrackedFraming(false, crouched, pointer)
+            assertEquals(FramingMode.LOCKED, store.state.value.framingMode)
+            assertEquals(entry.stageOrigin, store.state.value.stageOrigin)
+            assertEquals(lowered, store.state.value.camera)
+            store.applyTrackedFraming(false, crouched.copy(yaw = 75f), pointer)
+            assertEquals(lowered, store.state.value.camera)
             store.walkStudio(.2f, 0f, .1f, 15f, 0f)
             assertNotEquals(entry.stageOrigin, store.state.value.stageOrigin)
-            assertEquals(tracked.camera.position.y, store.state.value.camera.position.y, 0f)
-            assertEquals(tracked.camera.roll, store.state.value.camera.roll, 0f)
+            assertEquals(lowered, store.state.value.camera)
+
+            store.applyTrackedFraming(true, crouched, raised)
+            assertEquals(raised, store.state.value.camera)
+            store.applyTrackedFraming(false, crouched, pointer)
+            store.followBody()
+            store.applyTrackedFraming(false, crouched, pointer)
+            assertEquals(FramingMode.FOLLOW, store.state.value.framingMode)
+            assertEquals(crouched, store.state.value.camera)
         } finally {
             store.stage(false)
             store.resetCamera()
         }
         assertNull(store.state.value.stageOrigin)
+        assertEquals(FramingMode.LOCKED, store.state.value.framingMode)
+    }
+
+    @Test fun monitorEasesWithHeadHeightTranslationAndYaw() {
+        val hud = StudioHudFollow()
+        val crouched = FramingPose(V3(.8f, .95f, -.4f), 90f, -30f, 15f)
+        val first = hud.advance(crouched, 1f / 60f)
+        assertTrue(first.position.y in 1.4f..1.64f)
+        assertTrue(first.yaw in 0f..20f)
+        repeat(120) { hud.advance(crouched, 1f / 60f) }
+        val monitor = hud.advance(null, 1f / 60f).bodyOffset(-.72f, -.07f, -1.74f)
+        assertEquals(.88f, monitor.position.y, .001f)
+        assertEquals(-.94f, monitor.position.x, .001f)
+        assertEquals(.32f, monitor.position.z, .001f)
+        assertEquals(90f, monitor.yaw, .001f)
+        assertEquals(0f, monitor.roll, 0f)
     }
 
     @Test fun triggerFiresOnceUntilReleasedPastTheDeadband() {
@@ -88,18 +99,36 @@ class Wave4VrFramingTest {
         assertTrue(trigger.sample(.65f))
     }
 
-    @Test fun trackingIsClearedByShotAndStudioExit() {
+    @Test fun triggerClicksInUiNeverBecomeAQueuedGripShutter() {
+        val input = GripShutter()
+        input.sample(false, 0f, .95f)
+        assertEquals(GripFrame(false, false), input.takeFrame())
+        input.sample(true, .7f, .95f)
+        assertEquals(GripFrame(true, false), input.takeFrame())
+        input.sample(true, .7f, 0f)
+        input.sample(true, .7f, .95f)
+        assertEquals(GripFrame(true, true), input.takeFrame())
+        assertEquals(GripFrame(true, false), input.takeFrame())
+        input.sample(false, .41f, .95f)
+        assertEquals(GripFrame(true, false), input.takeFrame())
+        input.sample(false, .1f, .95f)
+        assertEquals(GripFrame(false, false), input.takeFrame())
+        input.sample(false, .1f, 0f)
+        input.sample(false, .1f, .95f)
+        assertEquals(GripFrame(false, false), input.takeFrame())
+    }
+
+    @Test fun cameraMovesAndStudioExitEndHeadFollow() {
         val store = LensStageStore
         store.stage(true)
         try {
-            store.toggleFollowHeadPose()
-            assertTrue(store.state.value.followHeadPose)
+            assertEquals(FramingMode.FOLLOW, store.state.value.framingMode)
             store.startShot(Shot.entries.first())
-            assertFalse(store.state.value.followHeadPose)
-            store.setFollowHeadPose(true)
+            assertEquals(FramingMode.LOCKED, store.state.value.framingMode)
+            store.followBody()
         } finally {
             store.stage(false)
         }
-        assertFalse(store.state.value.followHeadPose)
+        assertEquals(FramingMode.LOCKED, store.state.value.framingMode)
     }
 }

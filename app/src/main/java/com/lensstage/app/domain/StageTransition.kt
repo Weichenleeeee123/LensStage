@@ -16,6 +16,16 @@ internal const val STAGE_EYE_HEIGHT = 1.43f
 internal const val STAGE_TRAVEL_NANOS = 1_050_000_000L
 internal const val MAX_STAGE_FRAME_NANOS = 33_000_000L
 
+enum class FramingMode {
+    FOLLOW, HANDHELD, LOCKED;
+
+    internal fun withGrip(held: Boolean): FramingMode = when {
+        held -> HANDHELD
+        this == HANDHELD -> LOCKED
+        else -> this
+    }
+}
+
 /** Keeps one delayed display callback from skipping a large portion of the handoff. */
 internal class StageTravelClock {
     var elapsedNanos: Long = 0

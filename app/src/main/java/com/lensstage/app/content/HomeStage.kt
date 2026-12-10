@@ -16,6 +16,7 @@ import com.lensstage.app.TABLE_ID
 import com.lensstage.app.audio.SoundCue
 import com.lensstage.app.audio.StudioAudio
 import com.lensstage.app.domain.FloorDragAnchor
+import com.lensstage.app.domain.FramingMode
 import com.lensstage.app.domain.GestureDeltaFilter
 import com.lensstage.app.domain.PropGestureTarget
 import com.lensstage.app.domain.StageDragInput
@@ -30,6 +31,8 @@ import com.lensstage.app.ui.HapticStep
 import com.lensstage.app.render.FilmSetRenderer
 import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.platform.FramingTracking
+import com.lensstage.app.platform.FramingPose
+import com.lensstage.app.platform.StudioHudFollow
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.Space
@@ -44,6 +47,7 @@ import com.lensstage.app.ui.glassPanel
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.gesture.SpatialDragValue
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
@@ -113,9 +117,42 @@ fun HomeStage(studio: Boolean) {
         val controller = if (studio && studioReady) tracking.startControllerInput() else null
         onDispose { controller?.close() }
     }
-    LaunchedEffect(studio, studioReady, state.followHeadPose, state.followControllerPose, state.framingCalibration) {
-        if (studio && studioReady && (state.followHeadPose || state.followControllerPose)) {
-            tracking.follow(state.followControllerPose)
+    LaunchedEffect(studio, studioReady, renderer) {
+        val scene = renderer ?: return@LaunchedEffect
+        if (!studio || !studioReady) return@LaunchedEffect
+        val hud = StudioHudFollow()
+        var handMount: FramingPose? = null
+        fun placeAttachment(entity: Entity?, pose: FramingPose) {
+            entity?.components?.get<TransformComponent>()?.apply {
+                setPosition(Vector3(pose.position.x, pose.position.y, pose.position.z))
+                setEulerAngles(EulerAngles(pose.pitch, pose.yaw, pose.roll))
+            }
+        }
+        tracking.follow { head, hand, gripHeld, elapsed ->
+            val previous = store.state.value
+            scene.sync(previous)
+            val headMount = head?.let(scene::deviceInStudio)
+            val body = hud.advance(headMount, elapsed)
+            val mode = previous.framingMode.withGrip(gripHeld)
+            val optics = when (mode) {
+                FramingMode.FOLLOW -> head?.let(scene::cameraInSet)
+                FramingMode.HANDHELD -> hand?.let(scene::cameraInSet)
+                FramingMode.LOCKED -> null
+            }
+            store.applyTrackedFraming(gripHeld, optics.takeIf { mode == FramingMode.FOLLOW },
+                optics.takeIf { mode == FramingMode.HANDHELD })
+            when (mode) {
+                FramingMode.FOLLOW -> handMount = null
+                FramingMode.HANDHELD -> if (hand != null) handMount = scene.deviceInStudio(hand)
+                FramingMode.LOCKED -> Unit
+            }
+            val mount = handMount ?: body.bodyOffset(-.72f, -.07f, -1.74f)
+            scene.placeMonitor(mount, handMount != null)
+            placeAttachment(osdEntity, if (handMount == null) body.bodyOffset(-.72f, .21f, -1.73f)
+                else mount.bodyOffset(0f, .26f, .045f))
+            placeAttachment(barEntity, body.bodyOffset(0f, -.41f, -1.48f))
+            placeAttachment(storyboardEntity, body.bodyOffset(0f, -.02f, -1.19f))
+            mode == FramingMode.HANDHELD && optics != null
         }
     }
     var cueGeneration by remember { mutableStateOf<Int?>(null) }
@@ -278,7 +315,7 @@ fun HomeStage(studio: Boolean) {
             previous = frame
         }
     }
-    val canManipulate = !studio || studioReady
+    val canManipulate = !studio || studioReady && state.framingMode != FramingMode.HANDHELD
     val hitProps = TargetEntity.any { it.getName().startsWith("prop-") }
     val hitCameraOrProps = TargetEntity.any {
         val name = it.getName()
