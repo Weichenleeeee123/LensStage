@@ -58,7 +58,7 @@ import java.io.File
 import java.util.UUID
 
 @Composable
-internal fun AiDirectorPanel(visible: Boolean) {
+internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
     val store = LensStageStore
     val state by store.state.collectAsState()
     val context = LocalContext.current
@@ -223,7 +223,7 @@ internal fun AiDirectorPanel(visible: Boolean) {
     }
     Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val quota = state.trialQuota
-        if (store.config.mediaProvider == MediaProvider.TRIAL && quota?.enabled == true) {
+        if (advanced && store.config.mediaProvider == MediaProvider.TRIAL && quota?.enabled == true) {
             Control("免费体验 · 造景 ${quota.llmRemaining} · 剧照 ${quota.imageRemaining}",
                 fontSize = 14.sp, accentText = GlassMuted, tier = ControlTier.GHOST) { store.requestOpenSettings() }
         }
@@ -231,7 +231,7 @@ internal fun AiDirectorPanel(visible: Boolean) {
             AiCommandRow(
                 input = sceneInput,
                 placeholder = if (state.hasScene) "微调当前片场，或描述一个新场景" else "说你想拍的场景，如“雨夜东方古亭庭院”",
-                actionLabel = "生成", busy = busy, listening = listening, voiceState = voiceState,
+                actionLabel = "造景", busy = busy, listening = listening, voiceState = voiceState,
                 allowEmpty = state.castImagePath != null, onVoice = { voice.toggle() },
                 onEdit = { sceneInput = it; replaceRequest = null }, onSubmit = { executeScene(sceneInput) }
             )
@@ -254,58 +254,6 @@ internal fun AiDirectorPanel(visible: Boolean) {
             }
         }
 
-        val castPath = state.castImagePath
-        val castStyle = state.builtInCastStyle ?: state.style
-        val preview by produceState<android.graphics.Bitmap?>(null, castStyle, castPath) {
-            value = withContext(Dispatchers.IO) {
-                castPath?.let(BitmapFactory::decodeFile)
-                    ?: context.assets.open(castStyle.asset("cast")).use(BitmapFactory::decodeStream)
-            }
-        }
-        Column(Modifier.fillMaxWidth().glassCard().padding(horizontal = 10.dp)) {
-            Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp, 30.dp).clip(RoundedCornerShape(6.dp)).background(GlassTile)) {
-                    preview?.let {
-                        Image(it.asImageBitmap(), "定妆照预览", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    }
-                }
-                val castLabel = if (castPath != null) "自定义照片" else castStyle.label
-                val styleLabel = if (state.customStylePrompt.isNotBlank()) " · 自定义画风" else ""
-                Text("定妆：$castLabel$styleLabel", color = GlassPaper, fontSize = 15.sp, modifier = Modifier.weight(1f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Control(if (castOpen) "定妆/画风 ▴" else "定妆/画风 ▾", chosen = castOpen, tier = ControlTier.GHOST,
-                    fontSize = 15.sp) {
-                    if (castOpen) commitDirection()
-                    castOpen = !castOpen
-                }
-            }
-            if (castOpen) {
-                Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Control("上传定妆照", enabled = !busy, fontSize = 15.sp) {
-                            commitDirection()
-                            pickerRevision = state.sceneRevision
-                            openPicker(castPicker) { report(it, error = true) }
-                        }
-                        Control("定妆卡 · ${castStyle.label} ↻", enabled = !busy, fontSize = 15.sp) {
-                            commitDirection()
-                            store.selectBuiltInCast(Style.entries[(castStyle.ordinal + 1) % Style.entries.size])
-                        }
-                        if (castPath != null) {
-                            Control("清除定妆照", enabled = !busy, fontSize = 15.sp) {
-                                commitDirection()
-                                store.setCastImage(null)
-                            }
-                        }
-                    }
-                    SpatialField("自定义画风/服装词（可选）", state.customStylePrompt) {
-                        if (!store.isGestureUndoActive(directionGesture)) directionGesture = store.beginGestureUndo()
-                        store.setCustomStylePrompt(it, directionGesture)
-                    }
-                }
-            }
-        }
         Text("灵感片场", color = GlassPaper, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Style.entries.forEach { style ->
@@ -320,6 +268,60 @@ internal fun AiDirectorPanel(visible: Boolean) {
                             replaceRequest = null
                             if (baseline.hasScene) report("已切换片场 · 可按 ↶ 撤销")
                         } else report("片场已更新，请重新选择灵感片场", error = true)
+                    }
+                }
+            }
+        }
+        if (advanced) {
+            val castPath = state.castImagePath
+            val castStyle = state.builtInCastStyle ?: state.style
+            val preview by produceState<android.graphics.Bitmap?>(null, castStyle, castPath) {
+                value = withContext(Dispatchers.IO) {
+                    castPath?.let(BitmapFactory::decodeFile)
+                        ?: context.assets.open(castStyle.asset("cast")).use(BitmapFactory::decodeStream)
+                }
+            }
+            Column(Modifier.fillMaxWidth().glassCard().padding(horizontal = 10.dp)) {
+                Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(48.dp, 30.dp).clip(RoundedCornerShape(6.dp)).background(GlassTile)) {
+                        preview?.let {
+                            Image(it.asImageBitmap(), "定妆照预览", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        }
+                    }
+                    val castLabel = if (castPath != null) "自定义照片" else castStyle.label
+                    val styleLabel = if (state.customStylePrompt.isNotBlank()) " · 自定义画风" else ""
+                    Text("定妆：$castLabel$styleLabel", color = GlassPaper, fontSize = 15.sp, modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Control(if (castOpen) "人物与画面 ▴" else "人物与画面 ▾", chosen = castOpen, tier = ControlTier.GHOST,
+                        fontSize = 15.sp) {
+                        if (castOpen) commitDirection()
+                        castOpen = !castOpen
+                    }
+                }
+                if (castOpen) {
+                    Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Control("上传人物照", enabled = !busy, fontSize = 15.sp) {
+                                commitDirection()
+                                pickerRevision = state.sceneRevision
+                                openPicker(castPicker) { report(it, error = true) }
+                            }
+                            Control("人物样照 · ${castStyle.label} ↻", enabled = !busy, fontSize = 15.sp) {
+                                commitDirection()
+                                store.selectBuiltInCast(Style.entries[(castStyle.ordinal + 1) % Style.entries.size])
+                            }
+                            if (castPath != null) {
+                                Control("清除人物照", enabled = !busy, fontSize = 15.sp) {
+                                    commitDirection()
+                                    store.setCastImage(null)
+                                }
+                            }
+                        }
+                        SpatialField("描述服装和画面风格（可选）", state.customStylePrompt) {
+                            if (!store.isGestureUndoActive(directionGesture)) directionGesture = store.beginGestureUndo()
+                            store.setCustomStylePrompt(it, directionGesture)
+                        }
                     }
                 }
             }

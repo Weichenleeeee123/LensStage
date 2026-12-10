@@ -33,14 +33,13 @@ import com.lensstage.app.platform.FramingTracking
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.Space
-import com.lensstage.app.ui.ActionAxisWarning
 import com.lensstage.app.ui.Control
 import com.lensstage.app.ui.ControlTier
 import com.lensstage.app.ui.DropIn
 import com.lensstage.app.ui.GlassMint
 import com.lensstage.app.ui.PulsingDot
 import com.lensstage.app.ui.StudioBar
-import com.lensstage.app.ui.StudioDailiesCard
+import com.lensstage.app.ui.StudioShotReveal
 import com.lensstage.app.ui.glassPanel
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
@@ -95,6 +94,12 @@ fun HomeStage(studio: Boolean) {
     var barEntity by remember { mutableStateOf<Entity?>(null) }
     var storyboardEntity by remember { mutableStateOf<Entity?>(null) }
     var studioHud by remember { mutableStateOf(false) }
+    val entryShot = remember { state.board.maxOfOrNull { it.number } ?: 0 }
+    var dismissedShot by remember { mutableStateOf<String?>(null) }
+    val latestExposure = if (studio) state.board.maxByOrNull { it.number }
+        ?.takeIf { it.number > entryShot && it.id != dismissedShot } else null
+    val showReveal = studioHud && latestExposure != null
+    var returnToReview by remember { mutableStateOf(false) }
 
     fun showStudioHud(visible: Boolean) {
         studioHud = visible
@@ -254,7 +259,7 @@ fun HomeStage(studio: Boolean) {
         if (returning) {
             navigator.restoreWindowContainer(TABLE_ID)
             navigator.restoreWindowContainer(DESK_ID)
-            if (store.state.value.board.isNotEmpty()) {
+            if (returnToReview && store.state.value.board.isNotEmpty()) {
                 val id = boardId(0)
                 if (!navigator.restoreWindowContainer(id, tag = "wall")) navigator.openWindowContainer(id, tag = "wall")
             }
@@ -504,8 +509,9 @@ fun HomeStage(studio: Boolean) {
     }
     SpatialView(modifier = Modifier.fillMaxSize().then(tap).then(drag).then(scale).then(rotate), attachments = {
         AttachmentPanel("director") {
-            if (studio) StudioBar(studioReady) {
+            if (studio) StudioBar(studioReady) { review ->
                 if (studioReady) {
+                    returnToReview = review
                     store.finishConstruction()
                     com.lensstage.app.state.MotionRecorder.cancel()
                     StudioKeys.clear()
@@ -519,36 +525,32 @@ fun HomeStage(studio: Boolean) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Control("布景台", tier = ControlTier.GHOST) {
+                Control("造景", tier = ControlTier.GHOST) {
                     if (!navigator.restoreWindowContainer(DESK_ID, tag = "controls")) {
                         navigator.openWindowContainer(DESK_ID, tag = "controls")
                     }
-                }
-                if (state.hasScene) {
-                    Control("取景小窗", chosen = state.mrPipVisible, fontSize = 15.sp, tier = ControlTier.SECONDARY) { store.toggleMrPip() }
                 }
                 if (state.board.isNotEmpty() || state.archivedShots.isNotEmpty()) {
                     val busy = batch?.active == true || videoWork.values.any { it.active } || endWork.isNotEmpty() ||
                         (state.board + state.archivedShots).any { it.source == "生成中" }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (busy) PulsingDot(GlassMint, active = true)
-                        Control("审片台 (${state.board.size})", fontSize = 15.sp) {
+                        Control("审片", fontSize = 15.sp) {
                             val id = boardId(0)
                             if (!navigator.restoreWindowContainer(id, tag = "wall")) navigator.openWindowContainer(id, tag = "wall")
                         }
                     }
                 }
-                if (state.crossesActionAxis) ActionAxisWarning()
                 if (state.hasScene) DropIn()
             }
         }
         AttachmentPanel("osd") {
-            if (studio && state.viewfinderVisible) com.lensstage.app.ui.ViewfinderOsd()
+            if (studio && state.viewfinderVisible && state.recording) com.lensstage.app.ui.ViewfinderOsd()
         }
         if (studio) {
             AttachmentPanel("storyboard") {
-                if (studioHud && state.board.isNotEmpty()) {
-                    StudioDailiesCard()
+                if (showReveal) latestExposure?.let { shot ->
+                    StudioShotReveal(shot) { dismissedShot = shot.id }
                 }
             }
         }
@@ -568,7 +570,7 @@ fun HomeStage(studio: Boolean) {
                 osdEntity = osd
             }
             attachments.entity("storyboard")?.let { wall ->
-                wall.components.get<TransformComponent>()?.setPosition(Vector3(.98f, 1.64f, -1.70f))
+                wall.components.get<TransformComponent>()?.setPosition(Vector3(0f, 1.65f, -1.5f))
                 wall.enabled = false
                 content.addEntity(wall)
                 storyboardEntity = wall
@@ -587,8 +589,9 @@ fun HomeStage(studio: Boolean) {
         renderer = scene
     }, update = { _, _ ->
         renderer?.sync(state)
-        osdEntity?.enabled = studioHud && state.viewfinderVisible
-        storyboardEntity?.enabled = studioHud && state.board.isNotEmpty()
+        renderer?.showHud(studioHud && !showReveal, state)
+        osdEntity?.enabled = studioHud && !showReveal && state.viewfinderVisible && state.recording
+        storyboardEntity?.enabled = showReveal
     })
 
     LaunchedEffect(osdEntity, state.recording) {

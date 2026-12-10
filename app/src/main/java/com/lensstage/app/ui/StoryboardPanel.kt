@@ -3,6 +3,9 @@ package com.lensstage.app.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,6 +26,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -44,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.lensstage.app.DESK_ID
 import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.domain.MotionType
+import com.lensstage.app.domain.Style
 import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.SetState
@@ -69,6 +75,7 @@ private enum class BoardMode(val title: String) {
 
 private const val BOARD_FRAME_ASPECT = 16f / 9f
 private const val SCOPE_FRACTION = BOARD_FRAME_ASPECT / SCOPE_ASPECT
+internal const val SHOT_REVEAL_MS = 800
 
 @Composable
 internal fun BoxScope.ScopeMatte() {
@@ -80,11 +87,11 @@ internal fun BoxScope.ScopeMatte() {
 }
 
 @Composable
-internal fun BoxScope.BoardStill(bitmap: Bitmap, aspectScope: Boolean, alpha: Float = 1f) {
+internal fun BoxScope.BoardStill(bitmap: Bitmap, aspectScope: Boolean, alpha: Float = 1f, tint: ColorFilter? = null) {
     // Native widescreen frames occupy the aperture. A 16:9 frame retains its baked guide alignment.
     val nativeScope = aspectScope && bitmap.width.toFloat() / bitmap.height > 2.2f
     val frame = Modifier.align(Alignment.Center).fillMaxWidth().fillMaxHeight(if (nativeScope) SCOPE_FRACTION else 1f)
-    Image(bitmap.asImageBitmap(), "电影剧照", frame.alpha(alpha), contentScale = ContentScale.FillBounds)
+    Image(bitmap.asImageBitmap(), "电影剧照", frame.alpha(alpha), contentScale = ContentScale.FillBounds, colorFilter = tint)
 }
 
 internal suspend fun decodeBoundedBitmap(ctx: Context, path: String?, maxDim: Int = 1280): Bitmap? {
@@ -110,11 +117,19 @@ private fun CompareSplitView(
     stillBitmap: Bitmap?,
     styleLabel: String,
     aspectScope: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    reveal: Boolean = false,
+    stillTint: ColorFilter? = null,
 ) {
-    var split by remember { mutableFloatStateOf(0.5f) }
+    var split by remember(reveal) { mutableFloatStateOf(if (reveal) 1f else .5f) }
+    var dragged by remember(reveal) { mutableStateOf(false) }
     var boxWidthPx by remember { mutableFloatStateOf(1f) }
     val density = LocalDensity.current
+    LaunchedEffect(reveal, dragged, stillBitmap != null && guideBitmap != null) {
+        if (reveal && !dragged && stillBitmap != null && guideBitmap != null) {
+            Animatable(split).animateTo(0f, tween(SHOT_REVEAL_MS, easing = FastOutSlowInEasing)) { split = value }
+        }
+    }
 
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
@@ -124,18 +139,19 @@ private fun CompareSplitView(
                 .background(Color(0xFF070709))
                 .onSizeChanged { boxWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(Unit) {
-                    detectHorizontalDragGestures { change, dragAmount ->
+                    detectHorizontalDragGestures(onDragStart = { dragged = true }) { change, dragAmount ->
                         change.consume()
-                        split = (split + dragAmount / boxWidthPx).coerceIn(0.05f, 0.95f)
+                        split = (split + dragAmount / boxWidthPx).coerceIn(0f, 1f)
                     }
                 }
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
-                        split = (offset.x / boxWidthPx).coerceIn(0.05f, 0.95f)
+                        dragged = true
+                        split = (offset.x / boxWidthPx).coerceIn(0f, 1f)
                     }
                 }
         ) {
-            stillBitmap?.let { BoardStill(it, aspectScope) }
+            stillBitmap?.let { BoardStill(it, aspectScope, tint = stillTint) }
             guideBitmap?.let { bmp ->
                 Image(
                     bmp.asImageBitmap(),
@@ -159,7 +175,10 @@ private fun CompareSplitView(
             )
             Box(
                 Modifier.align(Alignment.CenterStart)
-                    .offset { IntOffset((boxWidthPx * split - with(density) { 22.dp.toPx() }).roundToInt(), 0) }
+                    .offset {
+                        val radius = with(density) { 22.dp.toPx() }
+                        IntOffset((boxWidthPx * split - radius).coerceIn(0f, (boxWidthPx - 2f * radius).coerceAtLeast(0f)).roundToInt(), 0)
+                    }
                     .size(44.dp)
                     .spatialHoverEffect(SpatialHoverStyle.Highlight)
                     .clip(CircleShape)
@@ -188,14 +207,14 @@ private fun CompareSplitView(
                     .border(1.dp, Color(0x45F5F5F7), RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
-                Text("剧照 · $styleLabel", color = GlassPaper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(styleLabel, color = GlassPaper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
 }
 
 private enum class ReviewTab(val title: String) {
-    BOARD("分镜墙"), ANIMATIC("粗剪预演"), DELIVERY("导出交付"),
+    BOARD("审片"), ANIMATIC("连播"), DELIVERY("导出"),
 }
 
 @Composable
@@ -211,6 +230,7 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
     val navigator = LocalSpatialNavigator.current
     var tab by rememberSaveable { mutableStateOf(ReviewTab.BOARD) }
     var showHistory by rememberSaveable { mutableStateOf(false) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var starsOnly by rememberSaveable { mutableStateOf(false) }
     var forceShotScope by rememberSaveable { mutableStateOf(false) }
@@ -218,6 +238,7 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
 
     LaunchedEffect(state.openHistorySeq) {
         if (state.openHistorySeq > 0L && state.archivedShots.isNotEmpty()) {
+            advanced = true
             showHistory = true
             starsOnly = false
             selectedId = null
@@ -262,13 +283,17 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                 }
             }
             Spacer(Modifier.weight(1f))
-            if (state.archivedShots.isNotEmpty()) {
+            if (advanced && state.archivedShots.isNotEmpty()) {
                 Control("历史 (${state.archivedShots.size})", chosen = showHistory, tier = ControlTier.GHOST) {
                     showHistory = !showHistory
                     selectedId = null
                     starsOnly = false
                     tab = ReviewTab.BOARD
                 }
+            }
+            Control(if (advanced) "高级 ▴" else "高级 ▾", chosen = advanced, tier = ControlTier.GHOST) {
+                advanced = !advanced
+                if (!advanced) starsOnly = false
             }
         }
 
@@ -283,9 +308,9 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                     val starredCount = frames.count(Still::starred)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("共 ${frames.size} 镜 · 已精选 $starredCount ★", color = GlassMuted, fontSize = 15.sp)
-                        Control("全部", chosen = !starsOnly, tier = ControlTier.GHOST) { starsOnly = false }
-                        Control("仅星标", chosen = starsOnly, tier = ControlTier.GHOST) { starsOnly = true }
+                        Text("${frames.size} 张${if (advanced) " · $starredCount 张已收藏" else ""}",
+                            color = GlassMuted, fontSize = 15.sp)
+                        if (advanced) Control("只看收藏", chosen = starsOnly, tier = ControlTier.GHOST) { starsOnly = !starsOnly }
                         Spacer(Modifier.weight(1f))
                         val queue = batch
                         if (!showHistory && queue?.active == true) {
@@ -293,21 +318,19 @@ fun StoryboardPanel(slot: Int? = null, inStudio: Boolean = false) {
                             Control("取消队列 (${queue.completed}/${queue.total})", tier = ControlTier.PRIMARY) {
                                 FilmProduction.cancelBatchStills()
                             }
-                        } else if (pending.isNotEmpty()) {
-                            Control("一键出剧照 (${pending.size})", tier = ControlTier.PRIMARY) {
+                        } else if (advanced && pending.isNotEmpty()) {
+                            Control("生成全部剧照 (${pending.size})", tier = ControlTier.PRIMARY) {
                                 FilmProduction.renderPendingStills(ctx.applicationContext, pending, state)
                             }
-                        } else if (frames.isNotEmpty()) {
-                            Control("▶ 粗剪预演", tier = ControlTier.PRIMARY) { tab = ReviewTab.ANIMATIC }
                         }
                     }
                     val queue = batch
                     if (!showHistory && queue?.active == false && queue.message != "剧照队列已完成") {
                         StatusPill(queue.message, accent = GlassAmber)
                     }
-                    StoryboardGrid(frames, state.anchorShotId, showHistory, starsOnly) { selectedId = it }
+                    StoryboardGrid(frames, state.anchorShotId, showHistory, starsOnly, advanced) { selectedId = it }
                 } else {
-                    ReviewInspection(frame, sequence, state, showHistory, mode, path, nativeVideo, barBacking,
+                    ReviewInspection(frame, sequence, state, showHistory, mode, path, nativeVideo, barBacking, advanced,
                         onMode = { mode = it },
                         onBack = { selectedId = null },
                         onDeliver = {
@@ -343,7 +366,8 @@ private fun EmptyReview(label: String) {
 }
 
 @Composable
-private fun StoryboardGrid(frames: List<Still>, anchorId: String?, archived: Boolean, starsOnly: Boolean, open: (String) -> Unit) {
+private fun StoryboardGrid(frames: List<Still>, anchorId: String?, archived: Boolean, starsOnly: Boolean,
+                           advanced: Boolean, open: (String) -> Unit) {
     val shown = remember(frames, starsOnly) {
         frames.withIndex().filter { !starsOnly || it.value.starred }.chunked(2)
     }
@@ -364,8 +388,8 @@ private fun StoryboardGrid(frames: List<Still>, anchorId: String?, archived: Boo
                                 .glassPanel(6.dp).padding(horizontal = 7.dp, vertical = 3.dp),
                                 color = GlassPaper, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = MonoNumStyle)
                             val badges = listOfNotNull(
-                                "★".takeIf { shot.starred }, "基准".takeIf { anchorId == shot.id },
-                                "🎬".takeIf { shot.motion != null || shot.videoPath != null },
+                                "★".takeIf { shot.starred }, "参考图".takeIf { advanced && anchorId == shot.id },
+                                "🎬".takeIf { advanced && (shot.motion != null || shot.videoPath != null) },
                                 if (shot.source == "生成中") "生成中…" else "白模".takeIf { shot.generatedReferencePath() == null },
                             )
                             if (badges.isNotEmpty()) {
@@ -378,6 +402,8 @@ private fun StoryboardGrid(frames: List<Still>, anchorId: String?, archived: Boo
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (!archived) {
                                 StarControl(shot)
+                            }
+                            if (!archived && advanced) {
                                 Control("◀", enabled = index > 0, tier = ControlTier.GHOST, horizontalPadding = 4.dp,
                                     modifier = Modifier.semantics { contentDescription = "镜头前移" }) { store.reorderShot(shot.id, -1) }
                                 Control("▶", enabled = index < frames.lastIndex, tier = ControlTier.GHOST, horizontalPadding = 4.dp,
@@ -402,6 +428,7 @@ private fun ReviewInspection(
     path: String?,
     nativeVideo: Boolean,
     barBacking: Modifier,
+    advanced: Boolean,
     onMode: (BoardMode) -> Unit,
     onBack: () -> Unit,
     onDeliver: () -> Unit,
@@ -427,8 +454,8 @@ private fun ReviewInspection(
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth().then(barBacking), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Control("‹ 分镜墙", tier = ControlTier.GHOST, onClick = onBack)
-            Text("第 ${sequenceLabel(sequence)} 镜 · ${frame.focal}mm", Modifier.weight(1f),
+            Control("‹ 全部照片", tier = ControlTier.GHOST, onClick = onBack)
+            Text("第 $sequence 张", Modifier.weight(1f),
                 color = GlassPaper, fontSize = 16.sp, style = MonoNumStyle, maxLines = 1)
             Row(Modifier.clip(RoundedCornerShape(10.dp)).background(GlassTile)) {
                 for (view in BoardMode.entries) {
@@ -436,7 +463,7 @@ private fun ReviewInspection(
                 }
             }
             StarControl(frame)
-            DeleteShotControl(frame, onDeleted = onBack)
+            if (advanced) DeleteShotControl(frame, onDeleted = onBack)
         }
 
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -470,6 +497,7 @@ private fun ReviewInspection(
                 }
                 BoardMode.COMPARE -> {
                     if (stillPath != null) ShotCompare(frame, stillPath)
+                    else if (frame.source.startsWith("离线实拍")) ShotCompare(frame, null)
                     else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("生成一张剧照后，即可和白模对比", color = GlassMuted, fontSize = 16.sp)
                         Control(if (generating) "正在生成…" else "生成本镜 AI 剧照", enabled = !generating,
@@ -523,7 +551,7 @@ private fun ReviewInspection(
             }
         }
 
-        Row(Modifier.fillMaxWidth().then(barBacking), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        if (advanced) Row(Modifier.fillMaxWidth().then(barBacking), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             ShotActionField(frame.actionPrompt, Modifier.weight(1f)) { store.updateShotActionPrompt(frame.id, it) }
             if (mode != BoardMode.COMPARE || stillPath != null) {
@@ -535,6 +563,62 @@ private fun ReviewInspection(
             Control("⌖ 回到机位", tier = ControlTier.GHOST) { store.jumpToShotCamera(frame) }
         }
     }
+}
+
+@Composable
+internal fun StudioShotReveal(frame: Still, onContinue: () -> Unit) = key(frame.id) {
+    val context = LocalContext.current
+    val stillPath = remember(frame.image, frame.guide) { frame.generatedReferencePath() }
+    val waiting = frame.source == "生成中"
+    val offline = frame.source.startsWith("离线实拍") && stillPath == null
+    val guide by produceState<Bitmap?>(null, frame.guide) {
+        value = decodeBoundedBitmap(context, frame.guide.absolutePath)
+    }
+    val still by produceState<Bitmap?>(null, stillPath) {
+        value = decodeBoundedBitmap(context, stillPath)
+    }
+    val comparison = still ?: guide.takeIf { offline }
+    Column(
+        Modifier.size(650.dp, 420.dp).glassPanel(20.dp).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("刚拍的画面", color = GlassPaper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Control("继续取景", fontSize = 16.sp, tier = ControlTier.GHOST, onClick = onContinue)
+        }
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            if (comparison != null && guide != null) {
+                val tint = remember(offline, frame.style) { if (offline) offlinePreviewTint(frame.style) else null }
+                CompareSplitView(guide, comparison, if (offline) "离线调色预览" else "电影剧照",
+                    frame.aspectScope, reveal = true, stillTint = tint)
+            } else {
+                Box(Modifier.fillMaxHeight().aspectRatio(BOARD_FRAME_ASPECT, matchHeightConstraintsFirst = true)
+                    .clip(RoundedCornerShape(10.dp)).background(Color.Black)) {
+                    guide?.let { BoardStill(it, frame.aspectScope) }
+                    if (frame.aspectScope) ScopeMatte()
+                    StatusPill(if (waiting) "白模已拍下 · 正在出剧照" else "白模已保存",
+                        pulsing = waiting, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp))
+                }
+            }
+        }
+        if (comparison != null) Text("左右拖动，看看白模和成片的差别", color = GlassMuted, fontSize = 14.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+private fun offlinePreviewTint(style: Style): ColorFilter {
+    val (r, g, b) = when (style) {
+        Style.RAIN -> Triple(.74f, .95f, 1.14f)
+        Style.NEON -> Triple(1.08f, .75f, 1.19f)
+        Style.SUN -> Triple(1.16f, .92f, .69f)
+    }
+    return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+        r, 0f, 0f, 0f, -5f,
+        0f, g, 0f, 0f, -5f,
+        0f, 0f, b, 0f, -6f,
+        0f, 0f, 0f, 1f, 0f,
+    )))
 }
 
 @Composable
@@ -613,11 +697,13 @@ private fun BoxScope.ShotPreview(frame: Still, endFrame: Boolean = false, maxDim
 }
 
 @Composable
-private fun ShotCompare(frame: Still, stillPath: String) {
+private fun ShotCompare(frame: Still, stillPath: String?) {
     val ctx = LocalContext.current
     val guide by produceState<Bitmap?>(null, frame.guide) { value = decodeBoundedBitmap(ctx, frame.guide.absolutePath) }
     val still by produceState<Bitmap?>(null, stillPath) { value = decodeBoundedBitmap(ctx, stillPath) }
-    CompareSplitView(guide, still, frame.style.label, frame.aspectScope)
+    val tint = remember(frame.style, stillPath) { if (stillPath == null) offlinePreviewTint(frame.style) else null }
+    CompareSplitView(guide, if (tint == null) still else guide,
+        if (tint == null) "剧照 · ${frame.style.label}" else "离线调色预览", frame.aspectScope, stillTint = tint)
 }
 
 @Composable
@@ -630,7 +716,7 @@ private fun StarControl(frame: Still) {
 }
 
 @Composable
-private fun AnchorControl(frame: Still, anchored: Boolean, label: String = if (anchored) "✓ 基准" else "设为基准") {
+private fun AnchorControl(frame: Still, anchored: Boolean, label: String = if (anchored) "✓ 参考图" else "设为画面参考") {
     Control(label, chosen = anchored, enabled = anchored || frame.generatedReferencePath() != null,
         tier = ControlTier.GHOST, accentText = GlassAmber.takeIf { anchored }) {
         LensStageStore.setAnchorShot(frame.id.takeUnless { anchored })
