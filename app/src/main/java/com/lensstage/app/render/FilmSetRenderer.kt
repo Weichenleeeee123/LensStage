@@ -62,7 +62,7 @@ internal class FilmSetRenderer(
 
     private val resources = mutableListOf<Resource>()
     private val meshes = mutableMapOf<Solid, MeshResource>()
-    private val materials = mutableMapOf<Int, PhysicallyBasedMaterial>()
+    private val materials = mutableMapOf<Pair<Int, SurfaceFinish>, PhysicallyBasedMaterial>()
     private val unlitMaterials = mutableMapOf<Int, UnlitMaterial>()
     private var beamTexture: TextureResource? = null
     private val studioBeam by lazy { makeStudioBeam() }
@@ -1302,7 +1302,7 @@ internal class FilmSetRenderer(
         }
         fun prepare(entity: Entity) {
             entity.components.get<ModelComponent>()?.let { component ->
-                if (studio && prop.model is Model.Stock) {
+                if (prop.model is Model.Stock) {
                     for (index in 0 until component.materials.size) {
                         val original = component.materials[index] as? PhysicallyBasedMaterial
                         val base = original?.getBaseColor()?.let { V3(it.red, it.green, it.blue) } ?: V3(.75f, .74f, .72f)
@@ -1311,11 +1311,6 @@ internal class FilmSetRenderer(
                         component.materials[index] = if (emission > .05f) {
                             resolveMaterial(.75f, glow * (1f / emission), emission)
                         } else resolveMaterial(.75f, base, 0f)
-                    }
-                } else if ((prop.model as? Model.Stock)?.asset?.family == Family.ACTOR) {
-                    component.materials.filterIsInstance<PhysicallyBasedMaterial>().forEach {
-                        it.setRoughness(.62f)
-                        it.stabilizeHighlights()
                     }
                 }
                 entity.components.set(DynamicShadowComponent(true, true))
@@ -1404,13 +1399,11 @@ internal class FilmSetRenderer(
     }
 
     private fun resolveMaterial(shade: Float, color: V3?, emissive: Float): Material {
-        if (emissive > 0.05f) {
-            val accent = color ?: V3(1f, 0.94f, 0.82f)
-            val base = if (studio) practicalTint(accent, emissive) else accent
-            val lift = if (studio) .03f else .15f + .30f * emissive.coerceIn(0f, 1f)
-            val r = (base.x + (1f - base.x) * lift).coerceIn(0f, 1f)
-            val g = (base.y + (1f - base.y) * lift).coerceIn(0f, 1f)
-            val b = (base.z + (1f - base.z) * lift).coerceIn(0f, 1f)
+        val (tint, finish) = setSurfaceMaterial(shade, color, emissive)
+        val r = tint.x.coerceIn(0f, 1f)
+        val g = tint.y.coerceIn(0f, 1f)
+        val b = tint.z.coerceIn(0f, 1f)
+        if (finish == null) {
             val key = ((r * 255f).toInt() shl 16) or ((g * 255f).toInt() shl 8) or (b * 255f).toInt()
             return unlitMaterials.getOrPut(key) {
                 own(UnlitMaterial.create()).apply {
@@ -1419,9 +1412,7 @@ internal class FilmSetRenderer(
                 }
             }
         }
-        val original = color ?: V3(shade, shade, shade)
-        val base = if (studio) plasterTint(original) else original
-        return pbrColorMaterial(base.x.coerceIn(0f, 1f), base.y.coerceIn(0f, 1f), base.z.coerceIn(0f, 1f))
+        return pbrColorMaterial(r, g, b, finish)
     }
 
     private fun box(parent: Entity, center: V3, size: V3, shade: Float): Entity {
@@ -1448,12 +1439,12 @@ internal class FilmSetRenderer(
 
     private fun material(shade: Float) = pbrColorMaterial(shade, shade, shade)
 
-    private fun pbrColorMaterial(r: Float, g: Float, b: Float): PhysicallyBasedMaterial {
+    private fun pbrColorMaterial(r: Float, g: Float, b: Float,
+                                 finish: SurfaceFinish = if (studio) SurfaceFinish(.81f, 0f) else surfaceFinish(r, g, b)): PhysicallyBasedMaterial {
         val key = ((r * 255f).toInt() shl 16) or ((g * 255f).toInt() shl 8) or (b * 255f).toInt()
-        return materials.getOrPut(key) {
+        return materials.getOrPut(key to finish) {
             own(PhysicallyBasedMaterial.create()).apply {
                 setBaseColor(Color4(r, g, b, 1f))
-                val finish = if (studio) SurfaceFinish(.81f, 0f) else surfaceFinish(r, g, b)
                 setRoughness(finish.roughness)
                 setMetallic(finish.metallic)
                 stabilizeHighlights()

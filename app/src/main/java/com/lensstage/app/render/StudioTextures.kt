@@ -43,6 +43,17 @@ internal fun practicalTint(color: V3, emission: Float): V3 {
 
 internal data class SurfaceFinish(val roughness: Float, val metallic: Float)
 
+internal data class SetSurfaceMaterial(val tint: V3, val finish: SurfaceFinish?)
+
+/** Stock, blueprint and code mesh props share this palette at both set scales. */
+internal fun setSurfaceMaterial(shade: Float, color: V3?, emission: Float): SetSurfaceMaterial {
+    if (emission > .05f) {
+        val base = practicalTint(color ?: V3(1f, .94f, .82f), emission)
+        return SetSurfaceMaterial(base * .97f + V3(.03f, .03f, .03f), null)
+    }
+    return SetSurfaceMaterial(plasterTint(color ?: V3(shade, shade, shade)), SurfaceFinish(.81f, 0f))
+}
+
 internal fun surfaceFinish(r: Float, g: Float, b: Float): SurfaceFinish {
     val max = maxOf(r, g, b)
     val min = minOf(r, g, b)

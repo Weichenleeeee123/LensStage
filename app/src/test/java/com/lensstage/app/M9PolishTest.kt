@@ -6,6 +6,7 @@ import com.lensstage.app.ai.SceneBlueprintClient
 import com.lensstage.app.domain.*
 import com.lensstage.app.render.StudioTextures
 import com.lensstage.app.render.plasterTint
+import com.lensstage.app.render.setSurfaceMaterial
 import com.lensstage.app.render.practicalTint
 import com.lensstage.app.render.studioAtmosphere
 import com.lensstage.app.render.surfaceFinish
@@ -17,6 +18,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class M9PolishTest {
+    @Test fun setPropsUseSharedMattePlasterAndRestrainedPracticalColors() {
+        val color = V3(.08f, .63f, .97f)
+        val plaster = setSurfaceMaterial(.5f, color, 0f)
+        assertEquals(plasterTint(color), plaster.tint)
+        assertEquals(.81f, requireNotNull(plaster.finish).roughness, 0f)
+        assertEquals(0f, plaster.finish.metallic, 0f)
+        assertEquals(plasterTint(V3(.5f, .5f, .5f)), setSurfaceMaterial(.5f, null, 0f).tint)
+        val practical = setSurfaceMaterial(.5f, color, .6f)
+        assertTrue(practical.finish == null)
+        assertTrue(practical.tint.z > practical.tint.x)
+        assertTrue(practical.tint.z - practical.tint.x < .4f)
+    }
     private val pavilion = Prop(10, CodeCadEngine.compileToModel("双檐古亭", "pillar(.55,2.25)").first,
         V3(0f, 0f, -1.8f), buildRole = BuildRole.HERO)
     private val actor = stock(11, Asset.GLANCE, V3(-1.8f, 0f, .7f))
