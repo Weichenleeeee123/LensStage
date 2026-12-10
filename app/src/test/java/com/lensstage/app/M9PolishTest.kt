@@ -5,6 +5,9 @@ import com.lensstage.app.ai.AiTransport
 import com.lensstage.app.ai.SceneBlueprintClient
 import com.lensstage.app.domain.*
 import com.lensstage.app.render.StudioTextures
+import com.lensstage.app.render.plasterTint
+import com.lensstage.app.render.practicalTint
+import com.lensstage.app.render.studioAtmosphere
 import com.lensstage.app.render.surfaceFinish
 import com.lensstage.app.state.LensStageStore
 import kotlinx.coroutines.runBlocking
@@ -47,6 +50,33 @@ class M9PolishTest {
         val panorama = StudioTextures.sky(Style.SUN)
         assertEquals(1024 * 512, panorama.size)
         assertNotEquals(panorama[100], panorama[256 * 1024 + 100])
+    }
+
+    @Test fun filmSetRemapsPaintToPlasterButRetainsSoftPracticalLightColor() {
+        for (rgb in listOf(V3(), V3(1f, 0f, 0f), V3(0f, 1f, 0f), V3(.6f, .3f, 1f), V3(1f, 1f, 1f))) {
+            val plaster = plasterTint(rgb)
+            assertTrue(plaster.z in .55f.. .87f)
+            assertTrue(plaster.x - plaster.z < .02f)
+        }
+        assertTrue(plasterTint(V3(.9f, .9f, .9f)).x > plasterTint(V3(.1f, .1f, .1f)).x)
+        val amber = practicalTint(V3(1f, .44f, .10f), .7f)
+        assertTrue(amber.x > amber.y && amber.y > amber.z && amber.z > .45f)
+    }
+
+    @Test fun atmosphereUsesDistinctWeatherAndFadesOffTheStage() {
+        val rain = studioAtmosphere(Style.RAIN)
+        val neon = studioAtmosphere(Style.NEON)
+        val sun = studioAtmosphere(Style.SUN)
+        assertTrue(rain.particlesPerSecond > 3f * neon.particlesPerSecond)
+        assertTrue(rain.particleVelocity.y < -4f && sun.particleVelocity.y > 0f)
+        assertTrue(sun.fill.lux > rain.fill.lux)
+        assertEquals(3, listOf(rain.horizon, neon.horizon, sun.horizon).distinct().size)
+        assertEquals(0f, StudioTextures.groundHaze(.1f), 0f)
+        assertTrue(StudioTextures.groundHaze(.6f) > StudioTextures.groundHaze(.4f))
+        assertTrue(StudioTextures.groundHaze(.9f) > .9f)
+        assertTrue(StudioTextures.beamOpacity(0f, .2f) > StudioTextures.beamOpacity(.7f, .2f))
+        assertEquals(0f, StudioTextures.beamOpacity(1f, .2f), 0f)
+        assertEquals(0f, StudioTextures.beamOpacity(0f, 1f), 0f)
     }
 
     @Test fun routesNewScenesAndSolvesCommonEditsWithoutReplacingProps() {

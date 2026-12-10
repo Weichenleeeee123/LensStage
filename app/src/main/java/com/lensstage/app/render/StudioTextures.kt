@@ -9,6 +9,38 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+internal data class StudioAtmosphere(
+    val horizon: V3,
+    val fill: StudioFill,
+    val environmentExposure: Float,
+    val particlesPerSecond: Float,
+    val particleLifetime: Float,
+    val particleSize: Float,
+    val particleVelocity: V3,
+    val particleTint: V3,
+    val particleOpacity: Float,
+)
+
+internal fun studioAtmosphere(style: Style): StudioAtmosphere = when (style) {
+    Style.RAIN -> StudioAtmosphere(V3(.09f, .15f, .22f), StudioFill(V3(.76f, .87f, 1f), 530f),
+        -1.1f, 185f, 1.28f, .17f, V3(.28f, -4.6f, .12f), V3(.66f, .78f, 1f), .52f)
+    Style.NEON -> StudioAtmosphere(V3(.20f, .12f, .13f), StudioFill(V3(.88f, .78f, 1f), 570f),
+        -1.3f, 42f, 2.8f, .055f, V3(.20f, -.38f, .18f), V3(.75f, .69f, 1f), .34f)
+    Style.SUN -> StudioAtmosphere(V3(.39f, .32f, .25f), StudioFill(V3(1f, .92f, .81f), 870f),
+        -.65f, 31f, 3.5f, .06f, V3(.18f, .12f, .08f), V3(1f, .85f, .67f), .44f)
+}
+
+internal fun plasterTint(color: V3): V3 {
+    val light = (.2126f * color.x + .7152f * color.y + .0722f * color.z).coerceIn(0f, 1f)
+    val tone = .55f + .32f * light
+    return V3(tone + .017f, tone + .008f, tone)
+}
+
+internal fun practicalTint(color: V3, emission: Float): V3 {
+    val mix = .22f + .25f * emission.coerceIn(0f, 1f)
+    return V3(.76f, .75f, .73f) * (1f - mix) + color * mix
+}
+
 internal data class SurfaceFinish(val roughness: Float, val metallic: Float)
 
 internal fun surfaceFinish(r: Float, g: Float, b: Float): SurfaceFinish {
@@ -27,11 +59,7 @@ internal fun surfaceFinish(r: Float, g: Float, b: Float): SurfaceFinish {
 
 internal data class StudioFill(val rgb: V3, val lux: Float)
 
-internal fun studioFill(style: Style): StudioFill = when (style) {
-    Style.RAIN -> StudioFill(V3(.68f, .82f, 1f), 430f)
-    Style.NEON -> StudioFill(V3(.79f, .71f, 1f), 500f)
-    Style.SUN -> StudioFill(V3(1f, .87f, .71f), 900f)
-}
+internal fun studioFill(style: Style): StudioFill = studioAtmosphere(style).fill
 
 /** Deterministic surface pixels. Floor noise and stone bonding wrap in both directions. */
 internal object StudioTextures {
@@ -40,6 +68,11 @@ internal object StudioTextures {
     const val SKY_HEIGHT = 512
 
     data class FloorPixels(val color: IntArray, val roughness: IntArray)
+
+    fun groundHaze(radius: Float): Float = smooth(.18f, .72f, radius) * .92f
+
+    fun beamOpacity(across: Float, distance: Float): Float =
+        (1f - smooth(.12f, 1f, abs(across))) * smooth(0f, .12f, distance) * (1f - smooth(.17f, 1f, distance))
 
     fun floor(style: Style): FloorPixels {
         val color = IntArray(FLOOR_SIZE * FLOOR_SIZE)
@@ -132,19 +165,11 @@ internal object StudioTextures {
                     }
                 }
                 val haze = zenith * (1f - horizonFade) + horizon * horizonFade + cloudTint * veil + horizonGlow
-                val city = if (style == Style.SUN) 0f else skyline(u, elevation)
-                val silhouette = haze * (1f - city * .56f)
-                val grad = silhouette * (1f - below)
+                val grad = haze * (1f - below)
                 pixels[y * SKY_WIDTH + x] = rgb(grad.x, grad.y, grad.z)
             }
         }
         return pixels
-    }
-
-    private fun skyline(u: Float, elevation: Float): Float {
-        val block = (u * 112f).toInt()
-        val height = (.004f + .034f * hash(block, 2, 71))
-        return if (elevation in -.021f..height) (1f - smooth(height - .004f, height, elevation)) * .62f else 0f
     }
 
     private fun noise(u: Float, v: Float, nx: Int, ny: Int, seed: Int): Float {

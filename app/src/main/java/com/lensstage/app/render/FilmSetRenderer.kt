@@ -13,6 +13,8 @@ import com.lensstage.app.state.Space
 import com.pico.spatial.core.coordinate.SpatialCoordinateSpaceConverter
 import com.pico.spatial.core.ecs.*
 import com.pico.spatial.core.ecs.light.ShadowClippingPlaneType
+import com.pico.spatial.core.ecs.particle.*
+import com.pico.spatial.core.math.Int3
 import com.pico.spatial.core.ecs.resource.*
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
@@ -63,6 +65,7 @@ internal class FilmSetRenderer(
     private val materials = mutableMapOf<Int, PhysicallyBasedMaterial>()
     private val unlitMaterials = mutableMapOf<Int, UnlitMaterial>()
     private var beamTexture: TextureResource? = null
+    private val studioBeam by lazy { makeStudioBeam() }
     private val objects = mutableMapOf<Int, Entity>()
     private val propModels = mutableMapOf<Int, Model>()
     private val propMeshes = mutableMapOf<Int, MutableList<MeshResource>>()
@@ -74,6 +77,14 @@ internal class FilmSetRenderer(
     private val lampGuides = mutableMapOf<Int, LampGuide>()
 
     private val skyTextures = mutableMapOf<Style, TextureResource>()
+    private val environmentMaps = mutableMapOf<Style, TextureResource?>()
+    private var environmentLighting: StageEnvironmentLightingComponent? = null
+    private var atmosphereRoot: Entity? = null
+    private var extendedGround: Entity? = null
+    private var extendedGroundMesh: MeshResource? = null
+    private var haze: UnlitMaterial? = null
+    private var atmosphereParticles: Entity? = null
+    private val particleTextures = mutableMapOf<Boolean, TextureResource>()
     private val deckMaterials = mutableMapOf<Style, PhysicallyBasedMaterial>()
     private lateinit var deckTop: Entity
     private lateinit var deckTopMesh: MeshResource
@@ -111,7 +122,6 @@ internal class FilmSetRenderer(
     private val gridZ = mutableMapOf<Int, Entity>()
     private val borderNodes = mutableListOf<Entity>()
     private var visibleDeck: SetSurface? = null
-    private var underlay: Entity? = null
     private var lastTravelFrame: StageTransitionFrame? = null
     private var travelProgress = 0f
     private var handoffAnchor: TableAnchor? = null
@@ -238,15 +248,12 @@ internal class FilmSetRenderer(
             it.pose.setScaleVector(Vector3(miniatureGuide.coerceAtLeast(.01f)))
         }
         miniCamStem?.enabled = miniatureGuide > .6f
-        underlay?.let { floor ->
-            val surface = studioSurfaces[1]
-            val fade = frame.skyAlpha
-            floor.enabled = fade > 0f
-            if (fade > 0f) {
-                floor.pose.setPosition((frame.deck.center * (1f - fade) + surface.center * fade).vector())
-                floor.pose.setScaleVector((frame.deck.size * (1f - fade) + surface.size * fade).vector())
-            }
-        }
+        val expanded = frame.skyAlpha >= .65f
+        atmosphereRoot?.enabled = expanded
+        deckTop.enabled = !expanded
+        deckNode.enabled = !expanded
+        floorGrid.enabled = !expanded && previous?.hasScene == true
+        borderNodes.forEach { it.enabled = !expanded }
     }
 
     fun initialize(state: SetState) {
@@ -256,8 +263,6 @@ internal class FilmSetRenderer(
             // Await the Stage container pose before exposing any duplicate miniature.
             root.enabled = false
             root.pose.setPosition(Vector3(0f, STAGE_EYE_HEIGHT, 0f))
-            val surface = studioSurfaces[1]
-            underlay = box(stageSet, surface.center, surface.size, surface.shade).also { it.enabled = false }
         } else {
             world.pose.setPosition(Vector3(0f, -.14f, 0f))
             world.pose.setEulerAngles(EulerAngles(15f, -9f, 0f))
@@ -279,8 +284,8 @@ internal class FilmSetRenderer(
         if (studio) {
             val skyDome = Entity()
             skyDome.setName("LensStage skydome")
-            viewYaw.addChild(skyDome)
-            val skyMesh = panoramicDome(38f)
+            stageSet.addChild(skyDome)
+            val skyMesh = panoramicDome(57f)
             val skyMat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
                 setDepthWrite(false)
                 setCullingMode(MaterialCullingMode.NONE)
@@ -291,6 +296,7 @@ internal class FilmSetRenderer(
             skyDome.components.set(ModelComponent(skyMesh, skyMat))
             this.skyDome = skyDome
             skyMaterial = skyMat
+            initializeAtmosphere()
         }
 
         buildFloorGuides()
@@ -609,8 +615,8 @@ internal class FilmSetRenderer(
 
     private fun panoramicDome(radius: Float): MeshResource {
         // The bitmap starts at the zenith; SPR samples the bitmap from the bottom at V = 0.
-        val rings = 32
-        val meridians = 64
+        val rings = 48
+        val meridians = 96
         val vertices = ArrayList<Vector3>((rings + 1) * (meridians + 1))
         val uv = ArrayList<Vector2>((rings + 1) * (meridians + 1))
         val indices = ArrayList<Int>(rings * meridians * 6)
@@ -653,6 +659,125 @@ internal class FilmSetRenderer(
         }
     }
 
+    private fun groundPlane(radius: Float, y: Float, tile: Boolean): MeshResource {
+        val points = listOf(Vector3(-radius, y, -radius), Vector3(-radius, y, radius),
+            Vector3(radius, y, radius), Vector3(radius, y, -radius))
+        val uv = points.map { p ->
+            if (tile) Vector2(p.x / 4f + 1.75f, p.z / 4f + 1.6875f)
+            else Vector2(.5f + p.x / (2f * radius), .5f + p.z / (2f * radius))
+        }
+        return own(MeshResource.createWithMeshModel(MeshModel(points, listOf(0, 1, 2, 0, 2, 3),
+            List(4) { Vector3(0f, 1f, 0f) }, uv0 = uv),
+            BoundingBox(Vector3(0f, y, 0f), Vector3(radius, .01f, radius)), "lensstage_ground_$tile"))
+    }
+
+    private fun initializeAtmosphere() {
+        val atmosphere = Entity().also {
+            it.setName("LensStage atmosphere")
+            it.enabled = false
+            stageSet.addChild(it)
+        }
+        atmosphereRoot = atmosphere
+        extendedGround = Entity().also {
+            atmosphere.addChild(it)
+            it.components.set(DynamicShadowComponent(false, true))
+        }
+        extendedGroundMesh = groundPlane(65f, 0f, tile = true)
+        val size = 128
+        val fog = IntArray(size * size) { index ->
+            val x = 2f * (index % size + .5f) / size - 1f
+            val z = 2f * (index / size + .5f) / size - 1f
+            val alpha = (StudioTextures.groundHaze(kotlin.math.hypot(x, z)) * 255f).toInt()
+            (alpha shl 24) or 0xFFFFFF
+        }
+        val fogMap = texture(fog, size, size, "lensstage_ground_haze")
+        val material = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColorTextureParameter(MaterialTextureParameter(fogMap))
+        }
+        haze = material
+        Entity().also {
+            atmosphere.addChild(it)
+            it.components.set(ModelComponent(groundPlane(60f, .013f, tile = false), material))
+        }
+    }
+
+    private fun applyAtmosphere(style: Style) {
+        val atmosphere = atmosphereRoot ?: return
+        val look = studioAtmosphere(style)
+        haze?.setBaseColor(Color4(look.horizon.x, look.horizon.y, look.horizon.z, 1f))
+        val environment = environmentMaps.getOrPut(style) {
+            runCatching {
+                own(TextureResource.load("sky/${style.folder}.hdr", LoadType.FROM_ASSETS,
+                    ImageBasedLightingGenerationOption().apply {
+                        desiredCubemapFaceSize = 64
+                        sampleQuality = ImageBasedLightingSampleQuality.FAST
+                    }))
+            }.onFailure { Log.w("LensStageAtmosphere", "Environment light unavailable for ${style.folder}", it) }.getOrNull()
+        }
+        if (environment != null) {
+            val source = ImageBasedLightSource.Single(environment)
+            val light = environmentLighting
+            if (light == null) {
+                environmentLighting = StageEnvironmentLightingComponent(source, look.environmentExposure).also {
+                    atmosphere.components.set(it)
+                }
+            } else {
+                light.source = source
+                light.intensityExponent = look.environmentExposure
+            }
+        } else environmentLighting?.source = ImageBasedLightSource.None
+        atmosphereParticles?.destroy()
+        buildParticles(atmosphere, style, look)
+    }
+
+    private fun buildParticles(atmosphere: Entity, style: Style, look: StudioAtmosphere) {
+        val rain = style == Style.RAIN
+        val particle = Entity().also {
+            it.setName("LensStage ${style.folder} air")
+            atmosphere.addChild(it)
+            it.pose.setPosition(Vector3(0f, if (rain) 5.8f else 1.8f, -.9f))
+        }
+        atmosphereParticles = particle
+        runCatching {
+            val map = particleTextures.getOrPut(rain) {
+                val size = 48
+                val pixels = IntArray(size * size) { index ->
+                    val u = 2f * (index % size + .5f) / size - 1f
+                    val v = 2f * (index / size + .5f) / size - 1f
+                    val spread = if (rain) 350f else 4f
+                    val shape = (1f - v * v).coerceAtLeast(0f)
+                    val a = (kotlin.math.exp(-u * u * spread - v * v * 3f) * shape * 255f).toInt()
+                    (a shl 24) or 0xFFFFFF
+                }
+                texture(pixels, size, size, if (rain) "rain_streak" else "air_mote")
+            }
+            particle.components.set(ParticleComponent().apply {
+                emitterShape = ParticleEmitterShape(ParticleEmitterShapeType.BOX,
+                    Vector3(13f, if (rain) .12f else 3.3f, 17f), ParticleEmissionLocation.VOLUME,
+                    Int3(1, 1, 1), ParticleEmissionSpace.LOCAL, look.particleVelocity.vector().normalize(), 1f, 0f)
+                birthRate = look.particlesPerSecond
+                lifetime = look.particleLifetime
+                startSpeed = look.particleVelocity.vector().length()
+                startSize = look.particleSize
+                startColor = ParticleColorVaryingProperty(ParticleVaryingPropertyType.CONSTANT,
+                    Color4(look.particleTint.x, look.particleTint.y, look.particleTint.z, look.particleOpacity))
+                emitSpreadingAngle = if (rain) 3f else 70f
+                maxParticleCount = 280
+                isLoop = true
+                isEmitting = true
+                mainSimulation.apply {
+                    simulationSpace = ParticleSpace.LOCAL
+                    facingMode = ParticleFacingMode.CAMERA_POSITION
+                    material.materialType = ParticleMaterialType.DEFAULT_UNLIT
+                    material.blendingMode = ParticleBlendingMode.ALPHA
+                    material.baseColorMap = map
+                }
+            })
+        }.onFailure { Log.w("LensStageAtmosphere", "Particles unavailable for ${style.folder}", it) }
+    }
+
     private fun applyStudioFinish(style: Style) {
         if (style == appliedDeckStyle) return
         val mat = deckMaterials.getOrPut(style) {
@@ -674,6 +799,7 @@ internal class FilmSetRenderer(
             }
         }
         deckTop.components.set(ModelComponent(deckTopMesh, mat))
+        extendedGroundMesh?.let { extendedGround?.components?.set(ModelComponent(it, mat)) }
         appliedDeckStyle = style
     }
 
@@ -681,13 +807,19 @@ internal class FilmSetRenderer(
         val mat = skyMaterial ?: return
         if (appliedSkyStyle != style) {
             val tex = skyTextures.getOrPut(style) {
-                texture(StudioTextures.sky(style), StudioTextures.SKY_WIDTH, StudioTextures.SKY_HEIGHT, "${style.folder}_panorama")
+                runCatching { own(TextureResource.load("sky/${style.folder}.jpg", LoadType.FROM_ASSETS)) }
+                    .getOrElse {
+                        Log.w("LensStageAtmosphere", "Panorama unavailable for ${style.folder}", it)
+                        texture(StudioTextures.sky(style), StudioTextures.SKY_WIDTH, StudioTextures.SKY_HEIGHT,
+                            "${style.folder}_sky_fallback")
+                    }
             }
             val sampler = MaterialTextureSampler().apply {
                 sWrapMode = SamplerWrapMode.REPEAT
                 tWrapMode = SamplerWrapMode.CLAMP_TO_EDGE
             }
             mat.setBaseColorTextureParameter(MaterialTextureParameter(tex, sampler))
+            applyAtmosphere(style)
             appliedSkyStyle = style
             appliedSkyFade = -1f
         }
@@ -721,11 +853,11 @@ internal class FilmSetRenderer(
             fillEntity.pose.setEulerAngles(if (state.hasScene) EulerAngles(-48f, -28f, 0f) else EulerAngles(-90f, 0f, 0f))
             fillLight.color = Color4(fill.rgb.x, fill.rgb.y, fill.rgb.z, 1f)
             fillLight.intensity = fill.lux
-            floorGrid.enabled = state.hasScene
+            floorGrid.enabled = state.hasScene && (!studio || travelProgress < .65f)
             miniCamRoot?.enabled = state.hasScene
             miniCamStem?.enabled = state.hasScene
         }
-        openingMarks.enabled = state.hasScene && !state.fullSet
+        openingMarks.enabled = state.hasScene && !state.fullSet && (!studio || travelProgress < .65f)
         val scale = if (studio) {
             prepareSky(state.style)
             val frame = stageTransitionFrame(travelProgress,
@@ -1008,6 +1140,16 @@ internal class FilmSetRenderer(
 
     private fun ensureBeamTexture(): TextureResource {
         beamTexture?.let { return it }
+        if (studio) {
+            val w = 96
+            val h = 128
+            val pixels = IntArray(w * h) { i ->
+                val across = 2f * (i % w + .5f) / w - 1f
+                val distance = (i / w + .5f) / h
+                ((255f * StudioTextures.beamOpacity(across, distance)).toInt() shl 24) or 0xFFFFFF
+            }
+            return texture(pixels, w, h, "lensstage_soft_light").also { beamTexture = it }
+        }
         val coneMesh = mesh(Solid.CONE)
         // Inspect CONE vertex UVs so gradient stays bright near apex (highest Y) and fades to 0 at flared base.
         val apexAtLowV = runCatching {
@@ -1049,6 +1191,25 @@ internal class FilmSetRenderer(
         }
     }
 
+    private fun makeStudioBeam(): MeshResource {
+        val points = ArrayList<Vector3>()
+        val uv = ArrayList<Vector2>()
+        val indices = ArrayList<Int>()
+        val planes = 10
+        repeat(planes) { plane ->
+            val angle = kotlin.math.PI * plane / planes
+            val edge = Vector3(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat(), 0f)
+            val start = Vector3(0f, 0f, -.02f)
+            val end = Vector3(0f, 0f, -1f)
+            val n = points.size
+            points += listOf(start - edge * .06f, start + edge * .06f, end + edge * .5f, end - edge * .5f)
+            uv += listOf(Vector2(0f, 1f), Vector2(1f, 1f), Vector2(1f, 0f), Vector2(0f, 0f))
+            indices += listOf(n, n + 1, n + 2, n, n + 2, n + 3)
+        }
+        return own(MeshResource.createWithMeshModel(MeshModel(points, indices, uv0 = uv),
+            BoundingBox(Vector3(0f, 0f, -.5f), Vector3(.5f)), "lensstage_soft_beam"))
+    }
+
     private fun createLampGuide(prop: Prop): LampGuide {
         val diameter = when ((prop.model as? Model.Stock)?.asset) {
             Asset.AMBER -> 0.25f
@@ -1057,7 +1218,7 @@ internal class FilmSetRenderer(
             else -> 0.29f
         }
         val guideRoot = Entity()
-        stageGuides.addChild(guideRoot)
+        if (studio) stageSet.addChild(guideRoot) else stageGuides.addChild(guideRoot)
 
         val discMat = UnlitMaterial.create().apply { setApplyToneMapping(false) }.also { it.toGlobal() }
         val disc = Entity()
@@ -1068,7 +1229,7 @@ internal class FilmSetRenderer(
         disc.components.set(ModelComponent(mesh(Solid.CYLINDER), discMat))
 
         val beamTex = ensureBeamTexture()
-        val beamMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
+        val beamMat = UnlitMaterial.create(if (studio) BlendingMode.ADD else BlendingMode.TRANSPARENT).apply {
             setDepthWrite(false)
             setCullingMode(MaterialCullingMode.NONE)
             setApplyToneMapping(false)
@@ -1076,9 +1237,11 @@ internal class FilmSetRenderer(
         }.also { it.toGlobal() }
         val beam = Entity()
         guideRoot.addChild(beam)
-        beam.pose.setPosition(Vector3(0f, 0f, -LAMP_GUIDE_LENGTH * 0.5f - 0.012f))
-        beam.pose.setEulerAngles(EulerAngles(90f, 0f, 0f))
-        beam.components.set(ModelComponent(mesh(Solid.CONE), beamMat))
+        if (!studio) {
+            beam.pose.setPosition(Vector3(0f, 0f, -LAMP_GUIDE_LENGTH * 0.5f - 0.012f))
+            beam.pose.setEulerAngles(EulerAngles(90f, 0f, 0f))
+        }
+        beam.components.set(ModelComponent(if (studio) studioBeam else mesh(Solid.CONE), beamMat))
 
         return LampGuide(guideRoot, discMat, beam, beamMat)
     }
@@ -1103,8 +1266,9 @@ internal class FilmSetRenderer(
         guide.beamEntity.enabled = lit
         if (lit) {
             val diameter = 1.92f * tan(radians(settings.beam.outerAngle / 2f)) / tan(radians(SPOT_OUTER / 2f))
-            guide.beamEntity.pose.setScaleVector(Vector3(diameter, LAMP_GUIDE_LENGTH, diameter))
-            val alpha = (0.20f + 0.12f * power) * gain
+            guide.beamEntity.pose.setScaleVector(if (studio) Vector3(diameter, diameter, LAMP_GUIDE_LENGTH)
+                else Vector3(diameter, LAMP_GUIDE_LENGTH, diameter))
+            val alpha = if (studio) (.048f + .047f * power) * gain else (.20f + .12f * power) * gain
             guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, alpha))
         }
     }
@@ -1137,7 +1301,17 @@ internal class FilmSetRenderer(
         }
         fun prepare(entity: Entity) {
             entity.components.get<ModelComponent>()?.let { component ->
-                if ((prop.model as? Model.Stock)?.asset?.family == Family.ACTOR) {
+                if (studio && prop.model is Model.Stock) {
+                    for (index in 0 until component.materials.size) {
+                        val original = component.materials[index] as? PhysicallyBasedMaterial
+                        val base = original?.getBaseColor()?.let { V3(it.red, it.green, it.blue) } ?: V3(.75f, .74f, .72f)
+                        val glow = original?.getEmissiveColor()?.let { V3(it.red, it.green, it.blue) } ?: V3()
+                        val emission = maxOf(glow.x, glow.y, glow.z)
+                        component.materials[index] = if (emission > .05f) {
+                            resolveMaterial(.75f, glow * (1f / emission), emission)
+                        } else resolveMaterial(.75f, base, 0f)
+                    }
+                } else if ((prop.model as? Model.Stock)?.asset?.family == Family.ACTOR) {
                     component.materials.filterIsInstance<PhysicallyBasedMaterial>().forEach {
                         it.setRoughness(.62f)
                         it.stabilizeHighlights()
@@ -1230,8 +1404,9 @@ internal class FilmSetRenderer(
 
     private fun resolveMaterial(shade: Float, color: V3?, emissive: Float): Material {
         if (emissive > 0.05f) {
-            val base = color ?: V3(1f, 0.94f, 0.82f)
-            val lift = 0.15f + 0.30f * emissive.coerceIn(0f, 1f)
+            val accent = color ?: V3(1f, 0.94f, 0.82f)
+            val base = if (studio) practicalTint(accent, emissive) else accent
+            val lift = if (studio) .03f else .15f + .30f * emissive.coerceIn(0f, 1f)
             val r = (base.x + (1f - base.x) * lift).coerceIn(0f, 1f)
             val g = (base.y + (1f - base.y) * lift).coerceIn(0f, 1f)
             val b = (base.z + (1f - base.z) * lift).coerceIn(0f, 1f)
@@ -1243,7 +1418,8 @@ internal class FilmSetRenderer(
                 }
             }
         }
-        val base = color ?: V3(shade, shade, shade)
+        val original = color ?: V3(shade, shade, shade)
+        val base = if (studio) plasterTint(original) else original
         return pbrColorMaterial(base.x.coerceIn(0f, 1f), base.y.coerceIn(0f, 1f), base.z.coerceIn(0f, 1f))
     }
 
@@ -1276,7 +1452,7 @@ internal class FilmSetRenderer(
         return materials.getOrPut(key) {
             own(PhysicallyBasedMaterial.create()).apply {
                 setBaseColor(Color4(r, g, b, 1f))
-                val finish = surfaceFinish(r, g, b)
+                val finish = if (studio) SurfaceFinish(.81f, 0f) else surfaceFinish(r, g, b)
                 setRoughness(finish.roughness)
                 setMetallic(finish.metallic)
                 stabilizeHighlights()
