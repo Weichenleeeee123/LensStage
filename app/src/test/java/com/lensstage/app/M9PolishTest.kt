@@ -7,6 +7,8 @@ import com.lensstage.app.domain.*
 import com.lensstage.app.render.StudioTextures
 import com.lensstage.app.render.plasterTint
 import com.lensstage.app.render.setSurfaceMaterial
+import com.lensstage.app.render.StudioBeam
+import com.lensstage.app.render.spotlightHousing
 import com.lensstage.app.render.practicalTint
 import com.lensstage.app.render.studioAtmosphere
 import com.lensstage.app.render.surfaceFinish
@@ -87,9 +89,32 @@ class M9PolishTest {
         assertEquals(0f, StudioTextures.groundHaze(.1f), 0f)
         assertTrue(StudioTextures.groundHaze(.6f) > StudioTextures.groundHaze(.4f))
         assertTrue(StudioTextures.groundHaze(.9f) > .9f)
-        assertTrue(StudioTextures.beamOpacity(0f, .2f) > StudioTextures.beamOpacity(.7f, .2f))
-        assertEquals(0f, StudioTextures.beamOpacity(1f, .2f), 0f)
-        assertEquals(0f, StudioTextures.beamOpacity(0f, 1f), 0f)
+        assertTrue(StudioTextures.beamFalloff(.2f) > StudioTextures.beamFalloff(.7f))
+        assertEquals(0f, StudioTextures.beamFalloff(0f), 0f)
+        assertEquals(0f, StudioTextures.beamFalloff(1f), 0f)
+    }
+
+    @Test fun lightBeamHasClosedRingsAndAFadedOpenEnd() {
+        val beam = StudioBeam.mesh()
+        assertEquals(StudioBeam.SHELLS * StudioBeam.SIDES * 2, beam.positions.size)
+        assertEquals(StudioBeam.SHELLS * StudioBeam.SIDES * 6, beam.indices.size)
+        beam.indices.chunked(3).forEach { face ->
+            val shellSize = StudioBeam.SIDES * 2
+            assertEquals(1, face.map { it / shellSize }.distinct().size)
+            assertEquals(2, face.map { beam.positions[it].z }.distinct().size)
+            val sides = face.map { (it % shellSize) / 2 }.distinct().sorted()
+            assertEquals(2, sides.size)
+            assertTrue(sides.last() - sides.first() in listOf(1, StudioBeam.SIDES - 1))
+        }
+        val pixels = StudioBeam.texture()
+        val width = StudioBeam.TEXTURE_WIDTH
+        assertTrue(pixels.take(width).all { it ushr 24 == 0 })
+        assertTrue(pixels.takeLast(width).all { it ushr 24 == 0 })
+        val row = StudioBeam.TEXTURE_HEIGHT / 3
+        assertTrue(pixels[(row + 1) * width - 1] ushr 24 < pixels[row * width + width / 2] ushr 24)
+        assertTrue(StudioBeam.length(4.8f, -55f) > 6f)
+        assertTrue(spotlightHousing.tint.z < .1f)
+        assertEquals(0f, requireNotNull(spotlightHousing.finish).metallic, 0f)
     }
 
     @Test fun routesNewScenesAndSolvesCommonEditsWithoutReplacingProps() {

@@ -4,10 +4,13 @@ import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.V3
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import com.lensstage.app.domain.radians
 
 internal data class StudioAtmosphere(
     val horizon: V3,
@@ -45,6 +48,8 @@ internal data class SurfaceFinish(val roughness: Float, val metallic: Float)
 
 internal data class SetSurfaceMaterial(val tint: V3, val finish: SurfaceFinish?)
 
+internal val spotlightHousing = SetSurfaceMaterial(V3(.075f, .081f, .087f), SurfaceFinish(.91f, 0f))
+
 /** Stock, blueprint and code mesh props share this palette at both set scales. */
 internal fun setSurfaceMaterial(shade: Float, color: V3?, emission: Float): SetSurfaceMaterial {
     if (emission > .05f) {
@@ -72,6 +77,58 @@ internal data class StudioFill(val rgb: V3, val lux: Float)
 
 internal fun studioFill(style: Style): StudioFill = studioAtmosphere(style).fill
 
+/** Nested, open conical shells. Each ring wraps without a seam or an axial plane. */
+internal object StudioBeam {
+    const val SIDES = 64
+    const val SHELLS = 12
+    const val TEXTURE_HEIGHT = 128
+    private const val TEXELS_PER_SHELL = 4
+    const val TEXTURE_WIDTH = SHELLS * TEXELS_PER_SHELL
+
+    data class Mesh(val positions: List<V3>, val uv: List<Pair<Float, Float>>, val indices: List<Int>)
+
+    fun mesh(): Mesh {
+        val positions = ArrayList<V3>()
+        val uv = ArrayList<Pair<Float, Float>>()
+        val indices = ArrayList<Int>()
+        repeat(SHELLS) { shell ->
+            val base = positions.size
+            val radius = (shell + 1f) / SHELLS
+            val u = (shell + .5f) / SHELLS
+            repeat(SIDES) { side ->
+                val theta = 2 * PI * side / SIDES
+                val x = cos(theta).toFloat() * radius
+                val y = sin(theta).toFloat() * radius
+                positions += V3(x * .04f, y * .04f, -.004f)
+                positions += V3(x * .5f, y * .5f, -1f)
+                uv += u to 1f
+                uv += u to 0f
+                val start = base + side * 2
+                val next = base + ((side + 1) % SIDES) * 2
+                indices += listOf(start, start + 1, next, next, start + 1, next + 1)
+            }
+        }
+        return Mesh(positions, uv, indices)
+    }
+
+    fun length(height: Float, pitch: Float): Float {
+        val down = -sin(radians(pitch))
+        return if (down > .12f) (height / down + .7f).coerceIn(5.6f, 8.8f) else 8.8f
+    }
+
+    fun opacity(shell: Int, distance: Float): Float {
+        fun profile(radius: Float) = (1f - radius * radius).pow(1.7f)
+        val weight = profile(shell.toFloat() / SHELLS) - profile((shell + 1f) / SHELLS)
+        return weight * StudioTextures.beamFalloff(distance)
+    }
+
+    fun texture(): IntArray = IntArray(TEXTURE_WIDTH * TEXTURE_HEIGHT) { index ->
+        val shell = (index % TEXTURE_WIDTH) / TEXELS_PER_SHELL
+        val distance = (index / TEXTURE_WIDTH) / (TEXTURE_HEIGHT - 1f)
+        ((255f * 6f * opacity(shell, distance)).roundToInt() shl 24) or 0xFFFFFF
+    }
+}
+
 /** Deterministic surface pixels. Floor noise and stone bonding wrap in both directions. */
 internal object StudioTextures {
     const val FLOOR_SIZE = 512
@@ -82,8 +139,8 @@ internal object StudioTextures {
 
     fun groundHaze(radius: Float): Float = smooth(.18f, .72f, radius) * .92f
 
-    fun beamOpacity(across: Float, distance: Float): Float =
-        (1f - smooth(.12f, 1f, abs(across))) * smooth(0f, .12f, distance) * (1f - smooth(.17f, 1f, distance))
+    fun beamFalloff(distance: Float): Float =
+        smooth(0f, .105f, distance) * (1f - smooth(.30f, 1f, distance))
 
     fun floor(style: Style): FloorPixels {
         val color = IntArray(FLOOR_SIZE * FLOOR_SIZE)

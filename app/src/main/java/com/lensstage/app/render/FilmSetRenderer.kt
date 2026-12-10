@@ -24,7 +24,7 @@ import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.gesture.data.InputDevicePose
 import kotlin.math.tan
 
-private const val LAMP_GUIDE_LENGTH = 2.95f
+private const val TABLE_LAMP_GUIDE_LENGTH = 2.95f
 
 private val Entity.pose get() = checkNotNull(components.get<TransformComponent>())
 private fun V3.vector() = Vector3(x, y, z)
@@ -1142,14 +1142,8 @@ internal class FilmSetRenderer(
     private fun ensureBeamTexture(): TextureResource {
         beamTexture?.let { return it }
         if (studio) {
-            val w = 96
-            val h = 128
-            val pixels = IntArray(w * h) { i ->
-                val across = 2f * (i % w + .5f) / w - 1f
-                val distance = (i / w + .5f) / h
-                ((255f * StudioTextures.beamOpacity(across, distance)).toInt() shl 24) or 0xFFFFFF
-            }
-            return texture(pixels, w, h, "lensstage_soft_light").also { beamTexture = it }
+            return texture(StudioBeam.texture(), StudioBeam.TEXTURE_WIDTH, StudioBeam.TEXTURE_HEIGHT,
+                "lensstage_soft_light").also { beamTexture = it }
         }
         val coneMesh = mesh(Solid.CONE)
         // Inspect CONE vertex UVs so gradient stays bright near apex (highest Y) and fades to 0 at flared base.
@@ -1193,21 +1187,10 @@ internal class FilmSetRenderer(
     }
 
     private fun makeStudioBeam(): MeshResource {
-        val points = ArrayList<Vector3>()
-        val uv = ArrayList<Vector2>()
-        val indices = ArrayList<Int>()
-        val planes = 18
-        repeat(planes) { plane ->
-            val angle = kotlin.math.PI * plane / planes
-            val edge = Vector3(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat(), 0f)
-            val start = Vector3(0f, 0f, -.02f)
-            val end = Vector3(0f, 0f, -1f)
-            val n = points.size
-            points += listOf(start - edge * .06f, start + edge * .06f, end + edge * .5f, end - edge * .5f)
-            uv += listOf(Vector2(0f, 1f), Vector2(1f, 1f), Vector2(1f, 0f), Vector2(0f, 0f))
-            indices += listOf(n, n + 1, n + 2, n, n + 2, n + 3)
-        }
-        return own(MeshResource.createWithMeshModel(MeshModel(points, indices, uv0 = uv),
+        val beam = StudioBeam.mesh()
+        val model = MeshModel(beam.positions.map { it.vector() }, beam.indices,
+            uv0 = beam.uv.map { (u, v) -> Vector2(u, v) })
+        return own(MeshResource.createWithMeshModel(model,
             BoundingBox(Vector3(0f, 0f, -.5f), Vector3(.5f)), "lensstage_soft_beam"))
     }
 
@@ -1230,7 +1213,7 @@ internal class FilmSetRenderer(
         disc.components.set(ModelComponent(mesh(Solid.CYLINDER), discMat))
 
         val beamTex = ensureBeamTexture()
-        val beamMat = UnlitMaterial.create(if (studio) BlendingMode.ADD else BlendingMode.TRANSPARENT).apply {
+        val beamMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
             setDepthWrite(false)
             setCullingMode(MaterialCullingMode.NONE)
             setApplyToneMapping(false)
@@ -1239,7 +1222,7 @@ internal class FilmSetRenderer(
         val beam = Entity()
         guideRoot.addChild(beam)
         if (!studio) {
-            beam.pose.setPosition(Vector3(0f, 0f, -LAMP_GUIDE_LENGTH * 0.5f - 0.012f))
+            beam.pose.setPosition(Vector3(0f, 0f, -TABLE_LAMP_GUIDE_LENGTH * 0.5f - 0.012f))
             beam.pose.setEulerAngles(EulerAngles(90f, 0f, 0f))
         }
         beam.components.set(ModelComponent(if (studio) studioBeam else mesh(Solid.CONE), beamMat))
@@ -1257,7 +1240,11 @@ internal class FilmSetRenderer(
         val rgb = tint ?: settings.rgb
         val intensity = settings.intensity * gain
         val power = (intensity / 15000f).coerceIn(0f, 1f)
-        val discGain = if (intensity <= 10f) 0.22f else 0.62f + 0.38f * power
+        val discGain = when {
+            studio -> if (intensity <= 10f) .07f else .14f + .23f * power
+            intensity <= 10f -> .22f
+            else -> .62f + .38f * power
+        }
         val dr = (rgb.x + (1f - rgb.x) * 0.35f) * discGain
         val dg = (rgb.y + (1f - rgb.y) * 0.35f) * discGain
         val db = (rgb.z + (1f - rgb.z) * 0.35f) * discGain
@@ -1266,10 +1253,12 @@ internal class FilmSetRenderer(
         val lit = intensity > 10f
         guide.beamEntity.enabled = lit
         if (lit) {
-            val diameter = 1.92f * tan(radians(settings.beam.outerAngle / 2f)) / tan(radians(SPOT_OUTER / 2f))
-            guide.beamEntity.pose.setScaleVector(if (studio) Vector3(diameter, diameter, LAMP_GUIDE_LENGTH)
-                else Vector3(diameter, LAMP_GUIDE_LENGTH, diameter))
-            val alpha = if (studio) (.018f + .021f * power) * gain else (.20f + .12f * power) * gain
+            val aperture = tan(radians(settings.beam.outerAngle / 2f))
+            val length = if (studio) StudioBeam.length(prop.position.y, prop.rotation.x) else TABLE_LAMP_GUIDE_LENGTH
+            val diameter = if (studio) length * 2f * aperture else 1.92f * aperture / tan(radians(SPOT_OUTER / 2f))
+            val scale = if (studio) Vector3(diameter, diameter, length) else Vector3(diameter, length, diameter)
+            guide.beamEntity.pose.setScaleVector(scale)
+            val alpha = if (studio) (.019f + .031f * power) * gain else (.20f + .12f * power) * gain
             guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, alpha))
         }
     }
@@ -1308,7 +1297,10 @@ internal class FilmSetRenderer(
                         val base = original?.getBaseColor()?.let { V3(it.red, it.green, it.blue) } ?: V3(.75f, .74f, .72f)
                         val glow = original?.getEmissiveColor()?.let { V3(it.red, it.green, it.blue) } ?: V3()
                         val emission = maxOf(glow.x, glow.y, glow.z)
-                        component.materials[index] = if (emission > .05f) {
+                        component.materials[index] = if (prop.lamp != null) {
+                            val (tint, finish) = spotlightHousing
+                            pbrColorMaterial(tint.x, tint.y, tint.z, requireNotNull(finish))
+                        } else if (emission > .05f) {
                             resolveMaterial(.75f, glow * (1f / emission), emission)
                         } else resolveMaterial(.75f, base, 0f)
                     }
