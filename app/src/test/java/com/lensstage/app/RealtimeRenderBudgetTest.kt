@@ -85,7 +85,9 @@ class RealtimeRenderBudgetTest {
         val cadence = ViewfinderCaptureCadence()
         assertFalse(cadence.takeCapture(0))
         cadence.show(true)
-        assertTrue(cadence.takeCapture(0))
+        assertFalse(cadence.takeCapture(0))
+        assertFalse(cadence.takeCapture(99_000_000))
+        assertTrue(cadence.takeCapture(100_000_000))
         assertFalse(cadence.takeCapture(500_000_000))
         cadence.invalidate()
         assertTrue(cadence.takeCapture(600_000_000))
@@ -98,7 +100,8 @@ class RealtimeRenderBudgetTest {
         cadence.invalidate()
         assertFalse(cadence.takeCapture(700_000_000))
         cadence.show(true)
-        assertTrue(cadence.takeCapture(710_000_000))
+        assertFalse(cadence.takeCapture(710_000_000))
+        assertTrue(cadence.takeCapture(810_000_000))
         assertFalse(cadence.takeCapture(1_000_000_000))
     }
 

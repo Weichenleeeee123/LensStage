@@ -22,18 +22,25 @@ internal val viewfinderAntiAliasing = AntiAliasingMode.MSAA_2X
 internal class ViewfinderCaptureCadence {
     private var dirty = true
     private var lastCapture: Long? = null
+    private var shownAt: Long? = null
     var visible = false
         private set
 
     fun show(visible: Boolean) {
-        if (visible && !this.visible) invalidate()
+        if (visible && !this.visible) {
+            shownAt = null
+            invalidate()
+        }
         this.visible = visible
     }
 
     fun invalidate() { dirty = true }
 
     fun takeCapture(nowNanos: Long): Boolean {
-        if (!visible || !dirty || lastCapture?.let { nowNanos - it < 50_000_000L } == true) return false
+        if (!visible || !dirty) return false
+        // Give the spatial runtime time to apply the final stage scale and light intensities.
+        val shown = shownAt ?: nowNanos.also { shownAt = it }
+        if (nowNanos - shown < 100_000_000L || lastCapture?.let { nowNanos - it < 50_000_000L } == true) return false
         lastCapture = nowNanos
         dirty = false
         return true

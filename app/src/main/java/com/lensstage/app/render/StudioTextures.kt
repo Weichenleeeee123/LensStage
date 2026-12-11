@@ -126,7 +126,7 @@ internal object StudioBeam {
     data class Facing(val roll: Float, val opacity: Float)
 
     fun mesh() = Mesh(
-        listOf(V3(-.04f, 0f, -.004f), V3(.04f, 0f, -.004f), V3(.5f, 0f, -1f), V3(-.5f, 0f, -1f)),
+        listOf(V3(-.5f, 0f, -.004f), V3(.5f, 0f, -.004f), V3(.5f, 0f, -1f), V3(-.5f, 0f, -1f)),
         listOf(0f to 1f, 1f to 1f, 1f to 0f, 0f to 0f),
         listOf(0, 1, 2, 0, 2, 3),
     )
@@ -148,9 +148,11 @@ internal object StudioBeam {
     fun materialOpacity(power: Float): Float = .065f + .105f * power
 
     fun texture(): IntArray = IntArray(TEXTURE_WIDTH * TEXTURE_HEIGHT) { index ->
-        val radial = 2f * (index % TEXTURE_WIDTH) / (TEXTURE_WIDTH - 1f) - 1f
         val distance = (index / TEXTURE_WIDTH) / (TEXTURE_HEIGHT - 1f)
-        val edge = 1f - radial * radial
+        // Taper in texture space so the quad's diagonal cannot skew the cross-section.
+        val width = .08f + .92f * distance
+        val radial = (2f * (index % TEXTURE_WIDTH) / (TEXTURE_WIDTH - 1f) - 1f) / width
+        val edge = (1f - radial * radial).coerceAtLeast(0f)
         val gaussian = exp(-3.4f * radial * radial - 2.8f * (distance - .35f) * (distance - .35f))
         val alpha = gaussian * edge * edge * StudioTextures.beamFalloff(distance)
         ((255f * alpha).roundToInt() shl 24) or 0xFFFFFF

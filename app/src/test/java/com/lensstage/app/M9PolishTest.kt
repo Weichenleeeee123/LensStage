@@ -99,6 +99,8 @@ class M9PolishTest {
         assertEquals(4, beam.positions.size)
         assertEquals(listOf(0, 1, 2, 0, 2, 3), beam.indices)
         assertTrue(beam.positions.all { it.y == 0f })
+        assertEquals(beam.positions[0].x, beam.positions[3].x, 0f)
+        assertEquals(beam.positions[1].x, beam.positions[2].x, 0f)
         assertEquals(0f, StudioBeam.facing(V3(0f, 4f, -2.4f), 6f).roll, .001f)
         assertEquals(-90f, StudioBeam.facing(V3(4f, 0f, -2.4f), 6f).roll, .001f)
         assertEquals(90f, StudioBeam.facing(V3(-4f, 0f, -2.4f), 6f).roll, .001f)
@@ -114,7 +116,8 @@ class M9PolishTest {
         val halfRow = pixels.sliceArray(row * width until row * width + width / 2).map { it ushr 24 }
         assertEquals(0, halfRow.first())
         assertTrue(halfRow.last() > 200)
-        assertTrue(halfRow.zipWithNext().all { (left, right) -> right - left in 0..12 })
+        assertTrue(halfRow.zipWithNext().all { (left, right) -> right - left in 0..24 })
+        for (line in pixels.toList().chunked(width)) assertEquals(line, line.reversed())
         assertTrue(StudioBeam.length(4.8f, -55f) > 6f)
         assertTrue(spotlightHousing.tint.z < .1f)
         assertEquals(0f, requireNotNull(spotlightHousing.finish).metallic, 0f)
