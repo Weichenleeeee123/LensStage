@@ -157,7 +157,17 @@ fun HomeStage(studio: Boolean) {
                 else mount.bodyOffset(0f, .26f, .045f))
             placeAttachment(barEntity, body.bodyOffset(0f, -.41f, -1.48f))
             placeAttachment(storyboardEntity, body.bodyOffset(0f, -.02f, -1.19f))
+            scene.captureFinder()
             mode == FramingMode.HANDHELD && optics != null
+        }
+    }
+    val captureMrPip = !studio && state.captureMrPip
+    LaunchedEffect(renderer, captureMrPip) {
+        val scene = renderer ?: return@LaunchedEffect
+        if (!captureMrPip) return@LaunchedEffect
+        while (isActive) {
+            withFrameNanos { }
+            scene.captureFinder()
         }
     }
     var cueGeneration by remember { mutableStateOf<Int?>(null) }

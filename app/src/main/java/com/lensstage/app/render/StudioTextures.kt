@@ -1,6 +1,7 @@
 package com.lensstage.app.render
 
 import com.lensstage.app.domain.Style
+import com.lensstage.app.domain.Prop
 import com.lensstage.app.domain.V3
 import kotlin.math.PI
 import kotlin.math.abs
@@ -77,6 +78,17 @@ internal fun surfaceFinish(r: Float, g: Float, b: Float): SurfaceFinish {
 internal data class StudioFill(val rgb: V3, val lux: Float)
 
 internal fun studioFill(style: Style): StudioFill = studioAtmosphere(style).fill
+
+internal fun realtimeShadowLights(props: List<Prop>): Set<Int> = props.asSequence()
+    .filter { (it.lamp?.intensity ?: 0f) > 10f }
+    .sortedWith(compareByDescending<Prop> { it.lamp!!.intensity }.thenBy { it.id })
+    .take(2)
+    .map { it.id }
+    .toSet()
+
+internal const val SKY_RINGS = 32
+internal const val SKY_MERIDIANS = 64
+internal fun skyIsOpaque(fade: Float) = fade >= .999f
 
 /** One quad in the local XZ plane. Its +Y face turns around the light's -Z axis. */
 internal object StudioBeam {

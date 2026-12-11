@@ -1,11 +1,13 @@
 package com.lensstage.app.render
 
+import android.util.Log
 import com.lensstage.app.domain.Camera
 import com.lensstage.app.domain.CAMERA_FAR
 import com.lensstage.app.domain.CAMERA_NEAR
 import com.lensstage.app.domain.scopeBarHeight
 import com.lensstage.app.domain.verticalFov
 import com.lensstage.app.platform.FramingPose
+import com.lensstage.app.state.differsFrom
 import com.pico.spatial.core.ecs.*
 import com.pico.spatial.core.ecs.resource.*
 import com.pico.spatial.core.math.Color4
@@ -14,6 +16,31 @@ import com.pico.spatial.core.math.Vector3
 
 private const val SCREEN_W = 0.88f
 private const val SCREEN_H = 0.495f
+internal val viewfinderAntiAliasing = AntiAliasingMode.MSAA_2X
+
+/** A visible monitor keeps its last frame and coalesces edits into at most 20 captures per second. */
+internal class ViewfinderCaptureCadence {
+    private var dirty = true
+    private var lastCapture: Long? = null
+    var visible = false
+        private set
+
+    fun show(visible: Boolean) {
+        if (visible && !this.visible) invalidate()
+        this.visible = visible
+    }
+
+    fun invalidate() { dirty = true }
+
+    fun takeCapture(nowNanos: Long): Boolean {
+        if (!visible || !dirty || lastCapture?.let { nowNanos - it < 50_000_000L } == true) return false
+        lastCapture = nowNanos
+        dirty = false
+        return true
+    }
+}
+
+internal fun viewfinderPoseChanged(old: Camera?, pose: Camera) = old == null || pose.differsFrom(old, .006f, .2f)
 
 /** Pitch, then local roll, under the yaw rig. Matches GuideGeometry.transform's Y · X · Z order. */
 internal fun opticalPitchRoll(pitch: Float, roll: Float) =
@@ -35,7 +62,8 @@ internal class Viewfinder(
     private var scopeGroup: Entity? = null
     private var flashPlane: Entity? = null
     private var flashMat: UnlitMaterial? = null
-    private var visibleState = false
+    private val cadence = ViewfinderCaptureCadence()
+    private var msaaEnabled = false
     private var scopeState = false
     private var lastMount: Pair<FramingPose, Boolean>? = null
 
@@ -53,11 +81,19 @@ internal class Viewfinder(
         camera.cameraPoseMode = SceneCaptureCameraPoseMode.ENTITY_TRANSFORM
         camera.filterMode = SceneCaptureFilterMode.INCLUDE_RENDER_LIST_ONLY
         camera.addEntityToRenderList(set, true)
-        camera.shadowingEnabled = true
+        camera.shadowingEnabled = tabletop
         camera.backgroundColor = Color4(.025f, .03f, .04f, 1f)
-        check(camera.setColorRenderTarget(target))
-        camera.captureIntervalSeconds = .05f
         camera.captureMode = SceneCaptureMode.MANUAL
+        msaaEnabled = !tabletop && runCatching {
+            camera.antiAliasingMode = viewfinderAntiAliasing
+            check(camera.setColorRenderTarget(target))
+            check(camera.antiAliasingMode == viewfinderAntiAliasing)
+        }.onFailure { Log.w("LensStageViewfinder", "MSAA unavailable, using single-sample capture", it) }.isSuccess
+        if (!msaaEnabled) {
+            if (!tabletop) disableMsaa()
+            check(camera.setColorRenderTarget(target))
+        }
+        Log.i("LensStageViewfinder", "Capture mode=MANUAL tabletop=$tabletop msaa2x=$msaaEnabled shadows=$tabletop")
 
         val group = child(root, "Cinema monitor group",
             if (tabletop) Vector3(.145f, .144f, .10f) else Vector3(-.72f, 1.58f, -1.74f))
@@ -167,16 +203,36 @@ internal class Viewfinder(
     }
 
     fun setVisible(visible: Boolean) {
-        if (visibleState == visible) return
-        visibleState = visible
+        if (cadence.visible == visible) return
+        cadence.show(visible)
         screenGroup?.enabled = visible
-        camera.captureMode = if (visible) SceneCaptureMode.LOOP else SceneCaptureMode.MANUAL
+    }
+
+    fun invalidate() = cadence.invalidate()
+
+    fun captureIfNeeded(nowNanos: Long) {
+        if (!cadence.takeCapture(nowNanos)) return
+        try {
+            observer.captureSceneOnce()
+        } catch (error: RuntimeException) {
+            if (!msaaEnabled) throw error
+            Log.w("LensStageViewfinder", "MSAA capture failed, retrying single-sample capture", error)
+            disableMsaa()
+            invalidate()
+        }
+    }
+
+    private fun disableMsaa() {
+        runCatching { camera.antiAliasingMode = AntiAliasingMode.OFF }
+            .onFailure { Log.w("LensStageViewfinder", "Unable to reset capture antialiasing", it) }
+        msaaEnabled = false
     }
 
     fun setAspectScope(scope: Boolean) {
         if (scopeState == scope) return
         scopeState = scope
         scopeGroup?.enabled = scope
+        invalidate()
     }
 
     fun setFlash(alpha: Float) {
@@ -192,13 +248,14 @@ internal class Viewfinder(
     }
 
     fun pose(pose: Camera) {
-        if (lastPose == pose) return
+        if (!viewfinderPoseChanged(lastPose, pose)) return
         cameraYaw.components.get<TransformComponent>()!!.apply {
             setPosition(Vector3(pose.position.x, pose.position.y, pose.position.z))
             setEulerAngles(EulerAngles(0f, pose.yaw, 0f))
         }
         observer.components.get<TransformComponent>()!!.setQuaternion(opticalPitchRoll(pose.pitch, pose.roll))
         lastPose = pose
+        invalidate()
     }
 
     fun mount(pose: FramingPose, handheld: Boolean) {
@@ -218,6 +275,7 @@ internal class Viewfinder(
         if (mm == focal) return
         camera.setPerspectiveCameraParameters(verticalFov(mm), 16f / 9f, CAMERA_NEAR, CAMERA_FAR)
         focal = mm
+        invalidate()
     }
 
     private fun child(parent: Entity, name: String, position: Vector3) = Entity().also {

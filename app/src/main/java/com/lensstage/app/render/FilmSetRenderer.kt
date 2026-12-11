@@ -197,6 +197,10 @@ internal class FilmSetRenderer(
         finder?.pose(camera)
     }
 
+    fun captureFinder() {
+        finder?.captureIfNeeded(System.nanoTime())
+    }
+
     fun setFlash(alpha: Float) {
         finder?.setFlash(alpha)
     }
@@ -658,8 +662,8 @@ internal class FilmSetRenderer(
 
     private fun panoramicDome(radius: Float): MeshResource {
         // The bitmap starts at the zenith; SPR samples the bitmap from the bottom at V = 0.
-        val rings = 48
-        val meridians = 96
+        val rings = SKY_RINGS
+        val meridians = SKY_MERIDIANS
         val vertices = ArrayList<Vector3>((rings + 1) * (meridians + 1))
         val uv = ArrayList<Vector2>((rings + 1) * (meridians + 1))
         val indices = ArrayList<Int>(rings * meridians * 6)
@@ -865,16 +869,21 @@ internal class FilmSetRenderer(
             mat.setBaseColorTextureParameter(MaterialTextureParameter(tex, sampler))
             applyAtmosphere(style)
             appliedSkyStyle = style
-            appliedSkyFade = -1f
         }
     }
 
     private fun setSkyFade(fade: Float) {
         val mat = skyMaterial ?: return
         if (appliedSkyFade != fade) {
-            mat.setBaseColor(Color4(1f, 1f, 1f, fade))
+            val opaque = skyIsOpaque(fade)
+            if (opaque != skyIsOpaque(appliedSkyFade)) {
+                mat.setBlendingMode(if (opaque) BlendingMode.OPAQUE else BlendingMode.TRANSPARENT)
+                mat.setDepthWrite(opaque)
+            }
+            mat.setBaseColor(Color4(1f, 1f, 1f, if (opaque) 1f else fade))
             skyDome?.enabled = fade > 0f
             appliedSkyFade = fade
+            finder?.invalidate()
         }
     }
 
@@ -930,6 +939,7 @@ internal class FilmSetRenderer(
         }
 
         if (previous?.props !== state.props) {
+            val shadowLights = realtimeShadowLights(state.props)
             val live = state.props.mapTo(mutableSetOf()) { it.id }
             for (id in objects.keys - live) {
                 lights.remove(id)
@@ -967,6 +977,8 @@ internal class FilmSetRenderer(
                     light.shadowClippingPlaneType = ShadowClippingPlaneType.Fixed(SPOT_NEAR * scale, SPOT_RANGE * scale)
                 }
             }
+            for ((id, light) in lights) if (id !in shadowLights && light.castsShadowEnabled) light.castsShadowEnabled = false
+            for (id in shadowLights) lights.getValue(id).let { if (!it.castsShadowEnabled) it.castsShadowEnabled = true }
         }
         if (lastScale != scale && previous?.props === state.props) refreshLightScale(state, scale)
         syncConstruction(state, scale)
@@ -974,6 +986,9 @@ internal class FilmSetRenderer(
         if (previous?.selected != state.selected || previous?.props !== state.props) {
             syncSelectionGuide(state)
         }
+        if (old == null || old.props !== state.props || old.style != state.style || old.fullSet != state.fullSet ||
+            old.construction != state.construction || old.adjustment != state.adjustment
+        ) finder?.invalidate()
         previous = state
         lastScale = scale
         if (!studio) captureLiveTable()
@@ -1099,6 +1114,7 @@ internal class FilmSetRenderer(
 
     fun advanceSceneAdjustment(state: SetState, progress: Float) {
         applySceneAdjustment(state, lastScale, progress)
+        finder?.invalidate()
     }
 
     private fun applySceneAdjustment(state: SetState, scale: Float, progress: Float? = null) {
@@ -1148,6 +1164,7 @@ internal class FilmSetRenderer(
     fun advanceConstruction(state: SetState, elapsed: Float) {
         val active = state.construction ?: return
         syncConstruction(state, lastScale, active.copy(elapsed = elapsed.coerceAtMost(active.duration)))
+        finder?.invalidate()
     }
 
     private fun syncConstruction(state: SetState, worldScale: Float, frame: BuildPlayback? = null) {
@@ -1320,7 +1337,7 @@ internal class FilmSetRenderer(
     }
 
     private fun faceBeam(guide: LampGuide, eye: Vector3) {
-        if (!guide.beamEntity.enabled) return
+        if (!guide.beamEntity.selfEnabled) return
         val local = guide.beamRoot.convertPositionFrom(eye, world).point()
         val facing = StudioBeam.facing(local, guide.beamLength)
         val prior = guide.facing
@@ -1390,7 +1407,7 @@ internal class FilmSetRenderer(
         if (prop.lamp != null) {
             val lamp = SpotLightComponent(
                 color = Color4.WHITE, intensity = 1f, attenuationRadius = SPOT_RANGE,
-                innerAngle = SPOT_INNER, outerAngle = SPOT_OUTER, castsShadowEnabled = true
+                innerAngle = SPOT_INNER, outerAngle = SPOT_OUTER, castsShadowEnabled = false
             )
             node.components.set(lamp)
             lights[prop.id] = lamp
