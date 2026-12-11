@@ -37,7 +37,8 @@ class Wave4VrFramingTest {
             val pointer = Camera(V3(.34f, .65f, 4f), 5f, -68f, 46f)
             assertEquals(FramingMode.FOLLOW, entry.framingMode)
             store.applyTrackedFraming(false, crouched, pointer)
-            assertEquals(crouched, store.state.value.camera)
+            assertSame(entry, store.state.value)
+            assertEquals(crouched, store.liveCamera())
 
             val raised = Camera(V3(.7f, 2.05f, 3.1f), 11f, -32f, 15f)
             store.applyTrackedFraming(true, crouched, raised)
@@ -45,7 +46,8 @@ class Wave4VrFramingTest {
             assertEquals(raised, store.state.value.camera)
             val lowered = raised.copy(position = V3(.7f, .27f, 2.9f), pitch = 22f)
             store.applyTrackedFraming(true, null, lowered)
-            assertEquals(lowered, store.state.value.camera)
+            assertEquals(raised, store.state.value.camera)
+            assertEquals(lowered, store.liveCamera())
 
             store.applyTrackedFraming(false, crouched, pointer)
             assertEquals(FramingMode.LOCKED, store.state.value.framingMode)
@@ -54,6 +56,8 @@ class Wave4VrFramingTest {
             store.applyTrackedFraming(false, crouched.copy(yaw = 75f), pointer)
             assertEquals(lowered, store.state.value.camera)
             store.walkStudio(.2f, 0f, .1f, 15f, 0f)
+            assertEquals(entry.stageOrigin, store.state.value.stageOrigin)
+            store.commitStudioWalk()
             assertNotEquals(entry.stageOrigin, store.state.value.stageOrigin)
             assertEquals(lowered, store.state.value.camera)
 
@@ -63,13 +67,57 @@ class Wave4VrFramingTest {
             store.followBody()
             store.applyTrackedFraming(false, crouched, pointer)
             assertEquals(FramingMode.FOLLOW, store.state.value.framingMode)
-            assertEquals(crouched, store.state.value.camera)
+            assertEquals(crouched, store.liveCamera())
         } finally {
             store.stage(false)
             store.resetCamera()
         }
         assertNull(store.state.value.stageOrigin)
         assertEquals(FramingMode.LOCKED, store.state.value.framingMode)
+    }
+
+    @Test fun ninetyHertzTrackingAndWalkingPublishOnlyAtActionBoundaries() {
+        val originalFocal = LensStageStore.state.value.focal
+        val store = LensStageStore
+        store.resetCamera()
+        store.stage(true)
+        try {
+            store.markStudioReady(true)
+            val entry = store.state.value
+            repeat(180) { frame ->
+                val sample = Camera(V3(frame * .012f, 1.1f, 3f), frame * .4f, 10f)
+                store.applyTrackedFraming(false, sample, null)
+                assertSame(entry, store.state.value)
+                assertEquals(sample, store.liveCamera())
+            }
+            val live = store.liveCamera()
+            val jitter = live.copy(position = live.position + V3(x = .001f), yaw = live.yaw + .04f)
+            assertEquals(live, store.applyTrackedFraming(false, jitter, null))
+            val shutter = store.commitStudioFraming()
+            assertEquals(live, shutter.camera)
+            assertSame(shutter, store.state.value)
+            repeat(90) { store.walkStudio(.01f, .001f, 0f, .1f, 0f) }
+            assertSame(shutter, store.state.value)
+            val walkedCamera = store.liveCamera()
+            store.commitStudioWalk()
+            assertEquals(walkedCamera, store.state.value.camera)
+            assertNotEquals(shutter.stageOrigin, store.state.value.stageOrigin)
+            val final = walkedCamera.copy(yaw = 145f)
+            store.applyTrackedFraming(false, final.copy(position = final.position + V3(y = -.09f)), null)
+            val beforeLens = store.liveCamera()
+            store.lens(50)
+            assertEquals(beforeLens, store.state.value.camera)
+            assertEquals(50, store.state.value.focal)
+            val exitCamera = beforeLens.copy(yaw = -170f)
+            store.applyTrackedFraming(false, exitCamera, null)
+            val finalCamera = store.liveCamera()
+            store.stage(false)
+            assertEquals(finalCamera, store.state.value.camera)
+        } finally {
+            store.stage(false)
+            store.lens(originalFocal)
+            store.resetCamera()
+        }
     }
 
     @Test fun monitorEasesWithHeadHeightTranslationAndYaw() {

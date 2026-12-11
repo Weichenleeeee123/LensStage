@@ -129,8 +129,9 @@ fun HomeStage(studio: Boolean) {
             }
         }
         tracking.follow { head, hand, gripHeld, elapsed ->
+            val walking = StudioKeys.advance(elapsed)
             val previous = store.state.value
-            scene.sync(previous)
+            scene.frameStudioOrigin(previous, store.liveStudioOrigin(previous))
             scene.faceStudioBeams(head)
             val headMount = head?.let(scene::deviceInStudio)
             val body = hud.advance(headMount, elapsed)
@@ -140,8 +141,11 @@ fun HomeStage(studio: Boolean) {
                 FramingMode.HANDHELD -> hand?.let(scene::cameraInSet)
                 FramingMode.LOCKED -> null
             }
-            store.applyTrackedFraming(gripHeld, optics.takeIf { mode == FramingMode.FOLLOW },
+            val opticalCamera = store.applyTrackedFraming(gripHeld, optics.takeIf { mode == FramingMode.FOLLOW },
                 optics.takeIf { mode == FramingMode.HANDHELD })
+            scene.frameStudioCamera(opticalCamera)
+            if (!walking) store.commitStudioWalk()
+            store.updateStudioAxisWarning()
             when (mode) {
                 FramingMode.FOLLOW -> handMount = null
                 FramingMode.HANDHELD -> if (hand != null) handMount = scene.deviceInStudio(hand)
@@ -297,7 +301,6 @@ fun HomeStage(studio: Boolean) {
             while (isActive) {
                 val now = withFrameNanos { it }
                 val dt = (now-frame)*1e-9f
-                StudioKeys.advance(dt)
                 val shot = store.state.value.shot
                 store.advanceShot(dt)
                 store.advanceMotionPlayback(dt)

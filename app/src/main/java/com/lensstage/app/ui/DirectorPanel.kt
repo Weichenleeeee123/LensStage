@@ -747,7 +747,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     val voice = rememberVoiceInputController { spoken ->
         if (!studioReady || voiceBusy) return@rememberVoiceInputController
         voiceBusy = true
-        val baseline = store.state.value
+        val baseline = store.commitStudioFraming()
         scope.launch {
             try {
                 notice = directStudioVoice(spoken, baseline)
@@ -835,7 +835,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         store.finishConstruction()
         store.finishSceneAdjustment()
         busy = true
-        val snapshot = store.state.value
+        val snapshot = store.commitStudioFraming()
         com.lensstage.app.state.FilmProduction.expose(ctx, snapshot, pressed) { result ->
             notice = if (!result.endsWith(" ms")) result else ""
             busy = false
@@ -937,7 +937,8 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
                 }
                 Control("↶", enabled = editable && controls.canUndo && blockingStart == null, tier = ControlTier.GHOST,
                     horizontalPadding = 5.dp, modifier = Modifier.semantics { contentDescription = "撤销" }) { store.undo() }
-                if (snapshot.value.crossesActionAxis) ActionAxisWarning()
+                val axisWarning by store.studioAxisWarning.collectAsState()
+                if (axisWarning) ActionAxisWarning()
             }
             StudioDrawer(controls, editable, readyToCapture && blockingStart == null, duration,
                 onStart = { captureBlocking(start = true) })

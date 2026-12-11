@@ -120,7 +120,7 @@ internal object StudioKeys {
         }
         return false
     }
-    fun advance(dt: Float) {
+    fun advance(dt: Float): Boolean {
         val input = if (sticks.isMoving()) sticks else spatialSticks
         val translation = input.translation()
         var (x, y, z) = translation
@@ -133,10 +133,12 @@ internal object StudioKeys {
         val step = dt.coerceIn(0f, .08f)
         val distance = 1.6f * step
         val look = input.look()
-        if (x != 0f || y != 0f || z != 0f || look != V3()) {
+        val moving = x != 0f || y != 0f || z != 0f || look != V3()
+        if (moving) {
             LensStageStore.walkStudio(x.coerceIn(-1f, 1f) * distance, y.coerceIn(-1f, 1f) * distance,
                 z.coerceIn(-1f, 1f) * distance, look.y * 95f * step, look.x * 75f * step)
         }
+        return moving
     }
 }
 

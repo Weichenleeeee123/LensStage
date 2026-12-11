@@ -127,6 +127,7 @@ internal class FilmSetRenderer(
     private val borderNodes = mutableListOf<Entity>()
     private var visibleDeck: SetSurface? = null
     private var lastTravelFrame: StageTransitionFrame? = null
+    private var framedStudioOrigin: StageOrigin? = null
     private var travelProgress = 0f
     private var handoffAnchor: TableAnchor? = null
     private var hudVisible = false
@@ -183,6 +184,17 @@ internal class FilmSetRenderer(
 
     fun placeMonitor(pose: FramingPose, handheld: Boolean) {
         finder?.mount(pose, handheld)
+    }
+
+    fun frameStudioOrigin(state: SetState, origin: StageOrigin?) {
+        if (origin == null || origin == framedStudioOrigin) return
+        framedStudioOrigin = origin
+        applyStageFrame(stageTransitionFrame(1f, handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale),
+            origin, state.miniatureDeck))
+    }
+
+    fun frameStudioCamera(camera: Camera) {
+        finder?.pose(camera)
     }
 
     fun setFlash(alpha: Float) {
@@ -892,8 +904,10 @@ internal class FilmSetRenderer(
         openingMarks.enabled = state.hasScene && !state.fullSet && (!studio || travelProgress < .65f)
         val scale = if (studio) {
             prepareSky(state.style)
+            val origin = LensStageStore.liveStudioOrigin(state) ?: StageOrigin.at(state.camera)
+            framedStudioOrigin = origin
             val frame = stageTransitionFrame(travelProgress,
-                handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), state.stageOrigin ?: StageOrigin.at(state.camera),
+                handoffAnchor ?: TableAnchor.calibrated(state.miniatureScale), origin,
                 state.miniatureDeck)
             applyStageFrame(frame)
             setSkyFade(frame.skyAlpha)
@@ -974,7 +988,7 @@ internal class FilmSetRenderer(
         finder?.apply {
             if (studio || visible) {
                 lens(state.focal)
-                pose(state.camera)
+                pose(LensStageStore.liveCamera(state))
                 setAspectScope(state.aspectScope)
             }
             setVisible(visible)

@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlin.math.abs
 
 private const val NO_SELECTION = -1
 
@@ -78,11 +79,14 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     internal val stageOrigin: StageOrigin? = null) {
     val hasScene: Boolean get() = props.any { it.lamp == null }
     internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
-    internal val crossesActionAxis: Boolean get() {
-        val reference = anchorShotId?.let(::findShot) ?: board.firstOrNull() ?: return false
-        val axis = computeActionAxis(props) ?: return false
-        return isCrossingActionAxis(axis, reference.camera, camera)
+    private val actionAxisReference by lazy {
+        val reference = anchorShotId?.let(::findShot) ?: board.firstOrNull()
+        reference?.let { shot -> computeActionAxis(props)?.let { it to shot.camera } }
     }
+    internal val crossesActionAxis: Boolean get() = crossesActionAxisAt(camera)
+    internal fun crossesActionAxisAt(camera: Camera): Boolean = actionAxisReference?.let { (axis, reference) ->
+        isCrossingActionAxis(axis, reference, camera)
+    } ?: false
     val hasCapturedShot: Boolean get() = board.any { it.image != null }
     internal fun latestStudioExposure(entryNumber: Int, dismissedId: String?): Still? =
         board.maxByOrNull(Still::number)?.takeIf { it.number > entryNumber && it.id != dismissedId }
@@ -96,6 +100,32 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
 
 internal fun SetState.findShot(id: String): Still? =
     board.firstOrNull { it.id == id } ?: archivedShots.firstOrNull { it.id == id }
+
+internal fun Camera.differsFrom(other: Camera, distance: Float, angle: Float): Boolean {
+    val dx = position.x - other.position.x
+    val dy = position.y - other.position.y
+    val dz = position.z - other.position.z
+    return dx * dx + dy * dy + dz * dz >= distance * distance ||
+        abs(MotionTranslator.wrapAngle(yaw - other.yaw)) >= angle ||
+        abs(pitch - other.pitch) >= angle || abs(MotionTranslator.wrapAngle(roll - other.roll)) >= angle
+}
+
+private data class StudioFrame(
+    val base: SetState,
+    val camera: Camera = base.camera,
+    val origin: StageOrigin? = base.stageOrigin,
+    val seatedHeight: Float = base.seatedHeight,
+    val seatedPitch: Float = base.seatedPitch,
+) {
+    fun matches(state: SetState) = state.space == Space.STUDIO && state.progress == 1f &&
+        base.framingMode == state.framingMode && base.camera == state.camera && base.stageOrigin == state.stageOrigin &&
+        base.seatedHeight == state.seatedHeight && base.seatedPitch == state.seatedPitch &&
+        base.sceneRevision == state.sceneRevision && base.currentProjectId == state.currentProjectId
+
+    fun applyTo(state: SetState): SetState =
+        if (camera == state.camera && origin == state.stageOrigin && seatedHeight == state.seatedHeight && seatedPitch == state.seatedPitch) state
+        else state.copy(camera = camera, stageOrigin = origin, seatedHeight = seatedHeight, seatedPitch = seatedPitch)
+}
 
 /** Claims each displayed shot once across the table and the full-scale stage. */
 internal class StoryboardReveals {
@@ -146,8 +176,36 @@ object LensStageStore {
     private var projectsDir: File? = null
     private var draftJob: Job? = null
     private var draftDirty = false
+    @Volatile private var studioFrame: StudioFrame? = null
+    private val mutableStudioAxisWarning = MutableStateFlow(false)
+    internal val studioAxisWarning = mutableStudioAxisWarning.asStateFlow()
+
+    private fun liveFrame(state: SetState) = studioFrame?.takeIf { it.matches(state) }
+    internal fun liveCamera(state: SetState = this.state.value) = liveFrame(state)?.camera ?: state.camera
+    internal fun liveStudioOrigin(state: SetState) = liveFrame(state)?.origin ?: state.stageOrigin
+
+    internal fun updateStudioAxisWarning() {
+        val snapshot = state.value
+        val crossing = snapshot.crossesActionAxisAt(liveCamera(snapshot))
+        if (mutableStudioAxisWarning.value != crossing) mutableStudioAxisWarning.value = crossing
+    }
+
+    private fun SetState.withStudioFrame() = liveFrame(this)?.applyTo(this) ?: this
+
+    internal fun commitStudioFraming(): SetState {
+        if (liveFrame(state.value) != null) draftChange { it }
+        return state.value
+    }
+
+    internal fun commitStudioWalk() {
+        val snapshot = state.value
+        val frame = liveFrame(snapshot) ?: return
+        if (frame.origin != snapshot.stageOrigin || frame.seatedHeight != snapshot.seatedHeight ||
+            frame.seatedPitch != snapshot.seatedPitch) commitStudioFraming()
+    }
 
     internal fun beginGestureUndo(): Any = synchronized(historyLock) {
+        commitStudioFraming()
         if (activeGestures.isEmpty()) gestureRecorded = false
         Any().also { activeGestures.add(it) }
     }
@@ -175,13 +233,14 @@ object LensStageStore {
     private fun commitSceneChange(gesture: Any?, change: (SetState) -> SetState) {
         if (gesture != null && gesture !in activeGestures) return
         while (true) {
-            val current = mutable.value
+            val base = mutable.value
+            val current = if (gesture == null) base.withStudioFrame() else base
             val next = change(current)
             val changed = current.sceneSnapshot() != next.sceneSnapshot()
             val record = changed && (gesture == null || !gestureRecorded)
             val updated = if (record) next.copy(canUndo = true, canRedo = false) else next.historyFlags()
-            if (!mutable.compareAndSet(current, updated)) continue
-            if (changed) scheduleDraft()
+            if (!mutable.compareAndSet(base, updated)) continue
+            if (changed || base.camera != current.camera) scheduleDraft()
             if (record) {
                 undoStack.push(current.sceneSnapshot(includeBoard = current.sceneRevision != next.sceneRevision))
                 redoStack.clear()
@@ -192,6 +251,7 @@ object LensStageStore {
     }
 
     private fun restoreHistory(from: ArrayDeque<SceneSnapshot>, to: ArrayDeque<SceneSnapshot>) = synchronized(historyLock) {
+        commitStudioFraming()
         activeGestures.clear()
         val snapshot = from.removeLastOrNull() ?: return@synchronized
         while (true) {
@@ -407,6 +467,7 @@ object LensStageStore {
     }
 
     internal fun saveProject(filesDir: File, name: String): SceneProjectInfo = synchronized(historyLock) {
+        commitStudioFraming()
         val projects = SceneProjectStore(filesDir)
         val saved = projects.save(state.value, name)
         val draftId = state.value.draftBoardId
@@ -465,11 +526,12 @@ object LensStageStore {
     }
 
     private fun draftChange(change: (SetState) -> SetState) = synchronized(historyLock) {
-        val previous = mutable.getAndUpdate(change)
+        val previous = mutable.getAndUpdate { change(it.withStudioFrame()) }
         if (projectsDir != null && previous.sceneSnapshot() != state.value.sceneSnapshot()) scheduleDraft()
     }
 
     fun flushDraft() = synchronized(historyLock) {
+        commitStudioFraming()
         draftJob?.cancel()
         savePendingDraft()
     }
@@ -496,6 +558,7 @@ object LensStageStore {
     }
 
     private fun useScene(scene: SetState) = synchronized(historyLock) {
+        studioFrame = null
         undoStack.clear()
         redoStack.clear()
         activeGestures.clear()
@@ -532,7 +595,7 @@ object LensStageStore {
         it.copy(anchorShotId = shotId, anchorManuallyCleared = shotId == null)
     }
     fun setAutoRenderStill(enabled: Boolean) = mutable.update { it.copy(autoRenderStill = enabled) }
-    fun toggleAutoRenderStill() = mutable.update { it.copy(autoRenderStill = !it.autoRenderStill) }
+    fun toggleAutoRenderStill() = draftChange { it.copy(autoRenderStill = !it.autoRenderStill) }
     internal fun restoreShotHistory(shots: List<Still>) = synchronized(historyLock) {
         mutable.update { s -> s.copy(archivedShots = shots, boardSlotOffset = shots.maxOfOrNull { it.number } ?: 0) }
     }
@@ -782,52 +845,68 @@ object LensStageStore {
         val prop = make(s.nextPropId())
         s.copy(props = s.props + prop, selected = prop.id)
     }
-    fun stage(entered: Boolean) = mutable.update { s ->
-        s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null,
-            construction = null, adjustment = null, mrPipVisible = !entered && s.mrPipVisible,
-            framingMode = if (entered) FramingMode.FOLLOW else FramingMode.LOCKED,
-            seatedHeight = 0f, seatedPitch = 0f, pendingStartKeyframe = null, activeMotionPlayback = null,
-            stageOrigin = if (entered) StageOrigin.at(s.camera) else null)
+    fun stage(entered: Boolean) {
+        draftChange { s ->
+            s.copy(space = if (entered) Space.STUDIO else Space.TABLE, progress = 0f, shot = null,
+                construction = null, adjustment = null, mrPipVisible = !entered && s.mrPipVisible,
+                framingMode = if (entered) FramingMode.FOLLOW else FramingMode.LOCKED,
+                seatedHeight = 0f, seatedPitch = 0f, pendingStartKeyframe = null, activeMotionPlayback = null,
+                stageOrigin = if (entered) StageOrigin.at(s.camera) else null)
+        }
+        studioFrame = null
+        mutableStudioAxisWarning.value = false
     }
-    internal fun markStudioReady(ready: Boolean) = mutable.update {
-        it.copy(progress = if (ready) 1f else 0f,
-            framingMode = if (ready) it.framingMode else FramingMode.LOCKED,
-            pendingStartKeyframe = it.pendingStartKeyframe.takeIf { ready })
+    internal fun markStudioReady(ready: Boolean) {
+        draftChange {
+            it.copy(progress = if (ready) 1f else 0f,
+                framingMode = if (ready) it.framingMode else FramingMode.LOCKED,
+                pendingStartKeyframe = it.pendingStartKeyframe.takeIf { ready })
+        }
+        if (!ready) studioFrame = null
     }
-    internal fun followBody() = mutable.update {
+    internal fun followBody() = draftChange {
         it.copy(framingMode = FramingMode.FOLLOW, seatedHeight = 0f, seatedPitch = 0f,
             shot = null, activeMotionPlayback = null)
     }
-    internal fun applyTrackedFraming(gripHeld: Boolean, head: Camera?, hand: Camera?) = draftChange {
-        if (it.space != Space.STUDIO || it.progress != 1f) return@draftChange it
-        val mode = it.framingMode.withGrip(gripHeld)
+    internal fun applyTrackedFraming(gripHeld: Boolean, head: Camera?, hand: Camera?): Camera {
+        val snapshot = state.value
+        if (snapshot.space != Space.STUDIO || snapshot.progress != 1f) return snapshot.camera
+        val mode = snapshot.framingMode.withGrip(gripHeld)
+        if (mode == FramingMode.LOCKED && snapshot.framingMode == FramingMode.LOCKED) return snapshot.camera
+        val frame = liveFrame(snapshot) ?: StudioFrame(snapshot)
         val camera = when (mode) {
             FramingMode.FOLLOW -> head?.let { pose ->
-                pose.copy(position = pose.position + V3(y = it.seatedHeight),
-                    pitch = (pose.pitch + it.seatedPitch).coerceIn(-89.9f, 89.9f))
+                pose.copy(position = pose.position + V3(y = frame.seatedHeight),
+                    pitch = (pose.pitch + frame.seatedPitch).coerceIn(-89.9f, 89.9f))
             }
             FramingMode.HANDHELD -> hand
             FramingMode.LOCKED -> null
-        } ?: it.camera
-        if (mode == FramingMode.HANDHELD && mode != it.framingMode) {
-            it.copy(framingMode = mode, camera = camera, shot = null, activeMotionPlayback = null)
-        } else if (mode != it.framingMode || camera != it.camera) it.copy(framingMode = mode, camera = camera)
-        else it
-    }
-    internal fun walkStudio(right: Float, up: Float, forward: Float, turn: Float, pitch: Float) = draftChange {
-        val origin = it.stageOrigin
-        if (origin == null || it.progress != 1f) it else {
-            val next = origin.walk(right, forward, turn)
-            val move = V3(next.x - origin.x, up, next.z - origin.z)
-            if (it.framingMode != FramingMode.FOLLOW) it.copy(stageOrigin = next)
-            else {
-                val optical = it.camera.copy(position = it.camera.position + move, yaw = it.camera.yaw + turn,
-                    pitch = (it.camera.pitch + pitch).coerceIn(-80f, 80f))
-                it.copy(stageOrigin = next, camera = optical.bounded(180f),
-                    seatedHeight = (it.seatedHeight + up).coerceIn(-1.1f, 2f),
-                    seatedPitch = (it.seatedPitch + pitch).coerceIn(-80f, 80f),
-                    shot = null, activeMotionPlayback = null)
+        } ?: frame.camera
+        if (mode != snapshot.framingMode) {
+            draftChange {
+                if (it.space != Space.STUDIO || it.progress != 1f || it.framingMode != snapshot.framingMode) it
+                else it.copy(framingMode = mode, camera = camera, shot = null, activeMotionPlayback = null)
             }
+            studioFrame = null
+            return state.value.camera
+        }
+        if (!camera.differsFrom(frame.camera, .002f, .12f)) return frame.camera
+        studioFrame = frame.copy(camera = camera)
+        return camera
+    }
+    internal fun walkStudio(right: Float, up: Float, forward: Float, turn: Float, pitch: Float) {
+        val snapshot = state.value
+        if (snapshot.space != Space.STUDIO || snapshot.progress != 1f) return
+        val frame = liveFrame(snapshot) ?: StudioFrame(snapshot)
+        val origin = frame.origin ?: return
+        val next = origin.walk(right, forward, turn)
+        studioFrame = if (snapshot.framingMode != FramingMode.FOLLOW) frame.copy(origin = next) else {
+            val height = (frame.seatedHeight + up).coerceIn(-1.1f, 2f)
+            val tilt = (frame.seatedPitch + pitch).coerceIn(-80f, 80f)
+            val move = V3(next.x - origin.x, height - frame.seatedHeight, next.z - origin.z)
+            val optical = frame.camera.copy(position = frame.camera.position + move, yaw = frame.camera.yaw + turn,
+                pitch = (frame.camera.pitch + tilt - frame.seatedPitch).coerceIn(-80f, 80f))
+            frame.copy(origin = next, camera = optical.bounded(180f), seatedHeight = height, seatedPitch = tilt)
         }
     }
     fun move(right: Float, up: Float, forward: Float) = draftChange {
@@ -848,7 +927,7 @@ object LensStageStore {
         }
     }
     fun startShot(shot: Shot) {
-        shotStart = state.value.camera
+        shotStart = commitStudioFraming().camera
         shotTime = 0f
         mutable.update { it.copy(shot = shot, framingMode = FramingMode.LOCKED, activeMotionPlayback = null) }
     }
@@ -872,6 +951,7 @@ object LensStageStore {
         val samples = shot.motion?.samples?.takeIf { it.size >= 2 } ?: return
         val duration = samples.last().timeMs.toFloat() - samples.first().timeMs.toFloat()
         if (duration <= 0f) return
+        commitStudioFraming()
         mutable.update { state ->
             val original = state.stopPlayback(restoreCamera = true)
             val playback = MotionPlayback(shot.id, samples, duration, returnCamera = original.camera,
@@ -909,7 +989,7 @@ object LensStageStore {
     }
     fun triggerFlash() = mutable.update { it.copy(flashSeq = it.flashSeq + 1L, construction = null, adjustment = null) }
     fun setMotionDuration(sec: Int) {
-        if (sec == 3 || sec == 5) mutable.update { it.copy(motionDurationSec = sec) }
+        if (sec == 3 || sec == 5) draftChange { it.copy(motionDurationSec = sec) }
     }
     internal fun stageBlockingStart(keyframe: BlockingKeyframe, projectId: String?): Boolean {
         val old = mutable.getAndUpdate {
@@ -930,7 +1010,7 @@ object LensStageStore {
     fun setRecording(active: Boolean, elapsedMs: Long = 0L, count: Int = 0) = mutable.update {
         it.copy(recording = active, recordingElapsedMs = elapsedMs, recordingCount = count)
     }
-    fun toggleViewfinder() = mutable.update { it.copy(viewfinderVisible = !it.viewfinderVisible) }
+    fun toggleViewfinder() = draftChange { it.copy(viewfinderVisible = !it.viewfinderVisible) }
     fun toggleMrPip() = mutable.update {
         if (it.hasScene && it.space == Space.TABLE) it.copy(mrPipVisible = !it.mrPipVisible) else it
     }

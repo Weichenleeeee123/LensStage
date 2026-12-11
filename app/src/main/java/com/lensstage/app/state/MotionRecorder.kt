@@ -25,7 +25,7 @@ internal object MotionRecorder {
 
     suspend fun stageBlockingStart(ctx: Context): String {
         val store = LensStageStore
-        val snap = store.state.value
+        val snap = store.commitStudioFraming()
         val guide = shootBlockingFrame(ctx, snap)
         val keyframe = BlockingKeyframe(snap.camera, snap.focal, snap.aspectScope, snap.props, guide.file, guide.millis)
         return if (store.stageBlockingStart(keyframe, snap.currentProjectId)) {
@@ -35,7 +35,7 @@ internal object MotionRecorder {
 
     suspend fun captureBlockingEnd(ctx: Context, onReady: (String) -> Unit) {
         val store = LensStageStore
-        val end = store.state.value
+        val end = store.commitStudioFraming()
         val keyframe = end.pendingStartKeyframe ?: return
         val endSnap = end.copy(focal = keyframe.focal, aspectScope = keyframe.aspectScope)
         val startSnap = endSnap.copy(camera = keyframe.camera, props = keyframe.props)
@@ -57,7 +57,7 @@ internal object MotionRecorder {
         if (activeJob?.isActive == true) return
         stopRequested = false
         activeJob = scope.launch {
-            val startSnap = LensStageStore.state.value
+            val startSnap = LensStageStore.commitStudioFraming()
             val maxDuration = durationMs(startSnap)
             val startNanos = SystemClock.elapsedRealtimeNanos()
             LensStageStore.triggerFlash()
@@ -72,13 +72,13 @@ internal object MotionRecorder {
                     delay(SAMPLE_PERIOD_MS)
                     elapsedMs = ((SystemClock.elapsedRealtimeNanos() - startNanos) / 1_000_000L)
                         .coerceAtMost(maxDuration)
-                    val cam = LensStageStore.state.value.camera
+                    val cam = LensStageStore.liveCamera()
                     samples.add(MotionSample(elapsedMs, cam))
                     LensStageStore.setRecording(true, elapsedMs, samples.size)
                     onStatus(String.format("%.1fs · %d帧", elapsedMs / 1000f, samples.size))
                     if (elapsedMs >= maxDuration) break
                 }
-                val endSnap = LensStageStore.state.value
+                val endSnap = LensStageStore.commitStudioFraming()
                 val finalElapsed = ((SystemClock.elapsedRealtimeNanos() - startNanos) / 1_000_000L)
                     .coerceIn(samples.last().timeMs, maxDuration)
                 if (finalElapsed > samples.last().timeMs || endSnap.camera != samples.last().camera) {
