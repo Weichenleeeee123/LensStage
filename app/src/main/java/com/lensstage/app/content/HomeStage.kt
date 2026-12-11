@@ -131,6 +131,7 @@ fun HomeStage(studio: Boolean) {
         tracking.follow { head, hand, gripHeld, elapsed ->
             val previous = store.state.value
             scene.sync(previous)
+            scene.faceStudioBeams(head)
             val headMount = head?.let(scene::deviceInStudio)
             val body = hud.advance(headMount, elapsed)
             val mode = previous.framingMode.withGrip(gripHeld)

@@ -94,26 +94,27 @@ class M9PolishTest {
         assertEquals(0f, StudioTextures.beamFalloff(1f), 0f)
     }
 
-    @Test fun lightBeamHasClosedRingsAndAFadedOpenEnd() {
+    @Test fun lightBeamUsesOneQuadWithSoftEdgesAndAnAxialFade() {
         val beam = StudioBeam.mesh()
-        assertEquals(StudioBeam.SHELLS * StudioBeam.SIDES * 2, beam.positions.size)
-        assertEquals(StudioBeam.SHELLS * StudioBeam.SIDES * 6, beam.indices.size)
-        beam.indices.chunked(3).forEach { face ->
-            val shellSize = StudioBeam.SIDES * 2
-            assertEquals(1, face.map { it / shellSize }.distinct().size)
-            assertEquals(2, face.map { beam.positions[it].z }.distinct().size)
-            val sides = face.map { (it % shellSize) / 2 }.distinct().sorted()
-            assertEquals(2, sides.size)
-            assertTrue(sides.last() - sides.first() in listOf(1, StudioBeam.SIDES - 1))
-        }
+        assertEquals(4, beam.positions.size)
+        assertEquals(listOf(0, 1, 2, 0, 2, 3), beam.indices)
+        assertTrue(beam.positions.all { it.y == 0f })
+        assertEquals(0f, StudioBeam.facing(V3(0f, 4f, -2.4f), 6f).roll, .001f)
+        assertEquals(-90f, StudioBeam.facing(V3(4f, 0f, -2.4f), 6f).roll, .001f)
+        assertEquals(90f, StudioBeam.facing(V3(-4f, 0f, -2.4f), 6f).roll, .001f)
+        assertEquals(0f, StudioBeam.facing(V3(z = 5f), 6f).opacity, .001f)
+        assertEquals(0f, StudioBeam.facing(V3(z = -10f), 6f).opacity, .001f)
+        assertTrue(StudioBeam.facing(V3(1.6f, 0f, 5f), 6f).opacity in 0.01f..0.99f)
+        assertEquals(1f, StudioBeam.facing(V3(4f, 0f, -2.4f), 6f).opacity, .001f)
         val pixels = StudioBeam.texture()
         val width = StudioBeam.TEXTURE_WIDTH
         assertTrue(pixels.take(width).all { it ushr 24 == 0 })
         assertTrue(pixels.takeLast(width).all { it ushr 24 == 0 })
         val row = StudioBeam.TEXTURE_HEIGHT / 3
-        assertTrue(pixels[(row + 1) * width - 1] ushr 24 < pixels[row * width + width / 2] ushr 24)
-        val maxStep = pixels.maxOf { it ushr 24 } / 255f * StudioBeam.materialOpacity(1f) * 2f
-        assertTrue(maxStep < .01f)
+        val halfRow = pixels.sliceArray(row * width until row * width + width / 2).map { it ushr 24 }
+        assertEquals(0, halfRow.first())
+        assertTrue(halfRow.last() > 200)
+        assertTrue(halfRow.zipWithNext().all { (left, right) -> right - left in 0..12 })
         assertTrue(StudioBeam.length(4.8f, -55f) > 6f)
         assertTrue(spotlightHousing.tint.z < .1f)
         assertEquals(0f, requireNotNull(spotlightHousing.finish).metallic, 0f)

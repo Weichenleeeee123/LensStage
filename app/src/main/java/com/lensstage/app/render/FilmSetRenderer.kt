@@ -61,6 +61,7 @@ internal class FilmSetRenderer(
     // Strict separation: stageSet goes into Viewfinder INCLUDE_RENDER_LIST_ONLY; stageGuides is director-only.
     private val stageSet = Entity().also { it.setName("LensStage stageSet"); world.addChild(it) }
     private val stageGuides = Entity().also { it.setName("LensStage stageGuides"); world.addChild(it) }
+    private val stageBeams = Entity().also { it.setName("LensStage atmosphere beams"); world.addChild(it) }
 
     private val resources = mutableListOf<Resource>()
     private val meshes = mutableMapOf<Solid, MeshResource>()
@@ -77,6 +78,7 @@ internal class FilmSetRenderer(
     private var adjustmentProgress = 0f
     private val lights = mutableMapOf<Int, SpotLightComponent>()
     private val lampGuides = mutableMapOf<Int, LampGuide>()
+    private var studioEye: Vector3? = null
 
     private val skyTextures = mutableMapOf<Style, TextureResource>()
     private val environmentMaps = mutableMapOf<Style, TextureResource?>()
@@ -137,8 +139,12 @@ internal class FilmSetRenderer(
     private data class LampGuide(
         val root: Entity,
         val discMat: UnlitMaterial,
+        val beamRoot: Entity,
         val beamEntity: Entity,
-        val beamMat: UnlitMaterial
+        val beamMat: UnlitMaterial,
+        var beamLength: Float = 0f,
+        var beamColor: Color4 = Color4.WHITE,
+        var facing: StudioBeam.Facing? = null,
     )
 
     private data class ShotPin(val root: Entity, val highlight: Entity)
@@ -166,6 +172,13 @@ internal class FilmSetRenderer(
         val position = world.convertPositionFrom(device.position, null)
         val rotation = world.convertRotationFrom(device.rotation, null).toEulerAngles()
         return Camera(position.point(), rotation.yaw, rotation.pitch, rotation.roll)
+    }
+
+    fun faceStudioBeams(head: TrackedDevice?) {
+        val eye = world.convertPositionFrom(head?.position ?: Vector3(0f, STAGE_EYE_HEIGHT, 0f), null)
+        if (studioEye?.let { (it - eye).length() < .002f } == true) return
+        studioEye = eye
+        lampGuides.values.forEach { faceBeam(it, eye) }
     }
 
     fun placeMonitor(pose: FramingPose, handheld: Boolean) {
@@ -1233,19 +1246,20 @@ internal class FilmSetRenderer(
         val beamTex = ensureBeamTexture()
         val beamMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
             setDepthWrite(false)
-            setCullingMode(MaterialCullingMode.NONE)
+            setCullingMode(if (studio) MaterialCullingMode.BACK else MaterialCullingMode.NONE)
             setApplyToneMapping(false)
             setBaseColorTextureParameter(MaterialTextureParameter(beamTex))
         }.also { it.toGlobal() }
+        val beamRoot = if (studio) Entity().also { stageBeams.addChild(it) } else guideRoot
         val beam = Entity()
-        guideRoot.addChild(beam)
+        beamRoot.addChild(beam)
         if (!studio) {
             beam.pose.setPosition(Vector3(0f, 0f, -TABLE_LAMP_GUIDE_LENGTH * 0.5f - 0.012f))
             beam.pose.setEulerAngles(EulerAngles(90f, 0f, 0f))
         }
         beam.components.set(ModelComponent(if (studio) studioBeam else mesh(Solid.CONE), beamMat))
 
-        return LampGuide(guideRoot, discMat, beam, beamMat)
+        return LampGuide(guideRoot, discMat, beamRoot, beam, beamMat)
     }
 
     private fun syncLampGuide(prop: Prop, gain: Float = 1f, tint: V3? = null) {
@@ -1254,6 +1268,11 @@ internal class FilmSetRenderer(
         guide.root.pose.setPosition(prop.position.vector())
         guide.root.pose.setEulerAngles(prop.rotation.angles())
         guide.root.pose.setScaleVector(Vector3(prop.scale))
+        if (studio) {
+            guide.beamRoot.pose.setPosition(prop.position.vector())
+            guide.beamRoot.pose.setEulerAngles(prop.rotation.angles())
+            guide.beamRoot.pose.setScaleVector(Vector3(prop.scale))
+        }
 
         val rgb = tint ?: settings.rgb
         val intensity = settings.intensity * gain
@@ -1276,12 +1295,32 @@ internal class FilmSetRenderer(
             val diameter = if (studio) length * 2f * aperture else 1.92f * aperture / tan(radians(SPOT_OUTER / 2f))
             val scale = if (studio) Vector3(diameter, diameter, length) else Vector3(diameter, length, diameter)
             guide.beamEntity.pose.setScaleVector(scale)
-            val alpha = if (studio) StudioBeam.materialOpacity(power) * gain else (.20f + .12f * power) * gain
-            guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, alpha))
+            if (studio) {
+                guide.beamLength = length
+                guide.beamColor = Color4(rgb.x, rgb.y, rgb.z, StudioBeam.materialOpacity(power) * gain)
+                guide.facing = null
+                val eye = studioEye ?: world.convertPositionFrom(Vector3(0f, STAGE_EYE_HEIGHT, 0f), null)
+                faceBeam(guide, eye)
+            } else guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, (.20f + .12f * power) * gain))
         }
     }
 
+    private fun faceBeam(guide: LampGuide, eye: Vector3) {
+        if (!guide.beamEntity.enabled) return
+        val local = guide.beamRoot.convertPositionFrom(eye, world).point()
+        val facing = StudioBeam.facing(local, guide.beamLength)
+        val prior = guide.facing
+        if (prior != null && kotlin.math.abs(MotionTranslator.wrapAngle(facing.roll - prior.roll)) < .2f &&
+            kotlin.math.abs(facing.opacity - prior.opacity) < .01f && (facing.opacity == 0f) == (prior.opacity == 0f)
+        ) return
+        if (facing.opacity > 0f) guide.beamEntity.pose.setEulerAngles(EulerAngles(0f, 0f, facing.roll))
+        val color = guide.beamColor
+        guide.beamMat.setBaseColor(Color4(color.red, color.green, color.blue, color.alpha * facing.opacity))
+        guide.facing = facing
+    }
+
     private fun destroyLampGuide(guide: LampGuide) {
+        if (studio && guide.beamRoot.valid) guide.beamRoot.destroy()
         if (guide.root.valid) guide.root.destroy()
         if (guide.discMat.valid) guide.discMat.close()
         if (guide.beamMat.valid) guide.beamMat.close()

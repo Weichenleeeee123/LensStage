@@ -4,10 +4,11 @@ import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.V3
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
-import kotlin.math.pow
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import com.lensstage.app.domain.radians
@@ -77,40 +78,27 @@ internal data class StudioFill(val rgb: V3, val lux: Float)
 
 internal fun studioFill(style: Style): StudioFill = studioAtmosphere(style).fill
 
-/** Nested, open conical shells. Each ring wraps without a seam or an axial plane. */
+/** One quad in the local XZ plane. Its +Y face turns around the light's -Z axis. */
 internal object StudioBeam {
-    const val SIDES = 64
-    const val SHELLS = 28
     const val TEXTURE_HEIGHT = 128
-    private const val TEXELS_PER_SHELL = 4
-    // Keep each density step well above the texture's 8-bit quantization. The material sets the total opacity.
-    private const val TEXTURE_DENSITY_GAIN = 14f
-    const val TEXTURE_WIDTH = SHELLS * TEXELS_PER_SHELL
+    const val TEXTURE_WIDTH = 128
 
     data class Mesh(val positions: List<V3>, val uv: List<Pair<Float, Float>>, val indices: List<Int>)
+    data class Facing(val roll: Float, val opacity: Float)
 
-    fun mesh(): Mesh {
-        val positions = ArrayList<V3>()
-        val uv = ArrayList<Pair<Float, Float>>()
-        val indices = ArrayList<Int>()
-        repeat(SHELLS) { shell ->
-            val base = positions.size
-            val radius = (shell + 1f) / SHELLS
-            val u = (shell + .5f) / SHELLS
-            repeat(SIDES) { side ->
-                val theta = 2 * PI * side / SIDES
-                val x = cos(theta).toFloat() * radius
-                val y = sin(theta).toFloat() * radius
-                positions += V3(x * .04f, y * .04f, -.004f)
-                positions += V3(x * .5f, y * .5f, -1f)
-                uv += u to 1f
-                uv += u to 0f
-                val start = base + side * 2
-                val next = base + ((side + 1) % SIDES) * 2
-                indices += listOf(start, start + 1, next, next, start + 1, next + 1)
-            }
-        }
-        return Mesh(positions, uv, indices)
+    fun mesh() = Mesh(
+        listOf(V3(-.04f, 0f, -.004f), V3(.04f, 0f, -.004f), V3(.5f, 0f, -1f), V3(-.5f, 0f, -1f)),
+        listOf(0f to 1f, 1f to 1f, 1f to 0f, 0f to 0f),
+        listOf(0, 1, 2, 0, 2, 3),
+    )
+
+    fun facing(eyeInLamp: V3, length: Float): Facing {
+        val lateral = hypot(eyeInLamp.x, eyeInLamp.y)
+        if (lateral < .0001f) return Facing(0f, 0f)
+        val sine = lateral / hypot(lateral, eyeInLamp.z + .4f * length)
+        val t = ((sine - .08f) / .32f).coerceIn(0f, 1f)
+        val roll = Math.toDegrees(atan2(-eyeInLamp.x, eyeInLamp.y).toDouble()).toFloat()
+        return Facing(roll, t * t * (3f - 2f * t))
     }
 
     fun length(height: Float, pitch: Float): Float {
@@ -118,18 +106,15 @@ internal object StudioBeam {
         return if (down > .12f) (height / down + .7f).coerceIn(5.6f, 8.8f) else 8.8f
     }
 
-    fun materialOpacity(power: Float): Float = .0025f + .004f * power
-
-    fun opacity(shell: Int, distance: Float): Float {
-        fun profile(radius: Float) = (1f - radius * radius).pow(1.7f)
-        val weight = profile(shell.toFloat() / SHELLS) - profile((shell + 1f) / SHELLS)
-        return weight * StudioTextures.beamFalloff(distance)
-    }
+    fun materialOpacity(power: Float): Float = .065f + .105f * power
 
     fun texture(): IntArray = IntArray(TEXTURE_WIDTH * TEXTURE_HEIGHT) { index ->
-        val shell = (index % TEXTURE_WIDTH) / TEXELS_PER_SHELL
+        val radial = 2f * (index % TEXTURE_WIDTH) / (TEXTURE_WIDTH - 1f) - 1f
         val distance = (index / TEXTURE_WIDTH) / (TEXTURE_HEIGHT - 1f)
-        ((255f * TEXTURE_DENSITY_GAIN * opacity(shell, distance)).roundToInt() shl 24) or 0xFFFFFF
+        val edge = 1f - radial * radial
+        val gaussian = exp(-3.4f * radial * radial - 2.8f * (distance - .35f) * (distance - .35f))
+        val alpha = gaussian * edge * edge * StudioTextures.beamFalloff(distance)
+        ((255f * alpha).roundToInt() shl 24) or 0xFFFFFF
     }
 }
 
