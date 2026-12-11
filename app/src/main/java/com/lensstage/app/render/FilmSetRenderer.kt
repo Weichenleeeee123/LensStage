@@ -157,9 +157,9 @@ internal class FilmSetRenderer(
     }
 
     fun deviceInStudio(device: TrackedDevice): FramingPose {
-        val position = root.convertPositionFrom(device.position, null)
-        val rotation = root.convertRotationFrom(device.rotation, null).toEulerAngles()
-        return FramingPose(position.point(), rotation.yaw, rotation.pitch, rotation.roll)
+        // The monitor and attachments are siblings of the raised set root, in container meters.
+        val rotation = device.rotation.toEulerAngles()
+        return FramingPose(device.position.point(), rotation.yaw, rotation.pitch, rotation.roll)
     }
 
     fun cameraInSet(device: TrackedDevice): Camera {
@@ -1276,7 +1276,7 @@ internal class FilmSetRenderer(
             val diameter = if (studio) length * 2f * aperture else 1.92f * aperture / tan(radians(SPOT_OUTER / 2f))
             val scale = if (studio) Vector3(diameter, diameter, length) else Vector3(diameter, length, diameter)
             guide.beamEntity.pose.setScaleVector(scale)
-            val alpha = if (studio) (.019f + .031f * power) * gain else (.20f + .12f * power) * gain
+            val alpha = if (studio) StudioBeam.materialOpacity(power) * gain else (.20f + .12f * power) * gain
             guide.beamMat.setBaseColor(Color4(rgb.x, rgb.y, rgb.z, alpha))
         }
     }

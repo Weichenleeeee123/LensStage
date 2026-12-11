@@ -80,9 +80,11 @@ internal fun studioFill(style: Style): StudioFill = studioAtmosphere(style).fill
 /** Nested, open conical shells. Each ring wraps without a seam or an axial plane. */
 internal object StudioBeam {
     const val SIDES = 64
-    const val SHELLS = 12
+    const val SHELLS = 28
     const val TEXTURE_HEIGHT = 128
     private const val TEXELS_PER_SHELL = 4
+    // Keep each density step well above the texture's 8-bit quantization. The material sets the total opacity.
+    private const val TEXTURE_DENSITY_GAIN = 14f
     const val TEXTURE_WIDTH = SHELLS * TEXELS_PER_SHELL
 
     data class Mesh(val positions: List<V3>, val uv: List<Pair<Float, Float>>, val indices: List<Int>)
@@ -116,6 +118,8 @@ internal object StudioBeam {
         return if (down > .12f) (height / down + .7f).coerceIn(5.6f, 8.8f) else 8.8f
     }
 
+    fun materialOpacity(power: Float): Float = .0025f + .004f * power
+
     fun opacity(shell: Int, distance: Float): Float {
         fun profile(radius: Float) = (1f - radius * radius).pow(1.7f)
         val weight = profile(shell.toFloat() / SHELLS) - profile((shell + 1f) / SHELLS)
@@ -125,7 +129,7 @@ internal object StudioBeam {
     fun texture(): IntArray = IntArray(TEXTURE_WIDTH * TEXTURE_HEIGHT) { index ->
         val shell = (index % TEXTURE_WIDTH) / TEXELS_PER_SHELL
         val distance = (index / TEXTURE_WIDTH) / (TEXTURE_HEIGHT - 1f)
-        ((255f * 6f * opacity(shell, distance)).roundToInt() shl 24) or 0xFFFFFF
+        ((255f * TEXTURE_DENSITY_GAIN * opacity(shell, distance)).roundToInt() shl 24) or 0xFFFFFF
     }
 }
 
@@ -140,7 +144,7 @@ internal object StudioTextures {
     fun groundHaze(radius: Float): Float = smooth(.18f, .72f, radius) * .92f
 
     fun beamFalloff(distance: Float): Float =
-        smooth(0f, .105f, distance) * (1f - smooth(.30f, 1f, distance))
+        smooth(0f, .14f, distance) * (1f - smooth(.36f, 1f, distance))
 
     fun floor(style: Style): FloorPixels {
         val color = IntArray(FLOOR_SIZE * FLOOR_SIZE)

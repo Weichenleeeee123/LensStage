@@ -112,6 +112,8 @@ class M9PolishTest {
         assertTrue(pixels.takeLast(width).all { it ushr 24 == 0 })
         val row = StudioBeam.TEXTURE_HEIGHT / 3
         assertTrue(pixels[(row + 1) * width - 1] ushr 24 < pixels[row * width + width / 2] ushr 24)
+        val maxStep = pixels.maxOf { it ushr 24 } / 255f * StudioBeam.materialOpacity(1f) * 2f
+        assertTrue(maxStep < .01f)
         assertTrue(StudioBeam.length(4.8f, -55f) > 6f)
         assertTrue(spotlightHousing.tint.z < .1f)
         assertEquals(0f, requireNotNull(spotlightHousing.finish).metallic, 0f)
