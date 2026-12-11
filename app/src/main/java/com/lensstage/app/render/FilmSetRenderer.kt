@@ -265,6 +265,7 @@ internal class FilmSetRenderer(
     }
 
     fun showHud(visible: Boolean, state: SetState) {
+        if (!studio) return
         hudVisible = visible
         finder?.setVisible(visible && state.viewfinderVisible)
     }
