@@ -135,6 +135,7 @@ internal fun StatusPill(
     pulsing: Boolean = false,
     modifier: Modifier = Modifier,
     audioLevel: Float? = null,
+    fontSize: androidx.compose.ui.unit.TextUnit = 14.sp,
 ) {
     Row(
         modifier
@@ -162,7 +163,7 @@ internal fun StatusPill(
         Text(
             text = text,
             color = accent,
-            fontSize = 14.sp,
+            fontSize = fontSize,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

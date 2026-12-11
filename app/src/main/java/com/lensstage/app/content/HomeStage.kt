@@ -75,6 +75,9 @@ import kotlin.math.ln
 private val SpatialDragValue.untrackedPointer: Boolean
     get() = interactionKind == InteractionKind.Pointer && inputDevicePose == InputDevicePose.identity()
 
+private const val STUDIO_BAR_HEIGHT = -.45f
+private const val STUDIO_BAR_DEPTH = -1.40f
+
 @Composable
 fun HomeStage(studio: Boolean) {
     val store = LensStageStore
@@ -172,7 +175,7 @@ fun HomeStage(studio: Boolean) {
             scene.placeMonitor(mount, handMount != null)
             placeAttachment(osdEntity, if (handMount == null) body.bodyOffset(-.72f, .21f, -1.73f)
                 else mount.bodyOffset(0f, .26f, .045f))
-            placeAttachment(barEntity, body.bodyOffset(0f, -.41f, -1.48f))
+            placeAttachment(barEntity, body.bodyOffset(0f, STUDIO_BAR_HEIGHT, STUDIO_BAR_DEPTH))
             placeAttachment(storyboardEntity, body.bodyOffset(0f, -.02f, -1.19f))
             scene.captureFinder()
             mode == FramingMode.HANDHELD && optics != null
@@ -633,7 +636,7 @@ fun HomeStage(studio: Boolean) {
         }
         val bar = checkNotNull(attachments.entity("director"))
         bar.components.get<TransformComponent>()?.apply {
-            setPosition(if (studio) Vector3(0f, 1.24f, -1.48f) else Vector3(0f,-.257f,.268f))
+            setPosition(if (studio) Vector3(0f, 1.65f + STUDIO_BAR_HEIGHT, STUDIO_BAR_DEPTH) else Vector3(0f,-.257f,.268f))
         }
         if (studio) {
             bar.enabled = false
