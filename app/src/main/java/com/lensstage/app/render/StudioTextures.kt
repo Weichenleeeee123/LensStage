@@ -1,8 +1,14 @@
 package com.lensstage.app.render
 
-import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.Prop
+import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.V3
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -89,6 +95,27 @@ internal fun realtimeShadowLights(props: List<Prop>): Set<Int> = props.asSequenc
 internal const val SKY_RINGS = 32
 internal const val SKY_MERIDIANS = 64
 internal fun skyIsOpaque(fade: Float) = fade >= .999f
+
+/** CPU pixels are shared across the tabletop and Stage; ECS resources remain container-owned. */
+internal class StudioFloorCache(private val generate: (Style) -> StudioTextures.FloorPixels = StudioTextures::floor) {
+    private val worker = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val styles = mutableMapOf<Style, Deferred<StudioTextures.FloorPixels>>()
+
+    @Synchronized
+    fun floor(style: Style): Deferred<StudioTextures.FloorPixels> = styles.getOrPut(style) {
+        worker.async { generate(style) }
+    }
+
+    fun prewarm(first: Style) {
+        val active = floor(first)
+        worker.launch {
+            active.await()
+            for (style in Style.entries) if (style != first) floor(style).await()
+        }
+    }
+}
+
+internal val studioFloorCache = StudioFloorCache()
 
 /** One quad in the local XZ plane. Its +Y face turns around the light's -Z axis. */
 internal object StudioBeam {

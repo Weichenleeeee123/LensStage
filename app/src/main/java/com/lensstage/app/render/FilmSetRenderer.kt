@@ -24,6 +24,10 @@ import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.gesture.data.InputDevicePose
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.math.tan
 
 private const val TABLE_LAMP_GUIDE_LENGTH = 2.95f
@@ -90,6 +94,7 @@ internal class FilmSetRenderer(
     private var atmosphereParticles: Entity? = null
     private val particleTextures = mutableMapOf<Boolean, TextureResource>()
     private val deckMaterials = mutableMapOf<Style, PhysicallyBasedMaterial>()
+    private val stylePreparation = Mutex()
     private lateinit var deckTop: Entity
     private lateinit var deckTopMesh: MeshResource
     private lateinit var fillEntity: Entity
@@ -198,7 +203,7 @@ internal class FilmSetRenderer(
     }
 
     fun captureFinder() {
-        finder?.captureIfNeeded(System.nanoTime())
+        finder?.captureIfNeeded(android.os.SystemClock.elapsedRealtimeNanos())
     }
 
     fun setFlash(alpha: Float) {
@@ -483,7 +488,7 @@ internal class FilmSetRenderer(
             canvas.drawLine(c * 0.06f, c, c * 0.24f, c, tickPaint)
             canvas.drawLine(size - c * 0.06f, c, size - c * 0.24f, c, tickPaint)
 
-            own(TextureResource.create(bmp))
+            own(TextureResource.create(bmp, mipmappedTexture("lensstage_selection_ring")))
         } finally {
             bmp.recycle()
         }
@@ -493,7 +498,7 @@ internal class FilmSetRenderer(
             setCullingMode(MaterialCullingMode.NONE)
             setApplyToneMapping(false)
             setBaseColor(Color4(1f, 1f, 1f, 1f))
-            setBaseColorTextureParameter(MaterialTextureParameter(tex))
+            setBaseColorTextureParameter(MaterialTextureParameter(tex, trilinearSampler()))
         }
         val ringMesh = own(MeshResource.createPlane(1f, 1f))
         val ring = Entity()
@@ -694,15 +699,28 @@ internal class FilmSetRenderer(
         ))
     }
 
-    private fun texture(pixels: IntArray, width: Int, height: Int, name: String, linear: Boolean = false): TextureResource {
+    private fun createTexture(pixels: IntArray, width: Int, height: Int, name: String, linear: Boolean = false): TextureResource {
         val bmp = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
         return try {
-            own(TextureResource.create(bmp, TextureCreateOption().apply {
-                this.name = name
-                colorSpace = if (linear) TextureColorSpace.RAW else TextureColorSpace.SRGB
-            }))
+            TextureResource.create(bmp, mipmappedTexture(name, linear))
         } finally {
             bmp.recycle()
+        }
+    }
+
+    private fun texture(pixels: IntArray, width: Int, height: Int, name: String) =
+        own(createTexture(pixels, width, height, name))
+
+    private suspend fun loadStyleTexture(load: () -> TextureResource): TextureResource {
+        var pending: TextureResource? = null
+        try {
+            withContext(Dispatchers.Default) {
+                pending = load()
+                pending?.toGlobal()
+            }
+            return checkNotNull(pending).also { resources.add(it); pending = null }
+        } finally {
+            pending?.close()
         }
     }
 
@@ -729,7 +747,9 @@ internal class FilmSetRenderer(
             atmosphere.addChild(it)
             it.components.set(DynamicShadowComponent(false, true))
         }
-        extendedGroundMesh = groundPlane(65f, 0f, tile = true)
+        extendedGroundMesh = groundPlane(65f, 0f, tile = true).also {
+            extendedGround?.components?.set(ModelComponent(it, material(studioDeck.shade)))
+        }
         val size = 128
         val fog = IntArray(size * size) { index ->
             val x = 2f * (index % size + .5f) / size - 1f
@@ -741,7 +761,7 @@ internal class FilmSetRenderer(
         val material = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
             setDepthWrite(false)
             setApplyToneMapping(false)
-            setBaseColorTextureParameter(MaterialTextureParameter(fogMap))
+            setBaseColorTextureParameter(MaterialTextureParameter(fogMap, trilinearSampler()))
         }
         haze = material
         Entity().also {
@@ -754,15 +774,7 @@ internal class FilmSetRenderer(
         val atmosphere = atmosphereRoot ?: return
         val look = studioAtmosphere(style)
         haze?.setBaseColor(Color4(look.horizon.x, look.horizon.y, look.horizon.z, 1f))
-        val environment = environmentMaps.getOrPut(style) {
-            runCatching {
-                own(TextureResource.load("sky/${style.folder}.hdr", LoadType.FROM_ASSETS,
-                    ImageBasedLightingGenerationOption().apply {
-                        desiredCubemapFaceSize = 64
-                        sampleQuality = ImageBasedLightingSampleQuality.FAST
-                    }))
-            }.onFailure { Log.w("LensStageAtmosphere", "Environment light unavailable for ${style.folder}", it) }.getOrNull()
-        }
+        val environment = environmentMaps[style]
         if (environment != null) {
             val source = ImageBasedLightSource.Single(environment)
             val light = environmentLighting
@@ -826,18 +838,16 @@ internal class FilmSetRenderer(
         }.onFailure { Log.w("LensStageAtmosphere", "Particles unavailable for ${style.folder}", it) }
     }
 
-    private fun applyStudioFinish(style: Style) {
-        if (style == appliedDeckStyle) return
-        val mat = deckMaterials.getOrPut(style) {
-            val pixels = StudioTextures.floor(style)
+    suspend fun prepareStyle(style: Style) = stylePreparation.withLock {
+        if (style !in deckMaterials) {
+            val pixels = studioFloorCache.floor(style).await()
             val size = StudioTextures.FLOOR_SIZE
-            val tint = texture(pixels.color, size, size, "${style.folder}_deck_albedo")
-            val roughness = texture(pixels.roughness, size, size, "${style.folder}_deck_roughness", linear = true)
-            val sampler = MaterialTextureSampler().apply {
-                sWrapMode = SamplerWrapMode.REPEAT
-                tWrapMode = SamplerWrapMode.REPEAT
+            val tint = loadStyleTexture { createTexture(pixels.color, size, size, "${style.folder}_deck_albedo") }
+            val roughness = loadStyleTexture {
+                createTexture(pixels.roughness, size, size, "${style.folder}_deck_roughness", linear = true)
             }
-            own(PhysicallyBasedMaterial.create()).apply {
+            val sampler = trilinearSampler(SamplerWrapMode.REPEAT, SamplerWrapMode.REPEAT)
+            deckMaterials[style] = own(PhysicallyBasedMaterial.create()).apply {
                 setBaseColor(Color4.WHITE)
                 setRoughness(1f)
                 setMetallic(if (style == Style.SUN) 0f else .04f)
@@ -846,29 +856,57 @@ internal class FilmSetRenderer(
                 stabilizeHighlights()
             }
         }
+        if (studio && style !in skyTextures) {
+            skyTextures[style] = loadStyleTexture {
+                try {
+                    TextureResource.load("sky/${style.folder}.jpg", LoadType.FROM_ASSETS,
+                        mipmappedTexture("${style.folder}_sky"))
+                } catch (error: ResourceLoadingException) {
+                    Log.w("LensStageAtmosphere", "Panorama unavailable for ${style.folder}", error)
+                    createTexture(StudioTextures.sky(style), StudioTextures.SKY_WIDTH, StudioTextures.SKY_HEIGHT,
+                        "${style.folder}_sky_fallback")
+                }
+            }
+        }
+        if (studio && style !in environmentMaps) {
+            environmentMaps[style] = try {
+                loadStyleTexture {
+                    TextureResource.load("sky/${style.folder}.hdr", LoadType.FROM_ASSETS,
+                        ImageBasedLightingGenerationOption().apply {
+                            desiredCubemapFaceSize = 64
+                            sampleQuality = ImageBasedLightingSampleQuality.FAST
+                        })
+                }
+            } catch (error: ResourceLoadingException) {
+                Log.w("LensStageAtmosphere", "Environment light unavailable for ${style.folder}", error)
+                null
+            }
+        }
+        if (LensStageStore.state.value.style == style) {
+            applyStudioFinish(style)
+            prepareSky(style)
+        }
+    }
+
+    private fun applyStudioFinish(style: Style) {
+        if (style == appliedDeckStyle) return
+        val mat = deckMaterials[style] ?: return
         deckTop.components.set(ModelComponent(deckTopMesh, mat))
         extendedGroundMesh?.let { extendedGround?.components?.set(ModelComponent(it, mat)) }
         appliedDeckStyle = style
+        finder?.invalidate()
     }
 
     private fun prepareSky(style: Style) {
         val mat = skyMaterial ?: return
         if (appliedSkyStyle != style) {
-            val tex = skyTextures.getOrPut(style) {
-                runCatching { own(TextureResource.load("sky/${style.folder}.jpg", LoadType.FROM_ASSETS)) }
-                    .getOrElse {
-                        Log.w("LensStageAtmosphere", "Panorama unavailable for ${style.folder}", it)
-                        texture(StudioTextures.sky(style), StudioTextures.SKY_WIDTH, StudioTextures.SKY_HEIGHT,
-                            "${style.folder}_sky_fallback")
-                    }
-            }
-            val sampler = MaterialTextureSampler().apply {
-                sWrapMode = SamplerWrapMode.REPEAT
-                tWrapMode = SamplerWrapMode.CLAMP_TO_EDGE
-            }
+            val tex = skyTextures[style] ?: return
+            if (style !in environmentMaps) return
+            val sampler = trilinearSampler(SamplerWrapMode.REPEAT)
             mat.setBaseColorTextureParameter(MaterialTextureParameter(tex, sampler))
             applyAtmosphere(style)
             appliedSkyStyle = style
+            finder?.invalidate()
         }
     }
 
@@ -1242,7 +1280,7 @@ internal class FilmSetRenderer(
                 pixels.fill(argb, row * w, (row + 1) * w)
             }
             bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-            own(TextureResource.create(bmp)).also { beamTexture = it }
+            own(TextureResource.create(bmp, mipmappedTexture("lensstage_table_beam"))).also { beamTexture = it }
         } finally {
             bmp.recycle()
         }
@@ -1279,7 +1317,7 @@ internal class FilmSetRenderer(
             setDepthWrite(false)
             setCullingMode(if (studio) MaterialCullingMode.BACK else MaterialCullingMode.NONE)
             setApplyToneMapping(false)
-            setBaseColorTextureParameter(MaterialTextureParameter(beamTex))
+            setBaseColorTextureParameter(MaterialTextureParameter(beamTex, trilinearSampler()))
         }.also { it.toGlobal() }
         val beamRoot = if (studio) Entity().also { stageBeams.addChild(it) } else guideRoot
         val beam = Entity()

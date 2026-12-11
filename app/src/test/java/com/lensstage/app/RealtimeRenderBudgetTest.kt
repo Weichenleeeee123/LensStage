@@ -2,20 +2,67 @@ package com.lensstage.app
 
 import com.lensstage.app.domain.Asset
 import com.lensstage.app.domain.Camera
+import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.V3
 import com.lensstage.app.domain.stock
 import com.lensstage.app.render.SKY_MERIDIANS
 import com.lensstage.app.render.SKY_RINGS
 import com.lensstage.app.render.ViewfinderCaptureCadence
+import com.lensstage.app.render.StudioFloorCache
+import com.lensstage.app.render.StudioTextures
+import com.lensstage.app.render.mipmappedTexture
 import com.lensstage.app.render.realtimeShadowLights
 import com.lensstage.app.render.skyIsOpaque
+import com.lensstage.app.render.trilinearSampler
 import com.lensstage.app.render.viewfinderAntiAliasing
 import com.lensstage.app.render.viewfinderPoseChanged
 import com.pico.spatial.core.ecs.AntiAliasingMode
+import com.pico.spatial.core.ecs.resource.SamplerMagFilter
+import com.pico.spatial.core.ecs.resource.SamplerMinFilter
+import com.pico.spatial.core.ecs.resource.SamplerWrapMode
+import com.pico.spatial.core.ecs.resource.TextureColorSpace
+import com.pico.spatial.core.ecs.resource.TextureMipmapMode
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class RealtimeRenderBudgetTest {
+    @Test fun floorPixelsAreGeneratedOnAWorkerAndSharedByBothRenderers() = runBlocking {
+        val caller = Thread.currentThread()
+        val workers = ConcurrentHashMap<Style, Thread>()
+        val cache = StudioFloorCache { style ->
+            check(workers.putIfAbsent(style, Thread.currentThread()) == null)
+            StudioTextures.floor(style)
+        }
+        cache.prewarm(Style.RAIN)
+        for (style in Style.entries) {
+            val tabletop = cache.floor(style)
+            val studio = cache.floor(style)
+            assertSame(tabletop, studio)
+            assertSame(tabletop.await(), studio.await())
+            assertNotSame(caller, workers[style])
+            assertEquals(512 * 512, tabletop.await().color.size)
+        }
+    }
+
+    @Test fun proceduralSurfacesUseMipmapsWithLinearMagnificationAndTrilinearMinification() {
+        val albedo = mipmappedTexture("albedo")
+        val roughness = mipmappedTexture("roughness", linear = true)
+        assertEquals(TextureMipmapMode.GENERATE_ALL, albedo.mipmapMode)
+        assertEquals(TextureMipmapMode.GENERATE_ALL, roughness.mipmapMode)
+        assertEquals(TextureColorSpace.SRGB, albedo.colorSpace)
+        assertEquals(TextureColorSpace.RAW, roughness.colorSpace)
+        val panorama = trilinearSampler(SamplerWrapMode.REPEAT)
+        val floor = trilinearSampler(SamplerWrapMode.REPEAT, SamplerWrapMode.REPEAT)
+        for (sampler in listOf(panorama, floor)) {
+            assertEquals(SamplerMinFilter.LINEAR_MIPMAP_LINEAR, sampler.minFilter)
+            assertEquals(SamplerMagFilter.LINEAR, sampler.magFilter)
+            assertEquals(SamplerWrapMode.REPEAT, sampler.sWrapMode)
+        }
+        assertEquals(SamplerWrapMode.CLAMP_TO_EDGE, panorama.tWrapMode)
+        assertEquals(SamplerWrapMode.REPEAT, floor.tWrapMode)
+    }
     @Test fun onlyTheTwoBrightestActiveSpotsAreGrantedShadows() {
         val lights = listOf(5000f, 2000f, 5000f, 0f, 9500f).mapIndexed { id, brightness ->
             val prop = stock(id, Asset.SOFT, V3())

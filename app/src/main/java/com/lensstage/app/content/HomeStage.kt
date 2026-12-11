@@ -20,6 +20,7 @@ import com.lensstage.app.domain.FramingMode
 import com.lensstage.app.domain.GestureDeltaFilter
 import com.lensstage.app.domain.PropGestureTarget
 import com.lensstage.app.domain.StageDragInput
+import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.StageTravelClock
 import com.lensstage.app.domain.STAGE_TRAVEL_NANOS
 import com.lensstage.app.domain.TABLE_DRAG_RESPONSE
@@ -29,6 +30,7 @@ import com.lensstage.app.domain.gestureYawDelta
 import com.lensstage.app.domain.mrTableCameraPosition
 import com.lensstage.app.ui.HapticStep
 import com.lensstage.app.render.FilmSetRenderer
+import com.lensstage.app.render.studioFloorCache
 import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.platform.FramingTracking
 import com.lensstage.app.platform.FramingPose
@@ -45,6 +47,7 @@ import com.lensstage.app.ui.StudioBar
 import com.lensstage.app.ui.StudioShotReveal
 import com.lensstage.app.ui.glassPanel
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.resource.ResourceLoadingException
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.core.math.EulerAngles
@@ -63,6 +66,8 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -113,6 +118,18 @@ fun HomeStage(studio: Boolean) {
     var returning by remember { mutableStateOf(false) }
     var studioReady by remember { mutableStateOf(false) }
     val tracking = remember { FramingTracking() }
+    suspend fun prepareStyle(scene: FilmSetRenderer, style: Style) {
+        try {
+            scene.prepareStyle(style)
+        } catch (error: ResourceLoadingException) {
+            Log.w("LensStageAtmosphere", "Could not prepare ${style.folder} textures", error)
+        }
+    }
+    LaunchedEffect(renderer) {
+        val scene = renderer ?: return@LaunchedEffect
+        if (!studio) studioFloorCache.prewarm(store.state.value.style)
+        store.state.map { it.style }.distinctUntilChanged().collect { prepareStyle(scene, it) }
+    }
     DisposableEffect(studio, studioReady) {
         val controller = if (studio && studioReady) tracking.startControllerInput() else null
         onDispose { controller?.close() }
@@ -259,6 +276,7 @@ fun HomeStage(studio: Boolean) {
             scene.showTravelFrame(store.state.value, 1f)
         } else {
             store.stage(true)
+            prepareStyle(scene, store.state.value.style)
             StudioAudio.warmup(context)
             // Commit the matched miniature before minimizing the MR window.
             withFrameNanos { }
