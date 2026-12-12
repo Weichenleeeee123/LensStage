@@ -7,7 +7,7 @@ LensStage 的核心约束是保留导演从空台生成任意可表达造型的�
 - 首次生成用严格语法。圆柱使用 `cylinder(r,h)` 或 `cylinder(r,r,h,segs)`，旧草稿的三参形式仍按上下半径和高度解释。
 - 除基础几何、旋转体和自由轮廓外，支持 `along`、`beam`、`panel` 以及有步数上限的数组迭代、只读索引和局部材质。旧场景和新场景共用几何引擎。
 - 在线生成失败、物件放不下或局部修改无效时保留当前片场。可重试单件道具，成功修改后可撤销。碰撞检查使用部件包围盒，对凹形和旋转件可能偏保守。
-- 视觉评审仅在开发评测工具中按需开启。头显不自动上传白模做评审，也不自动采纳修复。
+- 头显可选中自建模型，主动点击「联网复核白模」。仅在配置官方直连 DeepSeek LLM Key 时可用，将发送全场白模拼图，可能计费。建议需要手动载入和确认。开发评测的 `--vision` 与 `--correct` 单独控制。
 
 ## 本地复测
 
@@ -28,6 +28,14 @@ python -B tools/mesh_report.py "$run/pilot" --out "$run/report.html"
 ```
 
 完整题库使用 `--cases all`，重复次数使用 `--repeat 1` 到 `--repeat 3`。默认单并发。服务拒绝时停止派发新案例，已在执行的案例可能仍会收到响应。模型调用保存分阶段耗时、返回正文、编译错误和服务返回的 token 用量。输出包含生成代码和本机类路径，分发时使用独立 HTML 即可。
+
+另有[导演口语题库](../tools/director_cases.json)，覆盖空间关系、完整片场、复杂单体、重复件、意图歧义和局部改模。要复测这一组，使用下面的命令。第一条会真实计费，后两条仅处理本地数据。整景有多件自建模型时，每个独立造型各自请求生成与修复，同形副本共用代码。报告默认打开第一个传入的目录。
+
+```powershell
+python -B tools/mesh_bench.py --suite director --classpath "$run/cp.txt" --out "$run/live" --live --cases all --vision
+python -B tools/mesh_bench.py --suite director --classpath "$run/cp.txt" --out "$run/replay-director" --replay "$run/live" --cases all
+python -B tools/mesh_report.py "$run/live" --replay "$run/replay-director" --out "$run/director.html"
+```
 
 下面的离线回放不发起网络请求。只使用已有规划、建模、导演修改回复。若新版提前通过，就停止使用后续修复；若旧记录中不存在新版请求的下一阶段，则标为回放分歧。回放不重跑视觉打分或视觉修复。
 
