@@ -19,6 +19,9 @@ object Shutter {
         engine(ctx).png(state)
         Unit
     }
+    internal suspend fun previewReview(ctx: Context, state: SetState) = withContext(worker) {
+        engine(ctx).reviewSheet(state)
+    }
     suspend fun shoot(ctx: Context,state: SetState,pressed: Long): Guide = withContext(worker) {
         val bytes = engine(ctx).png(state)
         val elapsed = (SystemClock.elapsedRealtimeNanos()-pressed)/1e6
