@@ -124,6 +124,8 @@ $currentCode
     private fun appendRepair(messages: JSONArray, code: String, error: CodeCadException) {
         val detail = error.message.orEmpty()
         val guidance = when {
+            "截断" in detail || "EOF" in detail -> "已有代码过长。请从头写紧凑版本，保留关键轮廓和装配约束，控制在 90 行内；用 mirror/along/for 替代重复件，避免逐行列点。不要接着残缺语句续写。"
+            "loft" in detail -> "每圈用相同顺序和点数，固定一个共同的坐标轴。例：沿 Z 轴时第一圈所有 z=0，第二圈所有 z=1。无法保证平行则以 extrude 逐面折叠拼接，勿重发原来的截面。"
             "悬空" in detail -> "对照出错部件的 X/Z 和支撑面范围，检查阵列两端是否落在底座内。居中阵列用 along 或 (i-(n-1)/2)*间距。检查底部 Y 能否碰到支撑面。"
             "超出" in detail || "上限" in detail -> "保持数量和主轮廓，优先减少圆周分段和重复装饰。"
             else -> "按语法逐项核对参数数量及变换的嵌套顺序。"
@@ -144,13 +146,15 @@ $currentCode
         budget: MeshBudget = MeshBudget()
     ): CodeCadResult {
         for (attempt in 0..repairs) {
-            val code = stripCodeFence(withTimeout(40_000L) {
+            val choice = withTimeout(40_000L) {
                 val body = JSONObject().put("model", config.vision).put("messages", messages).put("max_tokens", 4096)
                 if (config.base.startsWith("https://api.deepseek.com")) body.put("temperature", .25)
                 val reply = transport.post(config, "chat/completions", body)
-                reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
-            })
+                reply.getJSONArray("choices").getJSONObject(0)
+            }
+            val code = stripCodeFence(choice.getJSONObject("message").getString("content"))
             try {
+                if (choice.optString("finish_reason") == "length") throw CodeCadException("模型输出被截断")
                 val (model, report) = CodeCadEngine.compileGeneratedToModel(title, code, budget)
                 return CodeCadResult(model, report, if (attempt == 0) source else repairedSource)
             } catch (error: CodeCadException) {
@@ -196,7 +200,7 @@ for (i in 0..<4) {
   translate(r*cos(a),h,r*sin(a)) { sphere(0.04,12) }
 }
 上面是完整语法示范。所有几何实体都是叶子节点。使用前置独立 material 命令；变换块内直接写实体。避免定义函数、三元表达式、裸大括号和对象方法。sin/cos 使用弧度。每个 for 中显式给坐标，循环本身不会逐层抬升。避免无关的装饰。
-先用 let 定义尺寸、跨距、层高、挂点等布局参数，再用变量和表达式布局，禁止手算并散布魔法数字。
+先用 let 定义尺寸、跨距、层高、挂点等布局参数，再用变量和表达式布局，禁止手算并散布魔法数字。控制在 90 行内，连续曲面用 lathe 或 loft，不要堆砌薄片。点列用 let pts=[] 再在循环内 pts=append(pts,[x,y,z])。
 从导演要求或参考图提取决定身份的轮廓、非对称特征与镂空。远景先保证剪影和主次比例，中景用前后错层、开口和厚度，近景再加可信接缝与有限重复件。不要自行添加建筑、底座、配景或无关装饰。
 白模仍要有主面、暗部结构、亮部焦点的明度分组，靠几何起伏和材质共同区分。发光只用于真实光源。避免共面重叠、薄如纸的承重件及脱离主体的细节。
 竖向叠层用 stack { ... } 自底向上装配。每条直接子语句是一层，同层多件用 for/radial 或 translate(0,0,0) { ... } 分组。非叠层结构按共享轴心或挂点定位，接合面略微咬入。
@@ -211,7 +215,7 @@ torus 默认在水平 XZ 平面，法线朝 Y。竖直正面环用 rotate(90,0,0
 装配时复用锚点，如 let hub=[0,2,0]，let pin=offset(hub,1,0,0)。at(pin) { ... } 将整组原点移到 pin；at(pin,pivot=[0,.5,0],rotation=[0,0,30]) 让子组绕自身 pivot 旋转后将该点对齐 pin，支持嵌套。hang(pin,.3) { box(.4,.2,.3) } 从 pin 加长 .3 的竖直吊索，自动对齐子组顶部，保持竖直，不继承父组旋转。
 对竖直轮架：明确轮心 hub、半径 R。轮圈用 at(hub,rotation=[90,0,0]) { torus(R,.065,36) }，轮轴也绕 X 转 90 度。支撑杆 beam 从地面连到同一个 hub。令 a=2*PI*i/n，定义 pin=offset(hub,R*cos(a),R*sin(a),0)，同一 pin 既是轮辐终点也是挂点，吊件用 hang(pin,落差) { ... }。轮心高度必须大于半径+落差+吊件高度。不要再用 stack 排列这些共轴构件。
 path(count,points,closed=false,follow=false) { ... } 在三维折线上按弧长等距装配，可用 idx；points 与 tube 共用，2..256 点。开放含两端，闭合不重复首位；count 为 2..64 整数，闭合至少 3。follow=true 时局部 +Z 顺切线，否则维持朝向。
-异形实体用 loft([截面1,截面2,...]) 放样封口。2..32 圈平行截面单向推进，每圈 3..64 个三维点，顶点数、起点和绕序对应，不重复首点。如 loft([[[-1,0,0],[1,0,0],[0,1,0]],[[-.6,0,2],[.6,0,2],[0,.7,2]]])。
+异形实体用 loft([截面1,截面2,...]) 放样封口。2..32 圈平行截面单向推进，每圈 3..64 个三维点，顶点数、起点和绕序对应，不重复首点。沿 Z 推进时同一圈所有 z 必须相等，下一圈 z 严格增大，禁止共用顶点。沿 Y 同理。如 loft([[[-1,0,0],[1,0,0],[0,1,0]],[[-.6,0,2],[.6,0,2],[0,.7,2]]])。
 材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
 支持 for (i in 0..<n) { ... }、if/else、只读数组索引 heights[i]（从 0 开始）和 sin/cos/abs/sqrt/min/max/rad/PI。居中排列优先 along(n,[-span/2,0,0],[span/2,0,0])，其中 span 是首尾中心间距，须从底座宽度扣除单件宽度和两端留边。脚本编译后检查是否有悬空碎片。
 只使用上述语法。示意挂接计算：中心位于 y=0、高 h 的部件上沿为 h/2，厚 t 的上接件中心应在 h/2+t/2-咬合量。

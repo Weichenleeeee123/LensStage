@@ -99,7 +99,8 @@ def exchange(proc, command, folder, log, key, replay, stop):
         print(folder.name, stage, rec["seconds"], reply.get("error", reply.get("finish")), flush=True)
         if replay is None and stop.is_set() and reply.get("error"):
             raise RuntimeError(reply["error"])
-        command = reply if "error" in reply else {"choices": [{"message": {"content": reply["content"]}}]}
+        command = reply if "error" in reply else {"choices": [{"finish_reason": reply.get("finish"),
+                                                               "message": {"content": reply["content"]}}]}
 
 
 def review_with_guard(scene, dest, args, stop, candidate):

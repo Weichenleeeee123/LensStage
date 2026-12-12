@@ -10,6 +10,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorPipelineTest {
+    @Test fun truncatedButParsableReplyNeedsFreshCompleteCode(): Unit = runBlocking {
+        var calls = 0
+        val transport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
+                calls++
+                if (calls == 2) assertTrue(body.getJSONArray("messages").toString().contains("截断"))
+                val code = if (calls == 1) "box(1,1,1)" else "box(2,1,1)"
+                return JSONObject().put("choices",JSONArray().put(JSONObject()
+                    .put("finish_reason",if (calls == 1) "length" else "stop")
+                    .put("message",JSONObject().put("content",code))))
+            }
+        }
+        val result = CodeCadClient(transport).generate(AiSettings(key="fixture"),"长方箱",requireGenerated=true)
+        assertEquals(2,calls)
+        assertEquals(1f,result.report.emissionBounds.single().max.x,.001f)
+    }
+
     @Test fun identicalThinCopiesSurviveMinimumDisplaySizeButDifferentShapesFail() {
         val pair = """{"nodes":[{"id":"a","kind":"mesh","size":[0.02,0.01,0.24]},
             {"id":"b","copyOf":"a","size":[0.02,0.01,0.24]}]}"""
