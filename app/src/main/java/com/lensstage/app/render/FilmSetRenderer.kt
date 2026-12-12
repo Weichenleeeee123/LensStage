@@ -1022,6 +1022,9 @@ internal class FilmSetRenderer(
         if (lastScale != scale && previous?.props === state.props) refreshLightScale(state, scale)
         syncConstruction(state, scale)
         applySceneAdjustment(state, scale)
+        if (old == null || old.props !== state.props || old.adjustment !== state.adjustment ||
+            old.fullSet != state.fullSet || old.construction?.generation != state.construction?.generation
+        ) syncActorContacts(state)
         if (previous?.selected != state.selected || previous?.props !== state.props) {
             syncSelectionGuide(state)
         }
@@ -1396,6 +1399,49 @@ internal class FilmSetRenderer(
         if (guide.beamMat.valid) guide.beamMat.close()
     }
 
+    private val contactSurfaces = mutableMapOf<Int, List<ContactSurface>>()
+    private class SoleShadow(val sole: V3, val entity: Entity, var contact: FootContact? = null)
+    private val soleShadows = mutableMapOf<Int, List<SoleShadow>>()
+    private val contactMesh by lazy { own(MeshResource.createPlane(1f, 1f)) }
+    private val contactMaterial by lazy {
+        val size = 64
+        val pixels = IntArray(size * size) { i ->
+            val x = (i % size + .5f) * 2f / size - 1f
+            val y = (i / size + .5f) * 2f / size - 1f
+            val falloff = (1f - x * x - y * y).coerceAtLeast(0f)
+            (142f * falloff * falloff * falloff * falloff).toInt() shl 24
+        }
+        val map = texture(pixels, size, size, "lensstage_sole_shadow")
+        own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+            setDepthWrite(false)
+            setApplyToneMapping(false)
+            setBaseColor(Color4.WHITE)
+            setBaseColorTextureParameter(MaterialTextureParameter(map, trilinearSampler()))
+        }
+    }
+
+    private fun syncActorContacts(state: SetState) {
+        val moving = state.adjustment?.before.orEmpty()
+        val movingFloor = moving.keys.any { it in contactSurfaces }
+        for (actor in state.props) {
+            val shadows = soleShadows[actor.id] ?: continue
+            for (shadow in shadows) {
+                // During a scene edit, transforms interpolate independently of the target props.
+                val contact = if (movingFloor || actor.id in moving) null else {
+                    footContact(actor, shadow.sole, state.props, contactSurfaces, state.miniatureDeck)
+                        ?.takeIf { state.construction == null || actor.position.y == 0f && it.lift * actor.scale <= .0051f }
+                }
+                if (contact == shadow.contact) continue
+                shadow.contact = contact
+                shadow.entity.enabled = contact != null
+                if (contact != null) {
+                    shadow.entity.pose.setPosition(shadow.sole.copy(y = contact.lift).vector())
+                    shadow.entity.pose.setScaleVector(Vector3(contact.radius * 2f))
+                }
+            }
+        }
+    }
+
     private fun instantiate(prop: Prop): Entity {
         propModels[prop.id] = prop.model
         val node = Entity()
@@ -1415,6 +1461,17 @@ internal class FilmSetRenderer(
             growingRoot.addChild(model)
             val pivot = propBounds(Prop(prop.id, prop.model, V3())).min.y
             buildNodes[prop.id] = listOf(BuildNode(growingRoot, pivot, 0))
+            // Siblings of the GLB inherit construction and motion but skip prepare() and hit tests.
+            actorSoles[prop.actorAsset]?.let { soles ->
+                soleShadows[prop.id] = soles.map { sole ->
+                    val shadow = Entity()
+                    growingRoot.addChild(shadow)
+                    shadow.enabled = false
+                    shadow.pose.setEulerAngles(EulerAngles(-90f, 0f, 0f))
+                    shadow.components.set(ModelComponent(contactMesh, contactMaterial))
+                    SoleShadow(sole, shadow)
+                }
+            }
         }
         fun prepare(entity: Entity) {
             entity.components.get<ModelComponent>()?.let { component ->
@@ -1455,6 +1512,7 @@ internal class FilmSetRenderer(
     }
 
     private fun codeMeshEntity(propId: Int, spec: Model.CodeMesh): Entity {
+        contactSurfaces[propId] = spec.contactSurfaces()
         val rootNode = Entity()
         val allocated = propMeshes.getOrPut(propId) { mutableListOf() }
         val pieces = mutableListOf<BuildNode>()
@@ -1503,6 +1561,8 @@ internal class FilmSetRenderer(
     }
 
     private fun releasePropMeshes(propId: Int) {
+        soleShadows.remove(propId)
+        contactSurfaces.remove(propId)
         buildNodes.remove(propId)
         propMeshes.remove(propId)?.forEach { if (it.valid) it.close() }
     }
@@ -1586,6 +1646,8 @@ internal class FilmSetRenderer(
         propMeshes.values.flatten().forEach { if (it.valid) it.close() }
         propMeshes.clear()
         buildNodes.clear()
+        soleShadows.clear()
+        contactSurfaces.clear()
         propModels.clear()
         lampGuides.values.forEach { guide ->
             if (guide.discMat.valid) guide.discMat.close()
