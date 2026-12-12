@@ -135,6 +135,8 @@ internal fun Control(
 
 @Composable
 internal fun DropIn(enabled: Boolean = true) {
+    val preview by LensStageStore.tablePreview.collectAsState()
+    val showingPreview = preview?.appliesTo(LensStageStore.state.value) == true
     val nav = LocalSpatialNavigator.current
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf(false) }
@@ -142,7 +144,7 @@ internal fun DropIn(enabled: Boolean = true) {
     Control(
         text = if (error && enabled) "重试进片场" else "进片场",
         chosen = enabled,
-        enabled = enabled && !opening,
+        enabled = enabled && !opening && !showingPreview,
         fontSize = 17.sp,
         horizontalPadding = 16.dp,
         minHeight = 46.dp,

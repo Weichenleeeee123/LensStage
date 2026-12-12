@@ -290,6 +290,12 @@ object LensStageStore {
         SetState(onlineReady = initialConfig.llmReady || initialConfig.mediaReady)
     )
     val state = mutable.asStateFlow()
+    private val preview = MutableStateFlow<TablePreview?>(null)
+    internal val tablePreview = preview.asStateFlow()
+    internal fun showPreview(frame: TablePreview) {
+        if (frame.appliesTo(state.value)) preview.value = frame
+    }
+    internal fun hidePreview(frame: TablePreview) { preview.compareAndSet(frame, null) }
     internal val storyboardReveals = StoryboardReveals()
     // Transient and independent of SetState so ECS sampling never invalidates Compose.
     var tableAnchor: TableAnchor? = null
@@ -705,33 +711,33 @@ object LensStageStore {
         return true
     }
 
-    fun applyBlueprint(props: List<Prop>, script: String, style: Style? = null, setup: CameraSetup? = null) = sceneChange { s ->
-        val start = s.nextPropId()
+    fun applyBlueprint(props: List<Prop>, script: String, style: Style? = null, setup: CameraSetup? = null,
+                       animate: Boolean = true) = sceneChange { s ->
         val base = if (s.hasScene && s.board.isNotEmpty()) {
             s.copy(board = emptyList(), archivedShots = (s.board + s.archivedShots).distinctBy(Still::id),
                 currentProjectId = null, draftBoardId = null, shotArrivals = emptyMap(), recalledShotId = null,
                 boardSlotOffset = (s.board + s.archivedShots).maxOfOrNull { it.number })
         } else s
-        val next = props.mapIndexed { i,p -> p.copy(id=start+i) }
+        val next = s.numberBlueprint(props)
         val camera = setup ?: CameraPreset.WIDE.setup(next)
         base.copy(props = next, selected = (next.firstOrNull { it.buildRole == BuildRole.HERO } ?: next.firstOrNull())?.id ?: NO_SELECTION,
             script = script, style = style ?: s.style, fullSet = true,
             camera = camera.camera, focal = camera.focal, shot = null, adjustment = null, activeMotionPlayback = null,
             pendingStartKeyframe = null, anchorShotId = null, anchorManuallyCleared = false, sceneRevision = s.sceneRevision + 1)
             .let { updated ->
-                if (next.isEmpty()) updated.copy(construction = null)
+                if (next.isEmpty() || !animate) updated.copy(construction = null)
                 else updated.startConstruction(next.mapTo(mutableSetOf()) { it.id }, fullSet = true)
             }
     }
 
-    internal fun replaceSceneIfUnchanged(expected: SetState, props: List<Prop>, script: String, style: Style, setup: CameraSetup?): Boolean =
+    internal fun replaceSceneIfUnchanged(expected: SetState, props: List<Prop>, script: String, style: Style,
+                                         setup: CameraSetup?, displayed: TablePreview? = null): Boolean =
         synchronized(historyLock) {
             val current = state.value
-            if (current.sceneRevision != expected.sceneRevision || current.props !== expected.props || current.style != expected.style ||
-                current.script != expected.script || current.castImagePath != expected.castImagePath ||
-                current.customStylePrompt != expected.customStylePrompt || current.camera != expected.camera ||
-                current.focal != expected.focal || current.space != expected.space || current.recording) return@synchronized false
-            applyBlueprint(props, script, style, setup)
+            if (!current.canReplace(expected)) return@synchronized false
+            val alreadyShown = displayed != null && preview.value === displayed && displayed.finished &&
+                displayed.baseline === expected && displayed.plan.props == props
+            applyBlueprint(props, script, style, setup, animate = !alreadyShown)
             true
         }
 

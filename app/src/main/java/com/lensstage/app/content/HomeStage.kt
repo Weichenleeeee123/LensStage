@@ -67,8 +67,6 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -83,6 +81,10 @@ private const val STUDIO_BAR_DEPTH = -1.40f
 fun HomeStage(studio: Boolean) {
     val store = LensStageStore
     val state by store.state.collectAsState()
+    val candidate by store.tablePreview.collectAsState()
+    val preview = candidate?.takeIf { !studio && it.appliesTo(state) }
+    val displayed = preview?.scene ?: state
+    val displayedStyle by rememberUpdatedState(displayed.style)
     val navigator = LocalSpatialNavigator.current
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -132,7 +134,7 @@ fun HomeStage(studio: Boolean) {
     LaunchedEffect(renderer) {
         val scene = renderer ?: return@LaunchedEffect
         if (!studio) studioFloorCache.prewarm(store.state.value.style)
-        store.state.map { it.style }.distinctUntilChanged().collect { prepareStyle(scene, it) }
+        snapshotFlow { displayedStyle }.collect { prepareStyle(scene, it) }
     }
     DisposableEffect(studio, studioReady) {
         val controller = if (studio && studioReady) tracking.startControllerInput() else null
@@ -182,7 +184,7 @@ fun HomeStage(studio: Boolean) {
             mode == FramingMode.HANDHELD && optics != null
         }
     }
-    val captureMrPip = !studio && state.captureMrPip
+    val captureMrPip = !studio && displayed.captureMrPip
     LaunchedEffect(renderer, captureMrPip) {
         val scene = renderer ?: return@LaunchedEffect
         if (!captureMrPip) return@LaunchedEffect
@@ -192,9 +194,25 @@ fun HomeStage(studio: Boolean) {
         }
     }
     var cueGeneration by remember { mutableStateOf<Int?>(null) }
-    val ownsBuild = (state.space == Space.STUDIO) == studio
-    LaunchedEffect(renderer, state.construction?.generation, ownsBuild) {
+    val ownsBuild = preview == null && (state.space == Space.STUDIO) == studio
+    LaunchedEffect(renderer, preview, state.construction?.generation, ownsBuild) {
         val scene = renderer ?: return@LaunchedEffect
+        if (preview != null) {
+            val frame = preview.scene
+            val animation = frame.construction
+            scene.sync(frame)
+            if (animation != null) {
+                val start = withFrameNanos { it }
+                while (isActive) {
+                    val elapsed = (withFrameNanos { it } - start) * 1e-9f
+                    if (store.tablePreview.value !== preview || !preview.appliesTo(store.state.value)) return@LaunchedEffect
+                    scene.advanceConstruction(frame, elapsed)
+                    if (elapsed >= animation.duration) break
+                }
+            }
+            preview.finishGrowth()
+            return@LaunchedEffect
+        }
         val current = store.state.value
         val build = current.construction
         if (build == null) {
@@ -351,7 +369,7 @@ fun HomeStage(studio: Boolean) {
             previous = frame
         }
     }
-    val canManipulate = !studio || studioReady && state.framingMode != FramingMode.HANDHELD
+    val canManipulate = preview == null && (!studio || studioReady && state.framingMode != FramingMode.HANDHELD)
     val hitProps = TargetEntity.any { it.getName().startsWith("prop-") }
     val hitCameraOrProps = TargetEntity.any {
         val name = it.getName()
@@ -647,8 +665,8 @@ fun HomeStage(studio: Boolean) {
         if (studio) Log.i("LensStageTravel", "stageInitMs=${(System.nanoTime() - initStart) / 1e6f}")
         renderer = scene
     }, update = { _, _ ->
-        renderer?.sync(state)
-        renderer?.showHud(studioHud && !showReveal, state)
+        renderer?.sync(displayed)
+        renderer?.showHud(studioHud && !showReveal, displayed)
         osdEntity?.enabled = studioHud && !showReveal && state.viewfinderVisible && state.recording
         storyboardEntity?.enabled = showReveal
     })
