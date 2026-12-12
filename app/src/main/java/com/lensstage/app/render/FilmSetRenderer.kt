@@ -773,6 +773,35 @@ internal class FilmSetRenderer(
             atmosphere.addChild(it)
             it.components.set(ModelComponent(groundPlane(60f, .013f, tile = false), material))
         }
+        // Keep the horizon neutral so a director's mesh can represent any location.
+        // Reuse the ground haze's radial falloff vertically, fading into the existing sky.
+        Entity().also {
+            atmosphere.addChild(it)
+            it.components.set(ModelComponent(horizonVeil(), material))
+        }
+    }
+
+    private fun horizonVeil(): MeshResource {
+        val radius = 34f
+        val points = ArrayList<Vector3>()
+        val uv = ArrayList<Vector2>()
+        val indices = ArrayList<Int>()
+        for (column in 0 until SKY_MERIDIANS) {
+            val angle = 2 * kotlin.math.PI * column / SKY_MERIDIANS
+            val x = radius * kotlin.math.sin(angle).toFloat()
+            val z = -radius * kotlin.math.cos(angle).toFloat()
+            val i = 2 * column
+            val next = (i + 2) % (2 * SKY_MERIDIANS)
+            points += Vector3(x, -.1f, z)
+            points += Vector3(x, 8f, z)
+            uv += Vector2(.82f, .5f)
+            uv += Vector2(.55f, .5f)
+            indices.addAll(listOf(i, next, i + 1, next, next + 1, i + 1))
+        }
+        return own(MeshResource.createWithMeshModel(
+            MeshModel(points, indices, uv0 = uv),
+            BoundingBox(Vector3(0f, 4f, 0f), Vector3(radius, 4.2f, radius)), "lensstage_horizon_veil"
+        ))
     }
 
     private fun applyAtmosphere(style: Style) {

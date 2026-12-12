@@ -12,7 +12,7 @@ internal class PlasterRelief(mesh: Model.CodeMesh, role: BuildRole) {
     private val foot: Float
     private val inverseHeight: Float
     private val value = when (role) {
-        BuildRole.SHELL -> .60f
+        BuildRole.SHELL -> .74f
         BuildRole.HERO -> 1f
         BuildRole.DRESSING -> .88f
     }
