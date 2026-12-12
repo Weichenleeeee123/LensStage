@@ -43,7 +43,6 @@ import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.VoiceStatus
 import com.lensstage.app.domain.VoiceUiState
 import com.lensstage.app.domain.resolveSceneCommand
-import com.lensstage.app.domain.sceneHero
 import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.state.LensStageStore
 import com.pico.spatial.ui.design.Text
@@ -162,7 +161,7 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                 is SceneIntent.Patch -> {
                     val patch = approved.value
                     val refinement = patch.refineHero?.let { request ->
-                        val hero = sceneHero(baseline.props)
+                        val hero = patch.refinementTarget(baseline.props)
                         val mesh = hero?.model as? Model.CodeMesh
                         if (hero == null || mesh == null) {
                             report("当前片场缺少可改模主体，已保留片场", error = true)

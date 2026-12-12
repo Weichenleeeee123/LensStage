@@ -726,7 +726,7 @@ private suspend fun directStudioVoice(instruction: String, baseline: SetState): 
     if (baseline.hasScene && baseline.props.none { it.lamp == null && it.id !in patch.removals } &&
         patch.additions.none { it.lamp == null }) return "请至少保留一件布景"
     val refinement = patch.refineHero?.let { request ->
-        val hero = sceneHero(baseline.props)
+        val hero = patch.refinementTarget(baseline.props)
         val mesh = hero?.model as? Model.CodeMesh ?: return "当前片场缺少可改模主体"
         val result = CodeCadClient().refine(config, mesh.title, mesh.code, request)
         if (result.model == mesh) return result.unchangedNotice()

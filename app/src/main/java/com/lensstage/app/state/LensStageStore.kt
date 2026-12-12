@@ -745,7 +745,7 @@ object LensStageStore {
         commitSceneChange(null) { current ->
             val revision = refined?.takeIf { (id, model) -> current.props.any { it.id == id && it.model != model } }
             if (patch.refineHero != null || refined != null) {
-                check(revision != null && revision.first == sceneHero(current.props)?.id && revision.first !in patch.removals) {
+                check(revision != null && revision.first == patch.refinementTarget(current.props)?.id && revision.first !in patch.removals) {
                     "主体未修改，已保留原片场，请重试"
                 }
             }
