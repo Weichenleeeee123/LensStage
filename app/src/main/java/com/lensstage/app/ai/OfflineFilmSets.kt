@@ -87,50 +87,105 @@ internal object OfflineFilmSets {
         Prop(0, CodeCadEngine.compileToModel(title, code).first, position, scale = scale)
 
     private const val COURTYARD = """
-let side = 4.70; let span = 9.1; let h = 2.2; let bays = 6; let d = 0.32
+let h = 2.36; let bays = 6; let bay = 1.50; let span = bays*bay
+// 折面瓦顶、出挑檐口和落地廊柱
 mirror("x") {
-  translate(side,0,-1.0) { rotate(0,90,0) {
-    stack {
-      material(.60,.62,.56)
-      wall(span,h,d,windowCols = bays)
-      material(.13,.22,.25)
-      gable_roof(span,.38,.96)
+  translate(4.75,0,-.32) {
+    material(.60,.62,.56)
+    translate(.42,h/2,-.31) { box(.48,h,span+.62) }
+    translate(-.06,.11,0) { box(1.53,.22,span+.07) }
+    material(.13,.22,.25)
+    translate(0,h,0) {
+      extrude([[-1.24,0],[1.24,0],[1.24,.085],[.66,.21],[0,.56],[-.66,.21],[-1.24,.085]],span+.46)
+      translate(0,.56,0) { box(.15,.16,span+.61) }
     }
-    let bay = span / bays
+    translate(-1.15,h-.052,0) { box(.13,.12,span+.40) }
+    translate(-.91,.067,0) { box(.23,.134,span+.03) }
     material(.40,.18,.10)
-    for (i in 0..<bays) {
-      let x = -span / 2 + (i + .5) * bay
-      for (j in -2..2) { translate(x + j * .14,h * .55,0) { box(.043,h * .42,.075) } }
-      translate(x,h * .55,0) { box(bay * .67,.05,.09) }
+    translate(-.62,h-.10,0) { box(.19,.22,span+.20) }
+    for (i in 0..bays) {
+      translate(-.62,0,(i-bays/2)*bay) {
+        translate(0,h/2,0) { cylinder(.087,.075,h-.32,10) }
+        translate(-.085,h-.20,0) { box(.68,.11,.16) }
+        translate(0,h-.29,0) { box(.31,.10,.33) }
+        material(.60,.62,.56)
+        translate(0,.30,0) { cylinder(.16,.125,.20,8) }
+      }
     }
-  } }
-}
-translate(0,0,-5.72) {
-  stack {
-    material(.48,.54,.51)
-    wall(9.6,2.5,.34,windowCols = 6,door = true)
-    material(.15,.24,.27)
-    gable_roof(9.6,.44,.89)
+    for (i in 0..<bays) {
+      translate(.12,0,(i+.5-bays/2)*bay) {
+        material(.13,.22,.25)
+        translate(.035,h*.54,0) { box(.078,h*.49,1.18) }
+        material(.40,.18,.10)
+        for (j in -2..2) {
+          translate(-.03,h*.54,j*.255) { box(.095,h*.48,.052) }
+        }
+        for (j in -1..1) {
+          translate(-.057,h*(.54+j*.22),0) { box(.127,.07,1.19) }
+        }
+        translate(-.11,h*.30,0) { box(.35,.094,1.27) }
+        if (i%2 == 1) {
+          translate(-.70,h-.15,0) { material(.98,.32,.11); lantern(.165,.42,.13) }
+          translate(-.70,h-.77,0) { cylinder(.031,.017,.15,8) }
+        }
+      }
+    }
   }
 }
-// Shallow reflecting basin, zig-zag stone crossing and parapet caps.
-material(.07,.20,.25)
-translate(.03,.028,1.55) { box(5.14,.056,3.7) }
-for (i in 0..9) {
-  let z = 3.62 - i * .48
-  let x = .62 * sin(i * .43) - .35
-  let rise = .17 + .19 * sin(PI * i / 9)
-  material(.48 + (i % 2) * .10,.52,.54)
-  translate(x,rise / 2,z) { box(1.00,rise,.56) }
+// 后院门楼与两侧花窗
+translate(0,0,-5.67) {
+  material(.60,.62,.56)
+  translate(0,h/2,0) { box(10.82,h,.54) }
+  material(.13,.22,.25)
+  translate(0,h,0) { rotate(0,90,0) {
+    extrude([[-.74,0],[.74,0],[.74,.09],[0,.51],[-.74,.09]],11.08)
+    translate(0,.51,0) { box(.14,.15,11.24) }
+  } }
+  translate(0,.12,.31) { box(9.2,.24,.26) }
+  translate(0,h*.46,.29) { box(1.80,h*.92,.15) }
+  mirror("x") {
+    for (i in 0..1) {
+      translate(1.85+i*1.51,h*.54,.31) {
+        material(.13,.22,.25); box(1.21,h*.51,.12)
+        material(.40,.18,.10)
+        for (j in -2..2) { translate(j*.25,0,.08) { box(.055,h*.52,.085) } }
+        for (j in -1..1) { translate(0,j*h*.24,.105) { box(1.28,.08,.15) } }
+      }
+    }
+    material(.40,.18,.10)
+    translate(.92,h/2,.44) { cylinder(.12,.10,h,10) }
+  }
+  material(.40,.18,.10)
+  translate(0,h-.14,.45) { box(2.54,.22,.35) }
 }
+// 折桥分缝压顶，桥下露出片场的湿地面
+for (i in 0..9) {
+  let z = 3.65-i*.47
+  let x = .51*sin(i*.43)-.21
+  let rise = .135+.14*sin(PI*i/9)
+  material(.13,.22,.25)
+  translate(x,(rise-.05)/2,z) { box(.95,rise-.05,.47) }
+  material(.60,.62,.56)
+  translate(x,rise-.036,z) { box(1.06,.072,.458) }
+}
+// 两岸低栏、六角石灯
 mirror("x") {
-  material(.25,.34,.34)
-  translate(2.67,.21,3.55) { cylinder(.65,.55,.42,8) }
-  material(.25,.43,.30)
-  translate(2.67,.47,3.55) { sphere(.47,16) }
-  material(.66,.30,.11,.88)
-  translate(4.50,2.04,2.8) { lantern(.14,.34,.15) }
-  translate(4.50,2.04,-3.5) { lantern(.14,.34,.15) }
+  material(.60,.62,.56)
+  translate(2.91,.085,2.03) { box(.54,.17,3.42) }
+  for (i in 0..2) {
+    translate(2.91,.30,.47+i*1.16) { box(.18,.32,.18) }
+  }
+  translate(2.91,.46,1.80) { box(.19,.108,2.99) }
+  translate(2.77,0,3.56) {
+    lathe([[.48,0],[.48,.13],[.38,.18],[.36,.24],[.20,.29],[.15,.51],[.32,.58],[.32,.65]],8)
+    material(.98,.32,.11,.68)
+    translate(0,.80,0) { cylinder(.19,.19,.30,6) }
+    material(.13,.22,.25)
+    radial(6,.225) { translate(0,.80,0) { box(.046,.34,.046) } }
+    translate(0,.95,0) {
+      lathe([[.42,0],[.42,.06],[.25,.10],[.10,.21],[.067,.24],[.081,.30],[.009,.38]],6)
+    }
+  }
 }
 """
 

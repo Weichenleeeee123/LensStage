@@ -216,8 +216,25 @@ translate(0,eave + 0.36,0) {
     lathe([[0.06,0],[0.10,0.10],[0.055,0.17],[0.003,0.24]],20)
   }
 }
-radial(n,radius * 0.92) {
-  translate(0,eave + join,0) { material(0.98,0.19,0.08); lantern(0.12,0.30,cordLen = 0.19) }
+material(0.55,0.60,0.61)
+translate(0,base-.039,0) { cylinder(1.49,1.49,.08,n) }
+translate(0,.045,0) { cylinder(1.52,1.52,.09,n) }
+material(0.29,0.15,0.09)
+radial(n,radius*.76) {
+  translate(.075,eave-.17,0) { box(.47,.09,.20) }
+  translate(0,eave-.25,0) { box(.22,.085,.37) }
+}
+// 檐口沿每一面曲线收边，灯笼错开柱头
+rotate(0,22.5,0) {
+  radial(n,1.34) {
+    material(0.12,0.24,0.28)
+    tube([[0,eave+.176,-.555],[0,eave+.044,-.277],[0,eave,0],[0,eave+.044,.277],[0,eave+.176,.555]],.038,8)
+    translate(-.21,eave,0) {
+      material(0.98,0.19,0.08); lantern(0.12,0.30,cordLen = 0.15)
+      material(0.82,0.63,0.25)
+      translate(0,-.505,0) { cylinder(.026,.011,.116,8) }
+    }
+  }
 }
 """
 
