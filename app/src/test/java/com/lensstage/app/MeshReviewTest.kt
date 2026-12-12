@@ -20,6 +20,7 @@ class MeshReviewTest {
             calls++
             assertEquals("https://api.deepseek.com", settings.base)
             assertEquals("llm-test", settings.key)
+            assertEquals("deepseek-flash", settings.vision)
             assertEquals("chat/completions", route)
             assertEquals("deepseek-flash", body.getString("model"))
             assertEquals("disabled", body.getJSONObject("thinking").getString("type"))
@@ -43,6 +44,16 @@ class MeshReviewTest {
         assertEquals(1, fake.calls)
     }
 
+    @Test fun defaultChatKeyIsUsedForFlashOnlyDuringExplicitReview() = runBlocking {
+        val config = AiSettings(llmKey = "llm-test", key = "media-test")
+        val fake = Fake(sheet.imageCode, "")
+        assertEquals("deepseek-flash", reviewProvider(config))
+        assertEquals(0, fake.calls)
+        assertEquals("", MeshReviewClient(fake).evaluate(config, sheet).suggestion)
+        assertEquals(1, fake.calls)
+        assertEquals("deepseek-chat", config.forLlm().vision)
+    }
+
     @Test fun rejectMissingImageAndOverlongInstructions() {
         for (fake in listOf(Fake("123456", "改模"), Fake(sheet.imageCode, "改".repeat(161)))) {
             assertThrows(RuntimeException::class.java) { runBlocking { MeshReviewClient(fake).evaluate(direct, sheet) } }
@@ -50,11 +61,14 @@ class MeshReviewTest {
         }
     }
 
-    @Test fun mediaKeysTextModelsTrialsAndProxyHostsAreNeverUsed() {
+    @Test fun mediaKeysUnknownModelsTrialsAndProxyHostsAreNeverUsed() {
         val fake = Fake(sheet.imageCode, "")
         val invalid = listOf(
             AiSettings(key = "only-media", vision = "deepseek-flash"),
-            AiSettings(llmKey = "key", vision = "deepseek-chat"),
+            AiSettings(llmKey = "key", vision = "deepseek-reasoner"),
+            AiSettings(llmKey = "key", llmBase = "https://api.openai.com/v1", vision = "gpt-4o"),
+            AiSettings(llmKey = "key", llmBase = "https://api.deepseek.com:8443"),
+            AiSettings(llmKey = "key", llmBase = "https://api.deepseek.com/proxy"),
             AiSettings(llmKey = "key", llmBase = "https://api.deepseek.com.invalid", vision = "deepseek-flash"),
             AiSettings(mediaProvider = MediaProvider.TRIAL, trialBase = "https://example.org", trialClientId = "trial",
                 vision = "deepseek-flash")

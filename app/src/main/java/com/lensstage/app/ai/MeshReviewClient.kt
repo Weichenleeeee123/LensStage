@@ -11,37 +11,34 @@ import java.util.Base64
 internal data class ReviewSheet(val jpeg: ByteArray, val imageCode: String)
 internal data class MeshReview(val finding: String, val suggestion: String)
 
-/** Only direct vision models. The trial and Vertex chat proxies can discard image parts. */
+private const val REVIEW_MODEL = "deepseek-flash"
+
+/** Manual review uses the official LLM key only, never a fallback or media key. */
 internal fun reviewProvider(config: AiSettings): String? {
-    if (config.llmKey.isBlank()) return null
+    if (config.llmKey.isBlank() || config.vision !in setOf("deepseek-chat", REVIEW_MODEL)) return null
     val url = URL(config.llmBase)
-    if (url.port !in listOf(-1, 443) || url.path.trimEnd('/') !in listOf("", "/v1")) return null
-    return when (url.host.lowercase()) {
-        "api.deepseek.com" -> "DeepSeek".takeIf { config.vision == "deepseek-flash" }
-        "api.openai.com" -> "OpenAI".takeIf {
-            url.path.trimEnd('/') == "/v1" && config.vision in setOf("gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini")
-        }
-        else -> null
-    }
+    if (!url.host.equals("api.deepseek.com", ignoreCase = true) || url.port !in listOf(-1, 443) ||
+        url.path.trimEnd('/') !in listOf("", "/v1")) return null
+    return REVIEW_MODEL
 }
 
 internal class MeshReviewClient(private val transport: AiTransport = ArkTransport) {
     // Deliberately accepts no director text, source, frame references, project paths or scene state.
     suspend fun evaluate(config: AiSettings, sheet: ReviewSheet): MeshReview = withContext(Dispatchers.Default) {
-        val provider = requireNotNull(reviewProvider(config)) { "请先设置直连视觉模型" }
+        val model = requireNotNull(reviewProvider(config)) { "请先设置直连视觉模型" }
         require(sheet.imageCode.matches(Regex("[1-9][0-9]{5}")) && sheet.jpeg.isNotEmpty())
         val image = JSONObject().put("url", "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(sheet.jpeg))
         val content = JSONArray()
             .put(JSONObject().put("type", "text").put("text", INSTRUCTIONS))
             .put(JSONObject().put("type", "image_url").put("image_url", image))
         val body = JSONObject()
-            .put("model", config.vision)
+            .put("model", model)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .put("response_format", JSONObject().put("type", "json_object"))
             .put("max_tokens", 650)
             .put("temperature", .1)
-        if (provider == "DeepSeek") body.put("thinking", JSONObject().put("type", "disabled"))
-        val llm = AiSettings(base = config.llmBase, key = config.llmKey, vision = config.vision)
+            .put("thinking", JSONObject().put("type", "disabled"))
+        val llm = AiSettings(base = config.llmBase, key = config.llmKey, vision = model)
         val reply = withTimeoutOrNull(45_000) { transport.post(llm, "chat/completions", body) }
             ?: error("复核超时")
         val text = reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
