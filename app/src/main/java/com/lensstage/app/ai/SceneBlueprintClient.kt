@@ -77,7 +77,8 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                                     .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference))))
                         } else userText
                         val messages = JSONArray()
-                            .put(JSONObject().put("role", "system").put("content", instructions))
+                            .put(JSONObject().put("role", "system").put("content", instructions +
+                                "\n本次光色方向为 ${chosenStyle.name}，不由光色推断主体种类。"))
                             .put(JSONObject().put("role", "user").put("content", userContent))
                         val body = JSONObject().put("model", llm.vision).put("messages", messages)
                             .put("max_tokens", 1600).put("response_format", JSONObject().put("type", "json_object"))
@@ -124,7 +125,10 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             val asset = (prop.model as? Model.Stock)?.asset
             if (asset != null) entry.put("asset", asset.name)
             val lamp = prop.lamp
-            if (lamp == null) contents.put(entry) else {
+            if (lamp == null) {
+                val bounds = propBounds(prop)
+                contents.put(entry.put("world_size", vector(bounds.max + bounds.min * -1f)))
+            } else {
                 lights.put(entry.put("gel", lamp.gel.name).put("temperatureK", lamp.kelvin).put("intensity", lamp.intensity.toDouble()))
             }
         }
@@ -177,7 +181,8 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
 
     private val PATCH_PROMPT = """你是 LensStage 微调导演。输入 JSON 包含当前场景、合法 ID 和用户指令。以当前物件为基础做最小改动。仅当用户明确要换整套布景时返回 {"action":"rebuild"}。
 否则仅输出 {"action":"patch","style":"RAIN|NEON|SUN","light_scale":0.75,"light_gel":"WARM|COOL|WHITE","prop_updates":[{"id":1,"delta_pos":[0,0,-0.8],"scale_mul":1.15,"delta_yaw":15}],"remove_ids":[],"add_props":[{"asset":"GLANCE","position":[1.0,0,1.2],"yaw":-30}],"refine_hero":"可选：仅刻画当前主体的自然语言指令","summary":"一句话概括变更"}。
-只填写需要修改的字段，保留其他物件与既有布景。X 向右，Y 向上，Z 正值向镜头。单位为米及度。演员可用 STANDOFF、GLANCE、REACH、SEATED、KNEEL，道具可用 STREETLAMP、TABLE、ARCH，灯可用 AMBER、CYAN、SOFT。建筑细节变化归入 refine_hero。"""
+只填写需要修改的字段。world_size 是旋转缩放后的世界宽、高、深。X 向右，Y 向上，Z 正值向镜头。单位为米及度。演员可用 STANDOFF、GLANCE、REACH、SEATED、KNEEL，道具可用 STREETLAMP、TABLE、ARCH，灯可用 AMBER、CYAN、SOFT。
+只在明确要求时增删物件。位移和整体缩放用 prop_updates。主体自身的造型、材质、部件变化仅用 refine_hero，准确保留指令中的数量、比例、方位、接合位置和禁止改动的部分，不另加替代道具。"""
 
     private fun styleFor(script: String, style: Style) = when {
         listOf("霓虹", "赛博", "餐厅", "百叶").any(script::contains) -> Style.NEON
@@ -186,11 +191,12 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         else -> style
     }
 
-    private val instructions = """你是 LensStage 电影导演。只输出精简 JSON，确定空间骨架、一个中央主体、演员走位、灯位和初始机位。主体只写自然语言 brief。
-示例：
-{"style":"RAIN","stage_shell":{"type":"courtyard","palette":"rain","options":{"corridor_height":2.2,"lanterns":true,"bridge":true}},"hero":{"title":"双层飞檐古亭","brief":"八角台基、双层飞檐、朱红立柱与红灯笼，宽约 3.2m","position":[0,0,-1.8],"yaw":0,"max_width":4.2,"max_depth":4.2},"props":[{"asset":"STANDOFF","position":[-1.4,0,1.4],"rotation":[0,28,0],"scale":1},{"asset":"GLANCE","position":[1.5,0,1.4]},{"asset":"STREETLAMP","position":[-3,0,3]}],"lights":[{"asset":"AMBER","position":[-3.4,4.2,3.2],"rotation":[-28,-32,0],"gel":"WARM","intensity":22000},{"asset":"CYAN","position":[3.6,3.8,-1.8],"rotation":[-24,130,0],"gel":"COOL","intensity":16000}],"camera_preset":{"position":[0,2,6.9],"target":[0,1.4,-1.8],"focal":24}}
-stage_shell.type 是 courtyard、street、terrace、interior、plaza 之一。courtyard 可用 rain/warm/jade，options 有 corridor_height、lanterns、bridge。street 可用 cyber/rain/warm，options 有 street_width（5.5..8）、skybridge、neon。terrace 有 steps、rail_lamps。interior 有 arches。plaza 有 columns（4..10）。style 是 RAIN、NEON、SUN 之一。骨架自动提供左右空间和后景。
-X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.8] 附近，留出前向视线。props 只用已有素材，比如 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STREETLAMP、TABLE。lights 用 AMBER、CYAN、SOFT，y ∈ [2.5,5.5]，旋转单位为度，依次为俯仰、偏航、横滚。focal 为 24/35/50/85。"""
+    private val instructions = """你是 LensStage 电影导演。只输出一个 JSON 对象，字段如下：
+style 是 RAIN、NEON、SUN 之一。stage_shell 为 { "type":..., "palette":..., "options":{} }，只负责侧面与后景。按空间选 courtyard、street、terrace、interior、plaza 之一，palette 选 rain/warm/jade/cyber。庭院选项 corridor_height、lanterns、bridge，街巷 street_width（5.5..8）、skybridge、neon，露台 steps、rail_lamps，室内 arches，广场 columns（4..10）。不合场景的装饰开关明确给 false。
+hero 必填 {"title":"主体名","brief":"完整造型说明","position":[0,0,-1.8],"yaw":0,"max_width":4.2,"max_depth":4.2}。主体可为任何物体或组合，忠于指令与参考图，不套用场景类别的惯常建筑。下游建模师只看 brief 和空间约束，请在 brief 重述主体、数量、禁忌，指定真实宽高深、主次体块比例、标志轮廓、负空间、接合、朝向、明暗材质与景别下最重要的细节。勿将环境和演员焊在主体上。
+props 必填数组，仅列叙事需要的演员道具，遵守空镜和人数要求，无则 []。条目格式 {"asset":"素材名","position":[x,y,z],"rotation":[0,yaw,0],"scale":1}，素材限 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STREETLAMP、TABLE。人物避开主体占地和视线，前中后景错开。
+lights 为至多三盏主、辅、轮廓灯的数组，条目 {"asset":"SOFT","position":[-3,4,3],"gel":"WHITE","intensity":12000}。asset 选 AMBER、CYAN、SOFT，gel 选 WARM、COOL、WHITE。灯高 2.5..5.5，亮度 1..30000，默认瞄准主体中心，可加 target:[x,y,z] 指向具体部位。
+camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要求改变角度与景别，target 落在主体关键部位，focal 选 24/35/50/85。全景留轮廓边距，特写突出一个视觉焦点。单位米、度，X 向右，Y 向上，镜头通常从 +Z 看向 -Z。物件 X ∈ [-6,6]，Z ∈ [-6.5,4.5]。"""
 
     private suspend fun assemble(
         plan: JSONObject,
@@ -226,9 +232,11 @@ X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.
 
         val fallback = heroPreset(type)
         val request = plan.optJSONObject("hero") ?: JSONObject()
+        val title = request.optString("title").trim().take(32)
+        val brief = request.optString("brief").trim().take(1600)
         val placement = HeroRequest(
-            request.optString("title").trim().take(32).ifBlank { fallback.title },
-            request.optString("brief").trim().take(1600).ifBlank { fallback.prompt },
+            title.ifBlank { brief.ifBlank { script.trim() }.take(32).ifBlank { fallback.title } },
+            brief.ifBlank { listOf(title, script.trim()).filter { it.isNotBlank() }.joinToString(" · ").take(1600).ifBlank { fallback.prompt } },
             runCatching { request.vector("position", shell.heroSlot.center) }.getOrDefault(shell.heroSlot.center),
             request.number("yaw", 0f, -360f..360f),
             request.number("max_width", 4.2f, .45f..4.2f),
@@ -239,24 +247,31 @@ X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.
             CodeCadEngine.MAX_VERTICES - shell.report.vertexCount,
             CodeCadEngine.MAX_TRIANGLES - shell.report.triangleCount
         )
-        val sculpture = CodeCadClient(transport).generate(config, placement.brief, title = placement.title, fallback = fallback, budget = budget)
+        val hint = plan.optJSONObject("camera_preset") ?: JSONObject()
+        val initial = V3(0f, 2.08f, 7.9f)
+        val start = runCatching { hint.vector("position", initial) }.getOrDefault(initial)
+        val focal = hint.optInt("focal", 24).takeIf { it in cinemaFocals } ?: 24
+        val slot = shell.heroSlot
+        val context = """只建主体。舞台另行添加环境、演员和灯光。正面默认朝 +Z，局部 XZ 居中。
+外部放置约 ${placement.position}，外部旋转 ${placement.yaw}°，不要重复平移旋转。
+旋转后上限：宽 ${minOf(slot.width, placement.maxWidth) - .06f} 米，深 ${minOf(slot.depth, placement.maxDepth) - .06f} 米，高 ${slot.height} 米。超出时整体等比缩小。
+机位 $start，${focal}mm。主特征应朝镜头可见，背景石材 RGB ${palette.stone}，注意主体明度区分。"""
+        val sculpture = CodeCadClient(transport).generate(config, placement.brief, title = placement.title,
+            fallback = fallback, budget = budget, stageContext = context)
         val hero = fitHero(sculpture.model, placement.position, placement.yaw, placement.maxWidth, placement.maxDepth, shell.heroSlot)
         val architecture = listOf(shell.prop, hero)
-        val dressing = arrangeDressing(decodeProps(plan.optJSONArray("props") ?: JSONArray()).filter {
+        val plannedProps = plan.optJSONArray("props")
+        val dressing = arrangeDressing(decodeProps(plannedProps ?: JSONArray()).filter {
             it.model is Model.Stock && it.lamp == null && it.position.y in 0f..4f
-        }, architecture)
+        }, architecture, fillDefaults = plannedProps == null)
         val bounds = propBounds(hero)
         val heroTarget = bounds.center
-        val lights = stageLighting(decodeProps(plan.optJSONArray("lights") ?: JSONArray()), style, heroTarget)
+        val lights = stageLighting(decodeProps(plan.optJSONArray("lights") ?: JSONArray(), heroTarget), style, heroTarget)
         val props = (architecture + dressing + lights).mapIndexed { index, prop -> prop.copy(id = index) }
-        val hint = plan.optJSONObject("camera_preset") ?: JSONObject()
         val target = runCatching { hint.vector("target", heroTarget) }.getOrDefault(heroTarget).let {
             V3(it.x.coerceIn(bounds.min.x, bounds.max.x), it.y.coerceIn(bounds.min.y, bounds.max.y),
                 it.z.coerceIn(bounds.min.z, bounds.max.z))
         }
-        val initial = V3(0f, 2.08f, 7.9f)
-        val start = runCatching { hint.vector("position", initial) }.getOrDefault(initial)
-        val focal = hint.optInt("focal", 24).takeIf { it in cinemaFocals } ?: 24
         val camera = CameraSetup(ensureClearCameraSightline(Camera(start), target, props), focal)
         val label = if (source == "在线布景" && sculpture.source.startsWith("离线示范代码")) "$source · 主体使用离线模型" else source
         return BlueprintResult(props, label, style, camera)
@@ -414,7 +429,7 @@ X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.
         return V3(axis(0), axis(1), axis(2))
     }
 
-    private fun decodeProps(array: JSONArray): List<Prop> = buildList {
+    private fun decodeProps(array: JSONArray, lampTarget: V3? = null): List<Prop> = buildList {
         for (i in 0 until array.length().coerceAtMost(32)) {
             val prop = runCatching {
                 val obj = array.getJSONObject(i)
@@ -425,7 +440,15 @@ X ∈ [-6,6]，Z ∈ [-6.5,4.5]，镜头从 +Z 指向 -Z。主体放在 [0,0,-1.
                 val scale = obj.optDouble("scale", 1.0).toFloat()
                 require(scale in .05f..8f)
                 base.copy(
-                    rotation = if (obj.has("rotation")) obj.vector("rotation") else base.rotation,
+                    rotation = when {
+                        obj.has("rotation") -> obj.vector("rotation")
+                        lampTarget != null && base.lamp != null -> {
+                            val target = runCatching { obj.vector("target", lampTarget) }.getOrDefault(lampTarget)
+                            val aim = Camera.aimed(pos, target.takeUnless { it == pos } ?: lampTarget)
+                            V3(aim.pitch, aim.yaw)
+                        }
+                        else -> base.rotation
+                    },
                     scale = scale,
                     lamp = base.lamp?.let { l ->
                         val power = obj.optDouble("intensity", l.intensity.toDouble()).toFloat()

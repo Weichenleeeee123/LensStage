@@ -32,7 +32,8 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         reference: ByteArray? = null,
         title: String? = null,
         fallback: CodePreset? = null,
-        budget: MeshBudget = MeshBudget()
+        budget: MeshBudget = MeshBudget(),
+        stageContext: String = ""
     ): CodeCadResult = withContext(Dispatchers.Default) {
         val llm = config.forLlm()
         val cleanPrompt = prompt.trim().ifBlank { "造一座精致 3D 电影布景道具" }
@@ -47,11 +48,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                         .put(JSONObject().put("type", "image_url")
                             .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference))))
                 } else cleanPrompt
-                val conversation = messages(userContent)
-                if (budget != MeshBudget()) {
-                    val system = conversation.getJSONObject(0)
-                    system.put("content", SYSTEM_PROMPT + "\n本主体的预算为 ${budget.vertices} 顶点、${budget.triangles} 三角面。")
-                }
+                val conversation = messages(userContent, budget, stageContext)
                 return@withContext compileWithRepair(
                     llm, derivedTitle, conversation, "在线代码建模", "在线自修复成模", budget = budget
                 )
@@ -87,7 +84,8 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
 ```
 $currentCode
 ```
-请按导演指令增量修改上面代码并输出修改后的完整可执行脚本：$cleanInst"""
+只修改导演指定的部位，复用现有尺寸参数和挂点。除明确要求外保留外轮廓、落地点、朝向、比例与材质分区，尺寸改变时同步调整接合件。输出修改后的完整可执行脚本。
+导演指令：$cleanInst"""
                 return@withContext compileWithRepair(llm, title, messages(request), "在线对话改模", "在线自修复改模")
             } catch (e: TimeoutCancellationException) {
                 reason = "40 秒超时"
@@ -104,8 +102,9 @@ $currentCode
         CodeCadResult(model, report, "改模需有效 Key（当前：$reason，已保留原模型）")
     }
 
-    private fun messages(userContent: Any) = JSONArray()
-        .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+    private fun messages(userContent: Any, budget: MeshBudget = MeshBudget(), stageContext: String = "") = JSONArray()
+        .put(JSONObject().put("role", "system").put("content",
+            SYSTEM_PROMPT + "\n硬上限 ${budget.vertices} 顶点、${budget.triangles} 三角面，循环展开后仍须留余量。\n" + stageContext))
         .put(JSONObject().put("role", "user").put("content", userContent))
 
     internal suspend fun repairSet(config: AiSettings, title: String, code: String, error: CodeCadException): Model.CodeMesh {
@@ -117,7 +116,7 @@ $currentCode
     private fun appendRepair(messages: JSONArray, code: String, error: CodeCadException) {
         messages.put(JSONObject().put("role", "assistant").put("content", code))
         messages.put(JSONObject().put("role", "user").put(
-            "content", "建模代码编译失败：${error.message}。请修复并仅输出完整可执行建模代码。"
+            "content", "建模代码编译失败：${error.message}。保留主体特征与比例，修正接合或降低重复细节与曲面段数，勿以悬浮规避检查。仅输出完整可执行建模代码。"
         ))
     }
 
@@ -172,24 +171,16 @@ $currentCode
     companion object {
         internal const val SYSTEM_PROMPT = """你是 LensStage 参数化建模师。只输出可执行 DSL，不要解释。单位为米，Y 向上。
 先用 let 定义尺寸、跨距、层高、挂点等布局参数，再用变量和表达式布局，禁止手算并散布魔法数字。
-优先用 stack { ... } 自底向上装配。每条直接子语句是一层，同层多件用 for/radial 或 translate(0,0,0) { ... } 分组。
+从导演要求或参考图提取决定身份的轮廓、非对称特征与镂空。远景先保证剪影和主次比例，中景用前后错层、开口和厚度，近景再加可信接缝与有限重复件。不要自行添加建筑、底座、配景或无关装饰。
+白模仍要有主面、暗部结构、亮部焦点的明度分组，靠几何起伏和材质共同区分。发光只用于真实光源。避免共面重叠、薄如纸的承重件及脱离主体的细节。
+竖向叠层用 stack { ... } 自底向上装配。每条直接子语句是一层，同层多件用 for/radial 或 translate(0,0,0) { ... } 分组。非叠层结构按共享轴心或挂点定位，接合面略微咬入。
 stack(overlap = 0.02) 自动让下一层底部咬入上一层顶部。grounded { ... } 将一组部件共同落地。floating { ... } 仅用于有意悬浮的装饰。
 建筑原语底部 y=0：pillar(radius,height)，arch(width,height,depth,thickness)（height >= width / 2），stairs(width,height,depth,steps)，wall(width,height,depth,windowCols=0,door=false)，roof(sides,radius,height,flare=0.25,overhang=0.2)，gable_roof(width,height,depth,overhang=0.15)。
-屋顶用一件 roof，不用散落的锥体。lantern(radius,height,cordLen=0.15) 例外，原点在顶部挂点，整个灯笼向下，灯身自发光。挂点应穿入檐梁。
+box 和 cylinder 以几何中心为原点。lantern(radius,height,cordLen=0.15) 原点在顶部挂点，向下延伸。
 变换：translate(x,y,z)，rotate(rx,ry,rz)（度），scale(s) 或 scale(sx,sy,sz)，mirror("x" 或 "z")，radial(count,radius) 内可用 idx。
 材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
 支持 for (i in 0..<n) { ... }、if/else 和 sin/cos/abs/sqrt/min/max/rad/PI。脚本编译后检查是否有悬空碎片。
-简例：
-let r = 1.2; let h = 1.8; let beam = 0.14; let n = 8; let join = 0.02
-stack(overlap = join) {
-  material(0.65,0.22,0.15)
-  radial(n,r * 0.74) { pillar(r * 0.08,h) }
-  material(0.25,0.16,0.10)
-  cylinder(r,r,beam,n)
-  material(0.14,0.24,0.28)
-  roof(n,r,r * 0.48)
-}
-radial(n,r * 0.88) { translate(0,h + beam - 2 * join,0) { lantern(r * 0.10,h * 0.16) } }
+只使用上述语法。示意挂接计算：中心位于 y=0、高 h 的部件上沿为 h/2，厚 t 的上接件中心应在 h/2+t/2-咬合量。
 """
 
         internal val PAVILION = """// 八角台基、朱柱与双层攒尖飞檐
