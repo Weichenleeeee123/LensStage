@@ -17,7 +17,7 @@ data class BlueprintResult(
 
 internal enum class ScenePhase(val label: String) {
     PLAN("1/2 规划片场骨架与走位…"),
-    HERO("2/2 代码雕琢主体建筑…"),
+    HERO("2/2 正在生成主体模型…"),
     BUILD("正在搭建片场…")
 }
 
@@ -97,6 +97,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                     }
                     reason = "20 秒超时"
                 } catch (e: CancellationException) { throw e }
+                catch (e: CustomMeshUnavailable) { throw e }
                 catch (e: Exception) {
                     reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) }
                         ?.let { if (it == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else it }
@@ -192,9 +193,10 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
     }
 
     private val instructions = """你是 LensStage 电影导演。只输出一个 JSON 对象，字段如下：
-style 是 RAIN、NEON、SUN 之一。stage_shell 为 { "type":..., "palette":..., "options":{} }，只负责侧面与后景。按空间选 courtyard、street、terrace、interior、plaza 之一，palette 选 rain/warm/jade/cyber。庭院选项 corridor_height、lanterns、bridge，街巷 street_width（5.5..8）、skybridge、neon，露台 steps、rail_lamps，室内 arches，广场 columns（4..10）。不合场景的装饰开关明确给 false。
+style 是 RAIN、NEON、SUN 之一，仅决定光色氛围。stage_shell 为 { "type":..., "palette":..., "options":{} }，只负责侧面与后景。默认 open（空台），适合独立道具、自然环境、自定义空间和无建筑背景。仅当导演确实需要对应建筑时才选择 courtyard、street、terrace、interior、plaza，palette 选 rain/warm/jade/cyber。庭院选项 corridor_height、lanterns、bridge，街巷 street_width（5.5..8）、skybridge、neon，露台 steps、rail_lamps，室内 arches，广场 columns（4..10）。不合场景的装饰开关明确给 false。
 hero 必填 {"title":"主体名","brief":"完整造型说明","position":[0,0,-1.8],"yaw":0,"max_width":4.2,"max_depth":4.2}。主体可为任何物体或组合，忠于指令与参考图，不套用场景类别的惯常建筑。下游建模师只看 brief 和空间约束，请在 brief 重述主体、数量、禁忌，指定真实宽高深、主次体块比例、标志轮廓、负空间、接合、朝向、明暗材质与景别下最重要的细节。勿将环境和演员焊在主体上。
-props 必填数组，仅列叙事需要的演员道具，遵守空镜和人数要求，无则 []。条目格式 {"asset":"素材名","position":[x,y,z],"rotation":[0,yaw,0],"scale":1}，素材限 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STREETLAMP、TABLE。人物避开主体占地和视线，前中后景错开。
+open 模式下可把导演指定的整组布景作为 hero 建造，无需套用建筑，最大宽 12 米、深 9 米、高 7 米。按实际需求指定 max_width 与 max_depth。
+props 必填数组，仅列叙事需要的演员道具，遵守空镜和人数要求，无则 []。条目格式 {"asset":"素材名","position":[x,y,z],"rotation":[0,yaw,0],"scale":1}，素材限 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STOOP、SPRINT、BACK_TO_BACK、STREETLAMP、TABLE。人物避开主体占地和视线，前中后景错开。
 lights 为至多三盏主、辅、轮廓灯的数组，条目 {"asset":"SOFT","position":[-3,4,3],"gel":"WHITE","intensity":12000}。asset 选 AMBER、CYAN、SOFT，gel 选 WARM、COOL、WHITE。灯高 2.5..5.5，亮度 1..30000，默认瞄准主体中心，可加 target:[x,y,z] 指向具体部位。
 camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要求改变角度与景别，target 落在主体关键部位，focal 选 24/35/50/85。全景留轮廓边距，特写突出一个视觉焦点。单位米、度，X 向右，Y 向上，镜头通常从 +Z 看向 -Z。物件 X ∈ [-6,6]，Z ∈ [-6.5,4.5]。"""
 
@@ -208,6 +210,8 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
     ): BlueprintResult {
         val style = enumValue<Style>(plan.optString("style")) ?: chosenStyle
         val spec = plan.optJSONObject("stage_shell")
+        val open = spec?.optString("type").equals("open", ignoreCase = true) ||
+            (spec == null && plan.has("hero"))
         val type = enumValue<StageShellType>(spec?.optString("type").orEmpty()) ?: defaultShell(script, style)
         val options = spec?.optJSONObject("options") ?: JSONObject()
         val defaultPalette = when (style) {
@@ -216,7 +220,7 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
             Style.SUN -> StagePalette.WARM
         }
         val palette = enumValue<StagePalette>(spec?.optString("palette").orEmpty()) ?: defaultPalette
-        val shell = StageShells.build(StageShellSpec(
+        val shell = if (open) null else StageShells.build(StageShellSpec(
             type, palette,
             corridorHeight = options.number("corridor_height", 2.2f, 1.8f..3.4f),
             lanterns = options.optBoolean("lanterns", true),
@@ -230,40 +234,42 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
             columns = options.optInt("columns", 8).coerceIn(4, 10)
         ))
 
-        val fallback = heroPreset(type)
+        // An open stage leaves both space and the entire mesh budget to the director.
+        val slot = shell?.heroSlot ?: HeroSlot(width = 12f, depth = 9f, height = 7f)
+        val fallback = if (open) null else heroPreset(type)
         val request = plan.optJSONObject("hero") ?: JSONObject()
         val title = request.optString("title").trim().take(32)
         val brief = request.optString("brief").trim().take(1600)
         val placement = HeroRequest(
-            title.ifBlank { brief.ifBlank { script.trim() }.take(32).ifBlank { fallback.title } },
-            brief.ifBlank { listOf(title, script.trim()).filter { it.isNotBlank() }.joinToString(" · ").take(1600).ifBlank { fallback.prompt } },
-            runCatching { request.vector("position", shell.heroSlot.center) }.getOrDefault(shell.heroSlot.center),
+            title.ifBlank { brief.ifBlank { script.trim() }.take(32).ifBlank { fallback?.title ?: "自定义布景" } },
+            brief.ifBlank { listOf(title, script.trim()).filter { it.isNotBlank() }.joinToString(" · ").take(1600).ifBlank { fallback?.prompt ?: "还原参考图中的主体" } },
+            runCatching { request.vector("position", slot.center) }.getOrDefault(slot.center),
             request.number("yaw", 0f, -360f..360f),
-            request.number("max_width", 4.2f, .45f..4.2f),
-            request.number("max_depth", 4.2f, .45f..4.2f)
+            request.number("max_width", slot.width, .45f..slot.width),
+            request.number("max_depth", slot.depth, .45f..slot.depth)
         )
         onProgress(ScenePhase.HERO)
         val budget = MeshBudget(
-            CodeCadEngine.MAX_VERTICES - shell.report.vertexCount,
-            CodeCadEngine.MAX_TRIANGLES - shell.report.triangleCount
+            CodeCadEngine.MAX_VERTICES - (shell?.report?.vertexCount ?: 0),
+            CodeCadEngine.MAX_TRIANGLES - (shell?.report?.triangleCount ?: 0)
         )
         val hint = plan.optJSONObject("camera_preset") ?: JSONObject()
         val initial = V3(0f, 2.08f, 7.9f)
         val start = runCatching { hint.vector("position", initial) }.getOrDefault(initial)
         val focal = hint.optInt("focal", 24).takeIf { it in cinemaFocals } ?: 24
-        val slot = shell.heroSlot
-        val context = """只建主体。舞台另行添加环境、演员和灯光。正面默认朝 +Z，局部 XZ 居中。
+        val setting = if (open) "空台，按要求建造自定义布景，没有预制建筑。" else "只建主体。背景石材 RGB ${palette.stone}。"
+        val context = """${setting}舞台另行添加演员和灯光。正面默认朝 +Z，局部 XZ 居中。
 外部放置约 ${placement.position}，外部旋转 ${placement.yaw}°，不要重复平移旋转。
 旋转后上限：宽 ${minOf(slot.width, placement.maxWidth) - .06f} 米，深 ${minOf(slot.depth, placement.maxDepth) - .06f} 米，高 ${slot.height} 米。超出时整体等比缩小。
-机位 $start，${focal}mm。主特征应朝镜头可见，背景石材 RGB ${palette.stone}，注意主体明度区分。"""
+机位 $start，${focal}mm。主特征应朝镜头可见，注意主体明度区分。"""
         val sculpture = CodeCadClient(transport).generate(config, placement.brief, title = placement.title,
-            fallback = fallback, budget = budget, stageContext = context)
-        val hero = fitHero(sculpture.model, placement.position, placement.yaw, placement.maxWidth, placement.maxDepth, shell.heroSlot)
-        val architecture = listOf(shell.prop, hero)
+            fallback = fallback, budget = budget, stageContext = context, requireGenerated = open)
+        val hero = fitHero(sculpture.model, placement.position, placement.yaw, placement.maxWidth, placement.maxDepth, slot)
+        val architecture = listOfNotNull(shell?.prop, hero)
         val plannedProps = plan.optJSONArray("props")
         val dressing = arrangeDressing(decodeProps(plannedProps ?: JSONArray()).filter {
             it.model is Model.Stock && it.lamp == null && it.position.y in 0f..4f
-        }, architecture, fillDefaults = plannedProps == null)
+        }, architecture, fillDefaults = !open && plannedProps == null)
         val bounds = propBounds(hero)
         val heroTarget = bounds.center
         val lights = stageLighting(decodeProps(plan.optJSONArray("lights") ?: JSONArray(), heroTarget), style, heroTarget)

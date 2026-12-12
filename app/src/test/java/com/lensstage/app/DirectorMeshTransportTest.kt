@@ -9,6 +9,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorMeshTransportTest {
+    @Test fun openStageUsesFullBudgetWithoutImposingBuildingsOrActors() = runBlocking {
+        val brief = "空旷的地面只有一对跨度八米的声学反射板"
+        val code = """mirror("x") {
+            translate(3.75,0,0) {
+                stack {
+                    material(.3,.32,.34); box(.5,.15,2.4)
+                    material(.76,.75,.71); box(.20,2.8,2.0)
+                }
+            }
+        }"""
+        var calls = 0
+        val mock = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                val prompt = body.getJSONArray("messages").getJSONObject(0).getString("content")
+                val reply = when (++calls) {
+                    1 -> {
+                        assertTrue(prompt.contains("open"))
+                        """{"stage_shell":{"type":"open"},"hero":{"title":"反射板","brief":"$brief","max_width":9}}"""
+                    }
+                    2 -> {
+                        assertTrue(prompt.contains("没有预制建筑"))
+                        assertTrue(prompt.contains("${CodeCadEngine.MAX_VERTICES} 顶点"))
+                        code
+                    }
+                    else -> error("Unexpected repair attempt")
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("message", JSONObject().put("content", reply))))
+            }
+        }
+        val scene = SceneBlueprintClient(mock).build(AiSettings(key = "mock"), brief, null, Style.NEON)
+        assertEquals(2, calls)
+        val hero = scene.props.single { it.lamp == null }
+        assertEquals(BuildRole.HERO, hero.buildRole)
+        assertEquals(code, (hero.model as Model.CodeMesh).code)
+        val bounds = propBounds(hero)
+        assertEquals(8f, bounds.max.x - bounds.min.x, .001f)
+        assertTrue(insideStageDeck(hero))
+        assertEquals(3, scene.props.count { it.lamp != null })
+    }
+
+    @Test fun missingCustomMeshNeverSilentlyBecomesAPreset() = runBlocking {
+        val failure = runCatching {
+            CodeCadClient().generate(AiSettings(), "自定义反射板", requireGenerated = true)
+        }.exceptionOrNull()
+        assertTrue(failure is CustomMeshUnavailable)
+    }
+
     @Test fun emptyGalleryBuildsAndRefinesACustomTurntableWithAimedLights() = runBlocking {
         val script = "空展厅，只有一台巨型黑胶唱机，不要演员或路灯"
         val brief = "宽 2 米的黑胶唱机，深色机箱、银色转盘和唱片中央的红色圆标"

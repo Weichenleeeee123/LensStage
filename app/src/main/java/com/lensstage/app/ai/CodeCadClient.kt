@@ -18,6 +18,9 @@ import org.json.JSONObject
 data class CodeCadResult(val model: Model.CodeMesh, val report: CompileReport, val source: String)
 data class CodePreset(val title: String, val shortLabel: String, val prompt: String, val code: String)
 
+internal class CustomMeshUnavailable(reason: String) :
+    IllegalStateException("自定义布景未生成（$reason），请重试或选用灵感片场")
+
 internal class CodeCadClient(private val transport: AiTransport = ArkTransport) {
     suspend fun generate(
         ctx: Context,
@@ -33,7 +36,8 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         title: String? = null,
         fallback: CodePreset? = null,
         budget: MeshBudget = MeshBudget(),
-        stageContext: String = ""
+        stageContext: String = "",
+        requireGenerated: Boolean = false
     ): CodeCadResult = withContext(Dispatchers.Default) {
         val llm = config.forLlm()
         val cleanPrompt = prompt.trim().ifBlank { "造一座精致 3D 电影布景道具" }
@@ -63,6 +67,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                     ?: "服务不可用"
             }
         }
+        if (requireGenerated) throw CustomMeshUnavailable(reason)
         val preset = fallback ?: matchPreset(cleanPrompt)
         val (model, report) = CodeCadEngine.compileToModel(preset.title, preset.code, budget)
         CodeCadResult(model, report, "离线示范代码 · $reason")
