@@ -16,6 +16,7 @@ import com.pico.spatial.core.math.Vector3
 
 private const val SCREEN_W = 0.88f
 private const val SCREEN_H = 0.495f
+internal const val MONITOR_OFFSET_X = -.91f
 internal val viewfinderAntiAliasing = AntiAliasingMode.MSAA_2X
 
 /** A visible monitor keeps its last frame and coalesces edits into at most 20 captures per second. */
@@ -23,12 +24,14 @@ internal class ViewfinderCaptureCadence {
     private var dirty = true
     private var lastCapture: Long? = null
     private var shownAt: Long? = null
+    private var settleAt: Long? = null
     var visible = false
         private set
 
     fun show(visible: Boolean) {
         if (visible && !this.visible) {
             shownAt = null
+            settleAt = null
             invalidate()
         }
         this.visible = visible
@@ -37,10 +40,16 @@ internal class ViewfinderCaptureCadence {
     fun invalidate() { dirty = true }
 
     fun takeCapture(nowNanos: Long): Boolean {
-        if (!visible || !dirty) return false
+        if (!visible) return false
+        val settling = settleAt?.let { nowNanos >= it } == true
+        if (!dirty && !settling) return false
         // Give the spatial runtime time to apply the final stage scale and light intensities.
         val shown = shownAt ?: nowNanos.also { shownAt = it }
         if (nowNanos - shown < 100_000_000L || lastCapture?.let { nowNanos - it < 50_000_000L } == true) return false
+        // A stationary first frame can precede the runtime's light upload. Refresh once
+        // after the first capture, sharing the same throttle as motion and edits.
+        if (settling) settleAt = null
+        if ((lastCapture ?: Long.MIN_VALUE) < shown) settleAt = nowNanos + 300_000_000L
         lastCapture = nowNanos
         dirty = false
         return true
@@ -103,7 +112,7 @@ internal class Viewfinder(
         Log.i("LensStageViewfinder", "Capture mode=MANUAL tabletop=$tabletop msaa2x=$msaaEnabled shadows=$tabletop")
 
         val group = child(root, "Cinema monitor group",
-            if (tabletop) Vector3(.145f, .144f, .10f) else Vector3(-.72f, 1.58f, -1.74f))
+            if (tabletop) Vector3(.145f, .144f, .10f) else Vector3(MONITOR_OFFSET_X, 1.58f, -1.74f))
         if (tabletop) group.components.get<TransformComponent>()!!.setScaleVector(Vector3(.42f / SCREEN_W))
         group.enabled = false
         screenGroup = group

@@ -88,6 +88,8 @@ class RealtimeRenderBudgetTest {
         assertFalse(cadence.takeCapture(0))
         assertFalse(cadence.takeCapture(99_000_000))
         assertTrue(cadence.takeCapture(100_000_000))
+        assertFalse(cadence.takeCapture(399_000_000))
+        assertTrue(cadence.takeCapture(400_000_000))
         assertFalse(cadence.takeCapture(500_000_000))
         cadence.invalidate()
         assertTrue(cadence.takeCapture(600_000_000))
@@ -103,6 +105,8 @@ class RealtimeRenderBudgetTest {
         assertFalse(cadence.takeCapture(710_000_000))
         assertTrue(cadence.takeCapture(810_000_000))
         assertFalse(cadence.takeCapture(1_000_000_000))
+        assertTrue(cadence.takeCapture(1_110_000_000))
+        assertFalse(cadence.takeCapture(2_200_000_000L))
     }
 
     @Test fun viewfinderRequestsTwoSamplesAndIgnoresPoseNoise() {
