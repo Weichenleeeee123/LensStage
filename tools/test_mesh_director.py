@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import sys
 import threading
 import unittest
 from collections import Counter
@@ -28,6 +29,24 @@ def fixture():
 
 
 class DirectorTests(unittest.TestCase):
+    def test_offline_director_cli_defaults_and_legacy_mesh_requires_hero(self):
+        out = Path(mkdtemp(prefix="lensstage-cli-"))
+        cp = out / "cp.txt"
+        cp.write_text("fixture")
+        argv = ["mesh_bench.py", "--classpath", str(cp), "--replay", str(out), "--width", "128"]
+        with patch.object(bench.subprocess, "Popen") as popen, patch.object(
+                bench, "exchange", return_value=fixture()), patch.object(bench,"credential") as secret:
+            popen.return_value.poll.return_value = 0
+            for suite in ("director","mesh"):
+                with patch.object(sys,"argv",argv+["--suite",suite,"--out",str(out/suite)]):
+                    bench.main()
+            secret.assert_not_called()
+        director = bench.read(out / "director" / "results.json")
+        self.assertEqual(["waitdoor-1","hide-1","ride-1"], [row["id"] for row in director])
+        self.assertTrue(all(row["attempts"] and row["replay"] for row in director))
+        legacy = bench.read(out / "mesh" / "results.json")
+        self.assertTrue(all(not row["attempts"] and "自定义网格" in row["error"] for row in legacy))
+
     def test_suite_is_balanced_and_retains_everyday_examples(self):
         cases = bench.read(Path(__file__).with_name("director_cases.json"))
         self.assertEqual(30, len({c["id"] for c in cases}))

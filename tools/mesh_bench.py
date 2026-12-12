@@ -149,6 +149,8 @@ def run(case, folder, args, key, stop):
             dest = folder / step
             dest.mkdir()
             write(dest / "scene.json", scene)
+            if args.suite == "mesh" and not scene.get("heroCode"):
+                raise ValueError("自由建模评测缺少可编辑的自定义网格")
             if scene.get("heroCode"):
                 (dest / "model.dsl").write_text(scene["heroCode"], encoding="utf-8")
             for obj in scene.get("objects", []):
