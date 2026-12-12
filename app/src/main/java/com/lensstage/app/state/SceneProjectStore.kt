@@ -114,7 +114,24 @@ internal class SceneProjectStore(filesDir: File) {
         }
         return JSONObject().put("id", prop.id).put("model", model).put("position", vector(prop.position))
             .put("rotation", vector(prop.rotation)).put("scale", prop.scale).put("lamp", lamp).put("buildRole", prop.buildRole.name)
-            .put("actorName", prop.actorName)
+            .put("actorName", prop.actorName).put("direction", prop.direction?.let { tag ->
+                JSONObject().put("key", tag.key).put("beat", tag.beat).put("links", JSONArray(tag.links.map { link ->
+                    JSONObject().put("kind", link.kind).put("target", link.target).put("via", link.via)
+                }))
+            })
+    }
+
+    private fun decodeDirection(doc: JSONObject): DirectionTag? {
+        fun JSONObject.text(field: String) = (opt(field) as? String)?.takeIf { it.isNotBlank() }
+        val key = doc.text("key") ?: return null
+        val links = doc.optJSONArray("links") ?: JSONArray()
+        return DirectionTag(key, doc.text("beat").orEmpty(), (0 until links.length()).mapNotNull { i ->
+            val link = links.optJSONObject(i) ?: return@mapNotNull null
+            val kind = link.text("kind") ?: return@mapNotNull null
+            val target = link.text("target") ?: return@mapNotNull null
+            val via = if (link.isNull("via")) null else link.text("via") ?: return@mapNotNull null
+            DirectionLink(kind, target, via)
+        })
     }
 
     private fun decodeProp(doc: JSONObject): Prop {
@@ -131,7 +148,8 @@ internal class SceneProjectStore(filesDir: File) {
                 it.textOrNull("beam")?.let(LampBeam::valueOf) ?: LampBeam.STANDARD)
         }
         return Prop(doc.getInt("id"), value, doc.getJSONArray("position").vector(), doc.getJSONArray("rotation").vector(),
-            doc.float("scale"), lamp, BuildRole.valueOf(doc.getString("buildRole")), actorName = doc.textOrNull("actorName"))
+            doc.float("scale"), lamp, BuildRole.valueOf(doc.getString("buildRole")), actorName = doc.textOrNull("actorName"),
+            direction = doc.optJSONObject("direction")?.let(::decodeDirection))
     }
 
     private fun vector(value: V3) = JSONArray(listOf(value.x, value.y, value.z))

@@ -105,9 +105,13 @@ sealed interface Model {
 
 enum class BuildRole { SHELL, HERO, DRESSING }
 
+/** Stable director keys survive numeric prop ID reassignment when a scene is installed. */
+data class DirectionLink(val kind: String, val target: String, val via: String? = null)
+data class DirectionTag(val key: String, val beat: String, val links: List<DirectionLink>)
+
 data class Prop(val id: Int, val model: Model, val position: V3, val rotation: V3 = V3(),
                 val scale: Float = 1f, val lamp: Lamp? = null, val buildRole: BuildRole = BuildRole.DRESSING,
-                val actorName: String? = null) {
+                val actorName: String? = null, val direction: DirectionTag? = null) {
     internal val actorAsset: Asset? get() = (model as? Model.Stock)?.asset?.takeIf { it.family == Family.ACTOR }
 
     val label get() = when (model) {
