@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lensstage.app.ai.CodeCadClient
+import com.lensstage.app.ai.CustomMeshUnavailable
 import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.ai.SceneBlueprintClient
@@ -138,12 +139,20 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                     return@runOperation
                 }
                 SceneIntent.Rebuild -> {
+                    if (!config.llmReady) {
+                        report("离线模式 · 已保留片场，请选下方灵感片场或配置在线模型", error = true)
+                        return@runOperation
+                    }
                     val image = withContext(Dispatchers.IO) { castFile?.readBytes() }
                     val result = client.build(context, config, instruction, image, baseline.style,
                         useCustomDirection = baseline.customStylePrompt.isNotBlank() || castFile != null || baseline.builtInCastStyle != null) { phase ->
                         withContext(Dispatchers.Main.immediate) { progress = phase.label }
                     }
                     if (config.canUseTrialLlm) store.refreshTrialQuotaAsync()
+                    if (result.fallbackReason != null) {
+                        report("已保留片场 · ${result.fallbackReason}，请重试或选灵感片场", error = true)
+                        return@runOperation
+                    }
                     if (!store.replaceSceneIfUnchanged(baseline, result.props, instruction, result.style, result.camera)) {
                         report("片场已更新，请重新提交造景", error = true)
                         return@runOperation
@@ -151,23 +160,24 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                     report(result.source)
                 }
                 is SceneIntent.Patch -> {
-                    var refineNote: String? = null
                     val patch = approved.value
                     val refinement = patch.refineHero?.let { request ->
                         val hero = sceneHero(baseline.props)
                         val mesh = hero?.model as? Model.CodeMesh
                         if (hero == null || mesh == null) {
-                            refineNote = "当前片场缺少可改模主体"
-                            null
-                        } else {
-                            progress = "正在雕琢主体细节…"
-                            val result = CodeCadClient().refine(config, mesh.title, mesh.code, request)
-                            if (result.model == mesh) refineNote = result.source
-                            hero.id to result.model
+                            report("当前片场缺少可改模主体，已保留片场", error = true)
+                            return@runOperation
                         }
+                        progress = "正在雕琢主体细节…"
+                        val result = CodeCadClient().refine(config, mesh.title, mesh.code, request)
+                        if (result.model == mesh) {
+                            report(result.unchangedNotice(), error = true)
+                            return@runOperation
+                        }
+                        hero.id to result.model
                     }
                     if (store.applyScenePatch(baseline, patch, refinement)) {
-                        report(listOfNotNull(patch.summary, refineNote).joinToString(" · "))
+                        report(patch.summary)
                     } else {
                         report("片场已更新，请重新提交微调", error = true)
                         return@runOperation
@@ -218,6 +228,7 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
     val status = when {
         busy -> progress
         listening || voiceError -> voiceState.message
+        failed -> notice
         state.construction?.fullSet == true -> ScenePhase.BUILD.label
         else -> notice
     }
@@ -244,7 +255,9 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                     Control("取消", tier = ControlTier.GHOST, fontSize = 15.sp) { replaceRequest = null }
                 }
             }
-            if (status.isNotBlank() && voiceState.status != VoiceStatus.LISTENING) StatusPill(status, accent = when {
+            if (failed && status == notice) {
+                Text(notice, color = GlassAmber, fontSize = 16.sp)
+            } else if (status.isNotBlank() && voiceState.status != VoiceStatus.LISTENING) StatusPill(status, accent = when {
                 voiceError || (!busy && !listening && failed) -> GlassAmber
                 busy || listening -> GlassCyan
                 else -> GlassMint
@@ -333,13 +346,13 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
 internal fun CodeCadPropSection(visible: Boolean) {
     val store = LensStageStore
     val state by store.state.collectAsState()
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val selectedProp = state.subject
     val selectedMesh = selectedProp?.model as? Model.CodeMesh
     var propInput by rememberSaveable { mutableStateOf("") }
     var advanced by rememberSaveable { mutableStateOf(false) }
     var refineMode by remember(selectedProp?.id) { mutableStateOf(false) }
+    var retryInput by remember(state.sceneRevision, selectedProp?.id, selectedMesh, refineMode) { mutableStateOf<String?>(null) }
     var propReference by remember(state.sceneRevision) { mutableStateOf<ByteArray?>(null) }
     var showCode by remember { mutableStateOf(false) }
     var source by remember(selectedProp?.id, selectedMesh?.code) { mutableStateOf(selectedMesh?.code.orEmpty()) }
@@ -378,20 +391,29 @@ internal fun CodeCadPropSection(visible: Boolean) {
         val config = store.config
         val baseline = store.state.value
         val target = baseline.subject?.takeIf { refineMode && it.model is Model.CodeMesh }
+        retryInput = text
         runOperation(if (target == null) "正在编译道具…" else "正在修改模型…") {
             val client = CodeCadClient()
             if (target != null) {
                 val mesh = target.model as Model.CodeMesh
                 val result = client.refine(config, mesh.title, mesh.code, instruction)
-                if (store.state.value.props.any { it.id == target.id && it.model === mesh }) {
-                    store.replaceModel(target.id, result.model)
+                if (result.model == mesh) {
+                    report(result.unchangedNotice(), error = true)
+                    return@runOperation
+                }
+                if (store.replaceSelectedModel(baseline, result.model)) {
                     report(result.source)
                 } else {
                     report("选中的模型已变更，请重新提交", error = true)
                     return@runOperation
                 }
             } else {
-                val result = client.generate(context, config, instruction, propReference)
+                val result = try {
+                    client.generate(config, instruction, propReference, requireGenerated = true)
+                } catch (error: CustomMeshUnavailable) {
+                    report("未添加道具 · ${error.reason}，请重试或选下方预设", error = true)
+                    return@runOperation
+                }
                 if (store.state.value.sceneRevision != baseline.sceneRevision) {
                     report("场次已切换，请重新提交", error = true)
                     return@runOperation
@@ -436,11 +458,17 @@ internal fun CodeCadPropSection(visible: Boolean) {
         AiCommandRow(
             input = propInput,
             placeholder = if (refining) "说说想怎么修改「${selectedMesh?.title}」" else "说你想造的道具，如“螺旋楼梯”",
-            actionLabel = if (refining) "改模" else "生成",
+            actionLabel = when {
+                failed && retryInput == propInput -> "重试"
+                refining -> "改模"
+                else -> "生成"
+            },
             busy = busy, listening = listening, voiceState = voiceState,
             onVoice = { voice.toggle() }, onEdit = { propInput = it }, onSubmit = { executeCodeCad(propInput) }
         )
-        if (status.isNotBlank() && voiceState.status != VoiceStatus.LISTENING) StatusPill(status, accent = when {
+        if (failed && status == notice) {
+            Text(notice, color = GlassAmber, fontSize = 16.sp)
+        } else if (status.isNotBlank() && voiceState.status != VoiceStatus.LISTENING) StatusPill(status, accent = when {
             voiceError || (!busy && !listening && failed) -> GlassAmber
             busy || listening -> GlassCyan
             else -> GlassMint
@@ -511,12 +539,12 @@ internal fun CodeCadPropSection(visible: Boolean) {
                         Control("应用源码", chosen = true, enabled = !busy && source.isNotBlank() &&
                             source != selectedMesh.code, fontSize = 15.sp) {
                             val draft = source
+                            val baseline = state
                             runOperation("正在编译源码…") {
                                 val (model) = withContext(Dispatchers.Default) {
                                     CodeCadEngine.compileToModel(selectedMesh.title, draft)
                                 }
-                                if (store.state.value.props.any { it.id == selectedProp.id && it.model === selectedMesh }) {
-                                    store.replaceModel(selectedProp.id, model)
+                                if (store.replaceSelectedModel(baseline, model)) {
                                     report("源码已应用")
                                 } else {
                                     report("选中的模型已变更，请重新选择", error = true)

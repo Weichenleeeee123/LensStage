@@ -729,7 +729,7 @@ private suspend fun directStudioVoice(instruction: String, baseline: SetState): 
         val hero = sceneHero(baseline.props)
         val mesh = hero?.model as? Model.CodeMesh ?: return "当前片场缺少可改模主体"
         val result = CodeCadClient().refine(config, mesh.title, mesh.code, request)
-        if (result.model == mesh) return result.source
+        if (result.model == mesh) return result.unchangedNotice()
         hero.id to result.model
     }
     val current = store.state.value

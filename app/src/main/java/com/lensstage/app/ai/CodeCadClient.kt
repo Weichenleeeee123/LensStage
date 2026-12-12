@@ -1,7 +1,6 @@
 package com.lensstage.app.ai
 
 import android.content.Context
-import android.util.Log
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CodeCadException
 import com.lensstage.app.domain.CompileReport
@@ -15,11 +14,14 @@ import kotlinx.coroutines.TimeoutCancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class CodeCadResult(val model: Model.CodeMesh, val report: CompileReport, val source: String)
+data class CodeCadResult(val model: Model.CodeMesh, val report: CompileReport, val source: String,
+    val fallbackReason: String? = null) {
+    internal fun unchangedNotice() = "已保留原模型 · ${fallbackReason ?: "模型未改变"}，请重试"
+}
 data class CodePreset(val title: String, val shortLabel: String, val prompt: String, val code: String)
 
-internal class CustomMeshUnavailable(reason: String) :
-    IllegalStateException("自定义布景未生成（$reason），请重试或选用灵感片场")
+internal class CustomMeshUnavailable(val reason: String) :
+    IllegalStateException("已保留片场 · $reason，请重试或选用灵感片场")
 
 internal class CodeCadClient(private val transport: AiTransport = ArkTransport) {
     suspend fun generate(
@@ -61,16 +63,13 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("LensStageCodeCad", "CodeCad generate fallback", e)
-                reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) }
-                    ?.let { if (it == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else it }
-                    ?: "服务不可用"
+                reason = failureReason(e, config)
             }
         }
         if (requireGenerated) throw CustomMeshUnavailable(reason)
         val preset = fallback ?: matchPreset(cleanPrompt)
         val (model, report) = CodeCadEngine.compileToModel(preset.title, preset.code, budget)
-        CodeCadResult(model, report, "离线示范代码 · $reason")
+        CodeCadResult(model, report, "离线示范代码 · $reason", fallbackReason = reason)
     }
 
     suspend fun refine(
@@ -97,14 +96,18 @@ $currentCode
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("LensStageCodeCad", "CodeCad refine fallback", e)
-                reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) }
-                    ?.let { if (it == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else it }
-                    ?: "服务不可用"
+                reason = failureReason(e, config)
             }
         }
         val (model, report) = CodeCadEngine.compileToModel(title, currentCode)
-        CodeCadResult(model, report, "改模需有效 Key（当前：$reason，已保留原模型）")
+        CodeCadResult(model, report, "已保留原模型 · $reason", fallbackReason = reason)
+    }
+
+    private fun failureReason(error: Exception, config: AiSettings): String {
+        if (error is CodeCadException) return error.message?.take(120) ?: "模型编译失败"
+        if (error is org.json.JSONException) return "建模响应格式无效"
+        val status = error.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: return "建模服务不可用"
+        return if (status == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else status
     }
 
     private fun messages(userContent: Any, budget: MeshBudget = MeshBudget(), stageContext: String = "") = JSONArray()

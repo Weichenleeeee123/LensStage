@@ -729,7 +729,8 @@ object LensStageStore {
             val current = state.value
             if (current.sceneRevision != expected.sceneRevision || current.props !== expected.props || current.style != expected.style ||
                 current.script != expected.script || current.castImagePath != expected.castImagePath ||
-                current.customStylePrompt != expected.customStylePrompt) return@synchronized false
+                current.customStylePrompt != expected.customStylePrompt || current.camera != expected.camera ||
+                current.focal != expected.focal || current.space != expected.space || current.recording) return@synchronized false
             applyBlueprint(props, script, style, setup)
             true
         }
@@ -739,7 +740,18 @@ object LensStageStore {
         if (baseline.props !== expected.props || baseline.style != expected.style || baseline.sceneRevision != expected.sceneRevision) return@synchronized false
         commitSceneChange(null) { current ->
             val revision = refined?.takeIf { (id, model) -> current.props.any { it.id == id && it.model != model } }
+            if (patch.refineHero != null || refined != null) {
+                check(revision != null && revision.first == sceneHero(current.props)?.id && revision.first !in patch.removals) {
+                    "主体未修改，已保留原片场，请重试"
+                }
+            }
             val next = patch.apply(current.props, revision)
+            check(!current.hasScene || next.any { it.lamp == null }) { "请至少保留一件布景" }
+            check(next.size == current.props.count { it.id !in patch.removals } + patch.additions.size) {
+                "片场已满，请减少新增物件"
+            }
+            check(next != current.props || (patch.style != null && patch.style != current.style)) { "没有可应用的变化，请重新描述" }
+            checkLocalPlacement(current.props, next)
             val oldById = current.props.associateBy(Prop::id)
             val animated = next.mapNotNull { after ->
                 val before = oldById[after.id] ?: return@mapNotNull null
@@ -817,12 +829,22 @@ object LensStageStore {
         val position = freePropPosition(model, s.props)
             ?: throw IllegalStateException("当前片场没有足够空位放置「${model.title}」")
         val prop = Prop(s.nextPropId(), model, position)
+        check(insideStageDeck(prop)) { "道具超出片场，请缩小尺寸" }
         s.copy(props = s.props + prop, selected = prop.id).startConstruction(setOf(prop.id))
+    }
+    internal fun replaceSelectedModel(expected: SetState, model: Model.CodeMesh): Boolean = synchronized(historyLock) {
+        val current = state.value
+        if (current.sceneRevision != expected.sceneRevision || current.props !== expected.props ||
+            current.selected != expected.selected || current.subject?.model !is Model.CodeMesh) return@synchronized false
+        replaceModel(current.selected, model)
+        true
     }
     fun replaceModel(id: Int, model: Model.CodeMesh) = sceneChange { s ->
         val original = s.props.firstOrNull { it.id == id } ?: return@sceneChange s
         if (original.model == model) return@sceneChange s
-        s.copy(props = s.props.map { if (it.id == id) it.copy(model = model) else it }, selected = id)
+        val next = s.props.map { if (it.id == id) it.copy(model = model) else it }
+        checkLocalPlacement(s.props, next)
+        s.copy(props = next, selected = id)
             .startConstruction(setOf(id))
     }
 
