@@ -32,6 +32,9 @@ import androidx.compose.ui.unit.sp
 import com.lensstage.app.ai.CodeCadClient
 import com.lensstage.app.ai.CustomMeshUnavailable
 import com.lensstage.app.ai.MediaProvider
+import com.lensstage.app.ai.MeshReview
+import com.lensstage.app.ai.MeshReviewClient
+import com.lensstage.app.ai.reviewProvider
 import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.ai.SceneBlueprintClient
 import com.lensstage.app.ai.ScenePhase
@@ -44,6 +47,7 @@ import com.lensstage.app.domain.VoiceStatus
 import com.lensstage.app.domain.VoiceUiState
 import com.lensstage.app.domain.resolveSceneCommand
 import com.lensstage.app.platform.rememberVoiceInputController
+import com.lensstage.app.render.Shutter
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.TablePreview
 import com.pico.spatial.ui.design.Text
@@ -407,10 +411,17 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
 @Composable
 internal fun CodeCadPropSection(visible: Boolean) {
     val store = LensStageStore
-    val state by store.state.collectAsState()
+    // Capture the displayed snapshot. A delegated read inside the coroutine would follow later selections.
+    val state = store.state.collectAsState().value
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current.applicationContext
+    val settings = store.config
     val selectedProp = state.subject
     val selectedMesh = selectedProp?.model as? Model.CodeMesh
+    val reviewModel = remember(settings) { reviewProvider(settings) }
+    var review by remember(state.sceneRevision, state.selected, state.props, settings) { mutableStateOf<MeshReview?>(null) }
+    // Keep a suggestion separate from a saved draft. It cannot become a new-object prompt on deselection.
+    var reviewDraft by remember(state.sceneRevision, state.selected, state.props, settings) { mutableStateOf<String?>(null) }
     var propInput by rememberSaveable { mutableStateOf("") }
     var advanced by rememberSaveable { mutableStateOf(false) }
     var refineMode by remember(selectedProp?.id) { mutableStateOf(false) }
@@ -447,12 +458,45 @@ internal fun CodeCadPropSection(visible: Boolean) {
         }
     }
 
+    fun sameReviewTarget(): Boolean {
+        val current = store.state.value
+        return selectedMesh != null && store.config === settings && state.sceneRevision == current.sceneRevision &&
+            current.selected == state.selected && current.props === state.props
+    }
+
+    fun reviewMesh() {
+        if (reviewModel == null || !sameReviewTarget() || busy || reviewDraft != null) return
+        review = null
+        runOperation("正在绘制四视角白模…") {
+            try {
+                val sheet = Shutter.previewReview(context, state)
+                if (!sameReviewTarget()) {
+                    report("场景或配置已变更，未发送白模", error = true)
+                    return@runOperation
+                }
+                progress = "正在联网复核选中模型…"
+                val result = MeshReviewClient().evaluate(settings, sheet)
+                if (sameReviewTarget()) review = result
+                else report("场景或配置已变更，请重新复核", error = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                report("未取得可验证的复核结果，请检查视觉模型和网络。已保留原模型。", error = true)
+            }
+        }
+    }
+
     fun executeCodeCad(text: String) {
         if (text.isBlank()) return
         val instruction = text.trim()
         val config = store.config
         val baseline = store.state.value
-        val target = baseline.subject?.takeIf { refineMode && it.model is Model.CodeMesh }
+        val fromReview = reviewDraft != null
+        val target = baseline.subject?.takeIf { (refineMode || fromReview) && it.model is Model.CodeMesh }
+        if (fromReview && (target == null || !sameReviewTarget())) {
+            report("复核对象已变化，请重新选中模型", error = true)
+            return
+        }
         retryInput = text
         runOperation(if (target == null) "正在编译道具…" else "正在修改模型…") {
             val client = CodeCadClient()
@@ -483,12 +527,14 @@ internal fun CodeCadPropSection(visible: Boolean) {
                 store.add(result.model)
                 report(result.source)
             }
-            propInput = ""
+            if (fromReview) reviewDraft = null else propInput = ""
         }
     }
 
     val voice = rememberVoiceInputController { spoken ->
-        if (visible) {
+        if (visible && reviewDraft != null) {
+            reviewDraft = spoken
+        } else if (visible) {
             propInput = spoken
             executeCodeCad(spoken)
         }
@@ -510,7 +556,7 @@ internal fun CodeCadPropSection(visible: Boolean) {
 
     val listening = voiceState.status == VoiceStatus.LISTENING || voiceState.status == VoiceStatus.PROCESSING
     val voiceError = voiceState.status == VoiceStatus.ERROR || voiceState.status == VoiceStatus.UNAVAILABLE
-    val refining = refineMode && selectedMesh != null
+    val refining = (refineMode || reviewDraft != null) && selectedMesh != null
     val status = when {
         busy -> progress
         listening || voiceError -> voiceState.message
@@ -518,16 +564,26 @@ internal fun CodeCadPropSection(visible: Boolean) {
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AiCommandRow(
-            input = propInput,
+            input = reviewDraft ?: propInput,
             placeholder = if (refining) "说说想怎么修改「${selectedMesh?.title}」" else "说你想造的道具，如“螺旋楼梯”",
             actionLabel = when {
+                reviewDraft != null -> "确认改模"
                 failed && retryInput == propInput -> "重试"
                 refining -> "改模"
                 else -> "生成"
             },
             busy = busy, listening = listening, voiceState = voiceState,
-            onVoice = { voice.toggle() }, onEdit = { propInput = it }, onSubmit = { executeCodeCad(propInput) }
+            onVoice = { voice.toggle() },
+            onEdit = { if (reviewDraft != null) reviewDraft = it else propInput = it },
+            onSubmit = { executeCodeCad(reviewDraft ?: propInput) }
         )
+        if (reviewDraft != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("确认后只修改「${selectedMesh?.title}」，可先编辑建议。", color = GlassMint,
+                    fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Control("取消载入", enabled = !busy && !listening, fontSize = 15.sp) { reviewDraft = null }
+            }
+        }
         if (failed && status == notice) {
             Text(notice, color = GlassAmber, fontSize = 16.sp)
         } else if (status.isNotBlank() && voiceState.status != VoiceStatus.LISTENING) StatusPill(status, accent = when {
@@ -575,12 +631,39 @@ internal fun CodeCadPropSection(visible: Boolean) {
                         Control("上传道具参考图", enabled = !busy, fontSize = 15.sp) { openPicker(propPicker) { report(it, error = true) } }
                         if (propReference != null) Control("清除参考图", enabled = !busy, fontSize = 15.sp) { propReference = null }
                         Control("对话改模", chosen = refining,
-                            enabled = selectedMesh != null && !busy && !listening, fontSize = 15.sp) {
+                            enabled = selectedMesh != null && reviewDraft == null && !busy && !listening, fontSize = 15.sp) {
                             refineMode = !refining
                         }
                         if (state.developerCodeMode) {
                             Control(if (showCode) "收起源码 ▴" else "查看/编辑源码 ▾", chosen = showCode,
                                 enabled = selectedMesh != null, fontSize = 15.sp) { showCode = !showCode }
+                        }
+                    }
+                    if (selectedMesh != null) {
+                        if (reviewModel == null) {
+                            Text("复核需在设置中填写 DeepSeek 官方直连 LLM Key，基址 https://api.deepseek.com，模型 ID 用 deepseek-chat 或 deepseek-flash。",
+                                color = GlassMuted, fontSize = 15.sp)
+                        } else {
+                            Text("点击后用当前 LLM Key 直连 DeepSeek，向 $reviewModel 发送全场四视角白模图，复核「${selectedMesh.title}」。仅本次使用，可能计费。载入建议后须手动确认改模。",
+                                color = GlassMuted, fontSize = 15.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Control("联网复核白模", enabled = !busy && !listening && reviewDraft == null,
+                                    fontSize = 15.sp) { reviewMesh() }
+                                review?.suggestion?.takeIf { it.isNotBlank() }?.let { suggestion ->
+                                    Control("载入改模建议", enabled = !busy && !listening && reviewDraft == null,
+                                        fontSize = 15.sp) {
+                                        if (sameReviewTarget()) {
+                                            reviewDraft = suggestion
+                                            report("")
+                                        }
+                                    }
+                                }
+                            }
+                            review?.let { result ->
+                                Text(result.finding, color = GlassPaper, fontSize = 16.sp)
+                                if (result.suggestion.isNotBlank()) Text("建议 · ${result.suggestion}",
+                                    color = GlassMint, fontSize = 16.sp)
+                            }
                         }
                     }
                     if (state.developerCodeMode && showCode && selectedProp != null && selectedMesh != null) {
