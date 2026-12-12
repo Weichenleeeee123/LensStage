@@ -181,6 +181,7 @@ object CodeCadEngine {
         data class Bool(val value: Boolean, override val line: Int) : Expr
         data class Var(val name: String, override val line: Int) : Expr
         data class Arr(val items: List<Expr>, override val line: Int) : Expr
+        data class Index(val array: Expr, val index: Expr, override val line: Int) : Expr
         data class Unary(val op: String, val inner: Expr, override val line: Int) : Expr
         data class Binary(val op: String, val left: Expr, val right: Expr, override val line: Int) : Expr
         data class Call(val name: String, val args: List<Expr>, override val line: Int) : Expr
@@ -259,6 +260,8 @@ object CodeCadEngine {
                 }
                 t.type == TokType.IDENT && t.text == "if" -> parseIf()
                 t.type == TokType.IDENT && t.text == "for" -> parseFor()
+                t.type == TokType.IDENT && peekNext().type == TokType.LBRACK ->
+                    throw CodeCadException("数组索引只读，不能作为独立语句或赋值目标", t.line)
                 t.type == TokType.IDENT && peekNext().type == TokType.ASSIGN -> {
                     val name = advance().text
                     advance()
@@ -400,8 +403,19 @@ object CodeCadEngine {
                 TokType.MINUS -> { advance(); Expr.Unary("-", parseUnary(), t.line) }
                 TokType.BANG -> { advance(); Expr.Unary("!", parseUnary(), t.line) }
                 TokType.PLUS -> { advance(); parseUnary() }
-                else -> parsePrimary()
+                else -> parsePostfix()
             }
+        }
+
+        private fun parsePostfix(): Expr {
+            var expr = parsePrimary()
+            while (match(TokType.LBRACK)) {
+                val line = tokens[pos - 1].line
+                val index = parseExpr()
+                expect(TokType.RBRACK, "数组索引缺少 ']'")
+                expr = Expr.Index(expr, index, line)
+            }
+            return expr
         }
 
         private fun parsePrimary(): Expr {
@@ -791,6 +805,17 @@ object CodeCadEngine {
             is Expr.Bool -> expr.value
             is Expr.Var -> scope.get(expr.name, expr.line)
             is Expr.Arr -> expr.items.map { evalExpr(it, scope) }
+            is Expr.Index -> {
+                step(expr.line)
+                val array = evalExpr(expr.array, scope) as? List<*>
+                    ?: throw CodeCadException("只能对数组使用 [索引]", expr.line)
+                val index = asDouble(evalExpr(expr.index, scope), expr.line)
+                if (index != floor(index)) throw CodeCadException("数组索引必须为整数，当前 $index", expr.line)
+                if (index < 0 || index >= array.size) {
+                    throw CodeCadException("数组索引 $index 越界，长度为 ${array.size}，索引从 0 开始", expr.line)
+                }
+                array[index.toInt()]!!
+            }
             is Expr.Unary -> {
                 val v = evalExpr(expr.inner, scope)
                 when (expr.op) {

@@ -7,6 +7,47 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CodeCadSyntaxTest {
+    @Test fun generatedColumnsUseTheRequestedHeightsAndSupportNestedCoordinateLists() {
+        val source = """
+            let heights = [1.90,2.48,3.05,3.62,4.20,3.62,3.05,2.48,1.90]
+            for (i in 0..<9) {
+              let hh = heights[i]
+              translate((i-4)*.55, hh/2, 0) { box(.28,hh,.28) }
+            }
+        """
+        val report = CodeCadEngine.compileGeneratedToModel("columns", source).second
+        assertEquals(9, report.emissionBounds.size)
+        val expected = listOf(1.90f,2.48f,3.05f,3.62f,4.20f,3.62f,3.05f,2.48f,1.90f)
+        assertEquals(expected, report.emissionBounds.map { it.max.y })
+        val nested = CodeCadEngine.compile("""
+            let pairs = [[1,2],[3,4]]
+            let i = 0
+            translate(-pairs[i+1][0]*2,0,0) { box(([2,3])[i],append([1],4)[1],pairs[i][1]) }
+        """)
+        val bounds = nested.emissionBounds.single()
+        assertEquals(-6f, bounds.center.x, 1e-5f)
+        assertEquals(4f, bounds.max.y, 1e-5f)
+        assertEquals(1f, bounds.max.z, 1e-5f)
+    }
+
+    @Test fun arrayReadsFailAtTheirSourceLineWithoutTruncationOrRounding() {
+        for ((script, hint) in listOf(
+            "box(a[-1],1,1)" to "越界",
+            "box(a[2],1,1)" to "越界",
+            "box(a[9999999999999],1,1)" to "越界",
+            "box([][0],1,1)" to "越界",
+            "box(a[.5],1,1)" to "整数",
+            "box(a[true],1,1)" to "数值",
+            "box(a[0][0],1,1)" to "只能对数组",
+            "box(a[0,1,1)" to "缺少",
+            "a[0]=2" to "只读"
+        )) {
+            val error = assertThrows(CodeCadException::class.java) { CodeCadEngine.compile("let a=[1,2]\n$script") }
+            assertEquals(script, 2, error.line)
+            assertTrue(error.message, error.message.orEmpty().contains(hint))
+        }
+    }
+
     @Test fun newScriptsRequireExplicitSegmentCountsButSavedFrustaKeepTheirOriginalDimensions() {
         val source = "let column_r=.125; let column_h=1.3\ncylinder(column_r,column_h,12)"
         val legacy = CodeCadEngine.compileToModel("old", source).second
