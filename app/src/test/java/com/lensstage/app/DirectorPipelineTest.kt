@@ -1,0 +1,74 @@
+package com.lensstage.app
+
+import com.lensstage.app.ai.*
+import com.lensstage.app.domain.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class DirectorPipelineTest {
+    private val cafe = """{"beat":"他等在门口对面的桌边","room":[9,3.5,8],"focus":"guest",
+        "nodes":[
+            {"id":"guest","kind":"actor","pose":"SEATED","at":[-1,0,2]},
+            {"id":"door","kind":"door","wall":"back","at":[1,0,-3]},
+            {"id":"table","kind":"table","at":[-0.6,0,1],"size":[1,0.73,0.6]},
+            {"id":"cup","kind":"column","on":"table","at":[-0.6,0,1],"size":[0.1,0.12,0.1]},
+            {"id":"low","kind":"mesh","brief":"磨砂台灯","at":[-3,0,0]},
+            {"id":"high","copyOf":"low","at":[3,0,0]}],
+        "relations":[{"kind":"visible","subject":"guest","target":"door"},
+            {"kind":"facing","subject":"guest","target":"door"},
+            {"kind":"frame","subject":"guest","target":"door"}]}"""
+    private class Replies(vararg val replies: String): AiTransport by ArkTransport {
+        var calls = 0
+        override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
+            assertTrue("Unexpected network call", calls < replies.size)
+            return JSONObject().put("choices",JSONArray().put(JSONObject().put("message",
+                JSONObject().put("content", replies[calls++]))))
+        }
+    }
+    @Test fun stagingKeepsIndependentIdsAndBuildsOneCopySource(): Unit = runBlocking {
+        val replies = Replies(cafe,"stack { cylinder(.35,.15); cylinder(.06,1.5); sphere(.26,16) }")
+        val frames = mutableListOf<DirectorPreview>()
+        val result = SceneBlueprintClient(replies).buildProgressive(AiSettings(key="fixture"),
+            "他坐在店里，抬头就能看到门",null,Style.SUN,false,{}, { frames += it })
+        assertEquals(2,replies.calls)
+        assertEquals(3,frames.size)
+        assertEquals(setOf(4,5),frames[1].growingIds)
+        assertEquals(result.props,frames.last().props)
+        assertEquals(3,result.props.count { it.buildRole == BuildRole.SHELL })
+        assertEquals(1,result.props.count { it.actorAsset != null })
+        assertEquals(.73f,propBounds(result.props[3]).min.y,.002f)
+        assertEquals(1f,propBounds(result.props[1]).center.x,.01f)
+        assertTrue(result.props[0].rotation.y > 120f)
+        assertTrue(result.props[4].position.x < 0 && result.props[5].position.x > 0)
+        assertNotEquals(frames[0].props[4].model,frames[1].props[4].model)
+        assertEquals(3,directionContext(result.props).getJSONArray("relations").length())
+        assertTrue(result.warnings.toString(),result.warnings.none { "视线" in it })
+    }
+
+    @Test fun cancellationDoesNotRequestMoreModelsOrEmitFinal(): Unit = runBlocking {
+        val replies = Replies(cafe)
+        val error = runCatching {
+            SceneBlueprintClient(replies).buildProgressive(AiSettings(key="fixture"),
+                "等人",null,Style.SUN,false,{}, { throw CancellationException("stop") })
+        }.exceptionOrNull()
+        assertTrue(error is CancellationException)
+        assertEquals(1,replies.calls)
+    }
+
+    @Test fun dependencyCycleFailsEarlyAndFreeGeometryKeepsItsOwnSize() {
+        val bad = cafe.replace("\"id\":\"table\"","\"id\":\"table\",\"on\":\"cup\"")
+        assertThrows(CustomMeshUnavailable::class.java) {
+            DirectorLayout(decodeDirectorGraph(JSONObject(bad), Style.SUN)).snapshots()
+        }
+        val plan = """{"nodes":[{"id":"machine","kind":"mesh","size":[1,1,1],"at":[0,0,0]}]}"""
+        val layout = DirectorLayout(decodeDirectorGraph(JSONObject(plan),Style.SUN))
+        layout.install(0,CodeCadEngine.compileToModel("车间","box(9,3.5,7)").first)
+        val bounds = propBounds(layout.snapshots().single())
+        assertEquals(9f,bounds.max.x-bounds.min.x,.001f)
+        assertEquals(7f,bounds.max.z-bounds.min.z,.001f)
+    }
+}
