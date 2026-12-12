@@ -201,7 +201,9 @@ fun HomeStage(studio: Boolean) {
             val frame = preview.scene
             val animation = frame.construction
             scene.sync(frame)
-            if (animation != null) {
+            if (animation != null && preview.finished) {
+                scene.advanceConstruction(frame, animation.duration)
+            } else if (animation != null) {
                 val start = withFrameNanos { it }
                 while (isActive) {
                     val elapsed = (withFrameNanos { it } - start) * 1e-9f

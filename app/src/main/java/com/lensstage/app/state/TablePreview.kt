@@ -40,8 +40,8 @@ internal class TablePreview(val baseline: SetState, val plan: DirectorPreview) {
 
     // The desk and the table live in separate windows. Never block a build on a hidden table.
     suspend fun awaitGrowth() {
-        val animation = scene.construction ?: return
-        withTimeoutOrNull((animation.duration * 1000).toLong() + 350L) { settled.await() }
+        val duration = scene.construction?.duration ?: 0f
+        withTimeoutOrNull((duration * 1000).toLong() + 350L) { settled.await() }
     }
 
     private companion object {
