@@ -184,6 +184,7 @@ $currentCode
 竖向叠层用 stack { ... } 自底向上装配。每条直接子语句是一层，同层多件用 for/radial 或 translate(0,0,0) { ... } 分组。非叠层结构按共享轴心或挂点定位，接合面略微咬入。
 stack(overlap = 0.02) 自动让下一层底部咬入上一层顶部。grounded { ... } 将一组部件共同落地。floating { ... } 仅用于有意悬浮的装饰。
 建筑原语底部 y=0：pillar(radius,height)，arch(width,height,depth,thickness)（height >= width / 2），stairs(width,height,depth,steps)，wall(width,height,depth,windowCols=0,door=false)，roof(sides,radius,height,flare=0.25,overhang=0.2)，gable_roof(width,height,depth,overhang=0.15)。
+需要自定开孔时用 panel(width,height,depth,openings)；板底 y=0，x、z 居中。openings 是 1..16 个互不接触的 [中心x,底y,宽,高] 贯穿孔，左右与顶部留边，门底可为 0。例 panel(5,3,.2,[[-1,0,1,2],[1,1,1.5,.9]])。
 box 和 cylinder 以几何中心为原点。lantern(radius,height,cordLen=0.15) 原点在顶部挂点，向下延伸。
 变换：translate(x,y,z)，rotate(rx,ry,rz)（度），scale(s) 或 scale(sx,sy,sz)，mirror("x" 或 "z")，radial(count,radius) 内可用 idx。
 点用 [x,y,z]。along(count,start,end) { ... } 沿两点间直线等距复制整组，含两端，不旋转，count 为 2..64 整数，idx 从 0 开始。beam(start,end,width,depth,overlap=0) 用矩形截面实梁连接两点，宽沿水平方向，厚垂直于梁轴和宽度，两端各延伸 overlap，总长 ≤ 24。阵列和连接共用端点变量，圆截面用 tube。

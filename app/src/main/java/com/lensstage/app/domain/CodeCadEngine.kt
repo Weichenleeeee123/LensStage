@@ -29,6 +29,7 @@ object CodeCadEngine {
         "arch" to listOf("width", "height", "depth", "thickness"),
         "stairs" to listOf("width", "height", "depth", "steps"),
         "wall" to listOf("width", "height", "depth", "windowCols", "door"),
+        "panel" to listOf("width", "height", "depth", "openings"),
         "lantern" to listOf("radius", "height", "cordLen"),
         "gable_roof" to listOf("width", "height", "depth", "overhang")
     )
@@ -592,6 +593,16 @@ object CodeCadEngine {
                 "stairs" -> emitShape(MeshPrimitives.stairs(
                     dim("width"), dim("height"), dim("depth"), amount("steps", 1..32)
                 ), line)
+                "panel" -> {
+                    if (cmd.body != null) throw CodeCadException("panel 是实体，不接受代码块", line)
+                    val width = dim("width")
+                    val height = dim("height")
+                    val openings = parseOpenings(param("openings"), width, height, line)
+                    for (cell in MeshPrimitives.panel(width, height, dim("depth"), openings)) {
+                        step(line)
+                        emitShape(cell, line)
+                    }
+                }
                 "wall" -> {
                     val columns = asDouble(optional("windowCols", 0.0), line).roundToInt()
                     if (columns !in 0..16) throw CodeCadException("windowCols 必须在 0..16 范围内", line)
@@ -887,6 +898,34 @@ object CodeCadEngine {
             val d = asDouble(v, line).toFloat()
             if (d < 0f || d > 24f) throw CodeCadException("半径不能为负或大于 24（当前 $d）", line)
             return d
+        }
+
+        private fun parseOpenings(v: Any, width: Float, height: Float, line: Int): List<MeshPrimitives.Opening> {
+            if (v !is List<*> || v.size !in 1..16) {
+                throw CodeCadException("panel 的 openings 应为 1..16 个开口 [[中心x,底y,宽,高],...]", line)
+            }
+            val holes = mutableListOf<MeshPrimitives.Opening>()
+            for ((index, entry) in v.withIndex()) {
+                val label = "panel 第 ${index + 1} 个开口"
+                if (entry !is List<*> || entry.size != 4) {
+                    throw CodeCadException("$label 应为 [中心x,底y,宽,高]", line)
+                }
+                val x = asPosFloat(entry[0]!!, line)
+                val y = asPosFloat(entry[1]!!, line) + 0f // A negative zero must share the floor grid line.
+                val half = posDim(entry[2]!!, line) / 2
+                val top = y + posDim(entry[3]!!, line)
+                val hole = MeshPrimitives.Opening(x-half, x+half, y, top)
+                if (hole.left <= -width/2 || hole.right >= width/2 || y < 0 || top >= height ||
+                    hole.left >= hole.right || top <= y) {
+                    throw CodeCadException("$label 须在板内，左右及顶部要留边，底部可为 0", line)
+                }
+                val conflict = holes.indexOfFirst {
+                    it.right >= hole.left && it.left <= hole.right && it.top >= y && it.bottom <= top
+                }
+                if (conflict >= 0) throw CodeCadException("$label 与第 ${conflict + 1} 个开口重叠或接触", line)
+                holes += hole
+            }
+            return holes
         }
 
         private fun parseVec2List(v: Any, line: Int): List<Pair<Float, Float>> {

@@ -84,4 +84,63 @@ class CodeCadRelationsTest {
         reject("along(64,[0,0,0],[1,0,0]) { sphere(.1,48) }", "超限")
         reject("along(64,[0,0,0],[1,0,0]) { for (j in 0..700) { let x=1 } }", "步数")
     }
+
+    @Test fun panelCutsBothFacesAndReturnsOnlySolidCollisionCells() {
+        val report = CodeCadEngine.compile("panel(5,3,.2,openings=[[-1,-0,1,2],[1,1,1.5,.9]])")
+        fun solid(x: Float, y: Float) = report.emissionBounds.any {
+            x in it.min.x..it.max.x && y in it.min.y..it.max.y
+        }
+        assertFalse(solid(-1f, 0f))
+        assertFalse(solid(-1f, 1.9f))
+        assertFalse(solid(1f, 1.1f))
+        assertTrue(solid(1f, .8f))
+        assertTrue(solid(-1f, 2.1f))
+        assertTrue(solid(1f, 2.1f))
+        // Surface area counts both faces, outside perimeter and reveals. Hidden internal
+        // partitions, missing jambs or zero-area triangles would fail these checks.
+        var area = 0f
+        for (part in report.parts) {
+            val p = part.positions
+            fun edge(a: Int, b: Int) = V3(p[b]-p[a], p[b+1]-p[a+1], p[b+2]-p[a+2])
+            for (i in part.indices.indices step 3) {
+                val a = part.indices[i]*3
+                val u = edge(a, part.indices[i+1]*3)
+                val v = edge(a, part.indices[i+2]*3)
+                val n = part.normals
+                val twice = (u.y*v.z - u.z*v.y)*n[a] + (u.z*v.x - u.x*v.z)*n[a+1] + (u.x*v.y - u.y*v.x)*n[a+2]
+                assertTrue(twice > 0f)
+                area += twice/2
+            }
+        }
+        assertEquals(2*(15f-2f-1.35f) + .2f*(16f+4f+4.8f), area, 1e-4f)
+    }
+
+    @Test fun panelCanFrameAnAsymmetricStackWithCustomRepeatedAttachments() {
+        val script = """
+            let slots = []
+            for (i in 0..2) { slots = append(slots, [0,.4+i*.6,1.7,.28]) }
+            stack(overlap=.01) {
+              box(2.6,.15,.8)
+              panel(2.2,2.4,.2,slots)
+              along(4,[-.9,0,0],[.9,0,0]) { cylinder(.08,.2) }
+              beam([-1.2,0,0],[1.2,0,0],.28,.16)
+            }
+        """
+        val report = CodeCadEngine.compile(script)
+        assertEquals(2.88f, report.emissionBounds.maxOf { it.max.y }, 1e-5f)
+        assertEquals(report.parts, CodeCadEngine.compile(script).parts)
+    }
+
+    @Test fun panelRejectsAmbiguousCutsAndChargesTheCallerBudget() {
+        reject("panel(4,3,.1,[])", "1..16")
+        reject("panel(4,3,.1,[[1,2,3]])", "中心x")
+        reject("panel(4,3,.1,[[1.5,0,1,2]])", "留边")
+        reject("panel(4,3,.1,[[0,1,1,2]])", "留边")
+        reject("panel(4,3,.1,[[0,-.1,1,2]])", "留边")
+        reject("panel(4,3,.1,[[0,0,1,2],[.5,1,.5,1]])", "重叠")
+        reject("panel(4,3,.1,[[0,0,1,2],[1,1,1,1]])", "接触")
+        assertThrows(CodeCadException::class.java) {
+            CodeCadEngine.compileToModel("budget", "panel(4,3,.1,[[0,0,1,2]])", MeshBudget(24,12))
+        }
+    }
 }

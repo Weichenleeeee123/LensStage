@@ -140,8 +140,13 @@ internal object MeshPrimitives {
         fun build() = RawGeometry(pos.toFloatArray(), norm.toFloatArray(), idx.toIntArray())
     }
 
-    fun box(w: Float, h: Float, d: Float): RawGeometry {
-        val hx = w * 0.5f; val hy = h * 0.5f; val hz = d * 0.5f
+    fun box(w: Float, h: Float, d: Float) = slab(-w/2, w/2, -h/2, h/2, d)
+
+    private fun slab(
+        x0: Float, x1: Float, y0: Float, y1: Float, depth: Float,
+        left: Boolean = true, right: Boolean = true, bottom: Boolean = true, top: Boolean = true
+    ): RawGeometry {
+        val hz = depth * .5f
         val b = Builder()
         fun face(
             p0: Triple<Float, Float, Float>, p1: Triple<Float, Float, Float>,
@@ -154,13 +159,37 @@ internal object MeshPrimitives {
             val i3 = b.vertex(p3.first, p3.second, p3.third, nx, ny, nz)
             b.quad(i0, i1, i2, i3)
         }
-        face(Triple(-hx, -hy, hz), Triple(hx, -hy, hz), Triple(hx, hy, hz), Triple(-hx, hy, hz), 0f, 0f, 1f)
-        face(Triple(hx, -hy, -hz), Triple(-hx, -hy, -hz), Triple(-hx, hy, -hz), Triple(hx, hy, -hz), 0f, 0f, -1f)
-        face(Triple(hx, -hy, hz), Triple(hx, -hy, -hz), Triple(hx, hy, -hz), Triple(hx, hy, hz), 1f, 0f, 0f)
-        face(Triple(-hx, -hy, -hz), Triple(-hx, -hy, hz), Triple(-hx, hy, hz), Triple(-hx, hy, -hz), -1f, 0f, 0f)
-        face(Triple(-hx, hy, hz), Triple(hx, hy, hz), Triple(hx, hy, -hz), Triple(-hx, hy, -hz), 0f, 1f, 0f)
-        face(Triple(-hx, -hy, -hz), Triple(hx, -hy, -hz), Triple(hx, -hy, hz), Triple(-hx, -hy, hz), 0f, -1f, 0f)
+        face(Triple(x0, y0, hz), Triple(x1, y0, hz), Triple(x1, y1, hz), Triple(x0, y1, hz), 0f, 0f, 1f)
+        face(Triple(x1, y0, -hz), Triple(x0, y0, -hz), Triple(x0, y1, -hz), Triple(x1, y1, -hz), 0f, 0f, -1f)
+        if (right) face(Triple(x1, y0, hz), Triple(x1, y0, -hz), Triple(x1, y1, -hz), Triple(x1, y1, hz), 1f, 0f, 0f)
+        if (left) face(Triple(x0, y0, -hz), Triple(x0, y0, hz), Triple(x0, y1, hz), Triple(x0, y1, -hz), -1f, 0f, 0f)
+        if (top) face(Triple(x0, y1, hz), Triple(x1, y1, hz), Triple(x1, y1, -hz), Triple(x0, y1, -hz), 0f, 1f, 0f)
+        if (bottom) face(Triple(x0, y0, -hz), Triple(x1, y0, -hz), Triple(x1, y0, hz), Triple(x0, y0, hz), 0f, -1f, 0f)
         return b.build()
+    }
+
+    data class Opening(val left: Float, val right: Float, val bottom: Float, val top: Float)
+
+    /** A shared cut grid keeps adjoining edges identical. Emit only exterior faces and keep
+     * separate collision bounds for solid cells so actors can pass through a door. */
+    fun panel(width: Float, height: Float, depth: Float, openings: List<Opening>): Sequence<RawGeometry> = sequence {
+        val xs = (listOf(-width/2, width/2) + openings.flatMap { listOf(it.left, it.right) }).distinct().sorted()
+        val ys = (listOf(0f, height) + openings.flatMap { listOf(it.bottom, it.top) }).distinct().sorted()
+        val cells = Array(xs.lastIndex) { BooleanArray(ys.lastIndex) { true } }
+        for (hole in openings) {
+            val rows = ys.indexOf(hole.bottom) until ys.indexOf(hole.top)
+            for (x in xs.indexOf(hole.left) until xs.indexOf(hole.right)) {
+                for (y in rows) cells[x][y] = false
+            }
+        }
+        fun solid(x: Int, y: Int) = cells.getOrNull(x)?.getOrNull(y) == true
+        for (x in cells.indices) for (y in cells[x].indices) {
+            if (cells[x][y]) yield(slab(
+                xs[x], xs[x+1], ys[y], ys[y+1], depth,
+                left = !solid(x-1, y), right = !solid(x+1, y),
+                bottom = !solid(x, y-1), top = !solid(x, y+1)
+            ))
+        }
     }
 
     fun cylinder(rBottom: Float, rTop: Float, h: Float, segs: Int = 24): RawGeometry {
