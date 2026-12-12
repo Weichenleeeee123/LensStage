@@ -287,7 +287,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         if (fixtures.size != graph.lights.length()) throw CustomMeshUnavailable("灯光信息缺失")
         val lights = stageLighting(fixtures, graph.style, initialTarget).mapIndexed { i, p -> p.copy(id = items.size+i) }
         fun snapshot(label: String, growing: Set<Int>) =
-            DirectorPreview(items + lights,graph.style,graph.camera,label,growing)
+            DirectorPreview(items + lights,graph.style,graph.camera,label,growing,graph.risks)
         preview(snapshot(graph.beat, items.mapTo(mutableSetOf()) { it.id }))
         val customIds = layout.custom.flatMap(layout::instances).toSet()
         var vertices = CodeCadEngine.MAX_VERTICES
@@ -319,7 +319,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         val warnings = (layout.notices + solved.warnings).toList()
         val props = solved.props + lights
         val status = warnings.firstOrNull()?.let { "请检查 · $it" } ?: "布景完成 · ${items.size} 件"
-        preview(DirectorPreview(props,graph.style,solved.camera,status, emptySet()))
+        preview(DirectorPreview(props,graph.style,solved.camera,status, emptySet(),graph.risks))
         return BlueprintResult(props,status,graph.style,solved.camera,warnings=warnings)
     }
 

@@ -80,6 +80,7 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
     var directionGesture by remember(state.sceneRevision) { mutableStateOf<Any?>(null) }
     var buildJob by remember { mutableStateOf<Job?>(null) }
     var brief by remember { mutableStateOf("") }
+    var inspection by remember { mutableStateOf<Pair<Long, List<String>>?>(null) }
     var frame by remember { mutableStateOf<TablePreview?>(null) }
     var original by remember { mutableStateOf(false) }
     val previewVisible by rememberUpdatedState(visible && !original)
@@ -206,6 +207,7 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                         report("片场已更新，请重新提交造景", error = true)
                         return@runOperation
                     }
+                    inspection = store.state.value.sceneRevision to result.warnings
                     report(result.source)
                 }
                 is SceneIntent.Patch -> {
@@ -318,6 +320,10 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                 frame?.let { preview ->
                     if (brief.isNotBlank()) Text(brief, color = GlassPaper, fontSize = 16.sp,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    preview.plan.risks.firstOrNull()?.let {
+                        Text("拍摄提醒 · $it", color = GlassMuted, fontSize = 15.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                     if (preview.plan.label != brief) Text(preview.plan.label, color = GlassMint,
                         fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -328,6 +334,14 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                 busy || listening -> GlassCyan
                 else -> GlassMint
             }, pulsing = busy || listening || state.construction != null, modifier = Modifier.fillMaxWidth())
+            if (!busy) inspection?.takeIf { it.first == state.sceneRevision && it.second.isNotEmpty() }?.let { (_, checks) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("生成时发现 ${checks.size} 处待检查", modifier = Modifier.weight(1f),
+                        color = GlassAmber, fontSize = 16.sp)
+                    Control("收起", fontSize = 15.sp, tier = ControlTier.GHOST) { inspection = null }
+                }
+                checks.forEach { Text(it, color = GlassPaper, fontSize = 15.sp) }
+            }
             if (notice == "已切换片场 · 可按 ↶ 撤销" && status != notice) {
                 StatusPill(notice)
             }

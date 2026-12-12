@@ -10,6 +10,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorPipelineTest {
+    @Test fun duplicateSeatIsReplannedBeforeBuildingAndRisksStaySeparateFromChecks(): Unit = runBlocking {
+        val duplicate = cafe.replace("\"kind\":\"mesh\",\"brief\":\"磨砂台灯\",\"at\":[-3,0,0]",
+            "\"kind\":\"mesh\",\"name\":\"额外座椅\",\"at\":[-1,0,2]")
+        val corrected = JSONObject(cafe).put("risks",JSONArray().put("注意门口逆光").put("")).toString()
+        val replies = Replies(duplicate,corrected,"box(.3,.6,.3)")
+        val frames = mutableListOf<DirectorPreview>()
+        val result = SceneBlueprintClient(replies).buildProgressive(AiSettings(key="fixture"),
+            "他坐在店里等人",null,Style.SUN,false,{}, { frames += it })
+        assertEquals(3,replies.calls)
+        assertEquals(listOf("注意门口逆光"),frames.first().risks)
+        assertFalse("注意门口逆光" in result.warnings)
+    }
+
     @Test fun truncatedButParsableReplyNeedsFreshCompleteCode(): Unit = runBlocking {
         var calls = 0
         val transport = object : AiTransport by ArkTransport {

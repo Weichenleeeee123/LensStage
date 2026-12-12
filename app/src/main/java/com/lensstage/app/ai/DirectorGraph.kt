@@ -21,7 +21,7 @@ internal const val DIRECTOR_PROMPT = """你是空间导演，听懂大白话，�
 字段 beat 是一句给导演看的调度简报，risks 是最多三条待验证的疑问或冲突，style 为 RAIN/NEON/SUN 之一，仅决定氛围。默认空台（open），不要输出旧版 stage_shell、hero 或 props。
 room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙，前侧敞开供摄影。室外或单品用 null。严禁再造套房。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
 nodes 是 1..22 个独立对象数组。每个节点格式 {"id":"短英文ID","name":"简短中文名","kind":"mesh","at":[x,底部y,z],"size":[宽,高,深],"yaw":0,"brief":"局部几何要求"}。at 是底面中心，yaw 绕 Y 轴的角度，零度正面朝 +Z。focus 填一个需突出的物件ID。演员必须独立建节点，绝不能画进物件网格。kind 仅可选：
-actor 另给 pose 为 STANDOFF、GLANCE、REACH、SPRINT、STOOP、SEATED 或 KNEEL。SEATED 自带座椅，勿重复做椅子。人不需要 size。
+actor 另给 pose 为 STANDOFF、GLANCE、REACH、SPRINT、STOOP、SEATED 或 KNEEL。SEATED 自带座椅，只另建空椅子。人不需要 size。尺寸比喻不引入额外物件或人物，actor 总是完整演员，不能用来表示一只手。必须写 risks 数组，列出具体的拍摄难点，确无疑问可填 []。
 mesh 代表任何独特物件（每场最多3种）。brief 只写这个物体的轮廓、关键数量、比例、装配轴、锚点、接触、负空间及禁忌，传给独立建模师。不包括全场、其他独立物件或演员。一个复杂单品的机械部件作为同一 mesh 共同建模。相同物体另设独立节点，用 copyOf 填前一 mesh 的 ID，位置朝向分开，复用同样形状。绝大多数创意物体直接用 mesh。
 block 矩形物体，column 圆柱，table 桌子，shelf 书架（可给 count 层数），panel 隔断，door 门，window 窗。基础体按 size 精确搭建。室内门窗必须另给 wall 为 back、left 或 right，程序按 at 投影到墙面并开洞，门窗不得重叠。门单独成节点，不能藏进墙里。物件可写 on 为另一支撑物 ID，自动贴合其顶面，at 的 X/Z 仍为世界坐标。三面靠墙书架拆成三件，按房间尺寸分别沿墙排布；切勿把多件当一个缩小的组合模型。可选 tint 为 0..1 的 RGB。
 relations 是可验证的关系数组，每条 {"kind":"visible","subject":"a","target":"b","via":"c"}，via 可选，引用节点 id。facing 表示 a 面向 b，visible 为 a 看见 b，hidden 为 a 看不见 b，peek 为 a 借 c 掩护偷看 b（必填 via，b 视线应朝别处），path 为 a 到 b 有通道，frame 为 a 和 b 同框，occlude 为镜头看去 a 遮住 b。visible/hidden 的 subject 也可填 camera。涉及对视、等门、躲藏或多人关系，务必给出关系和关键同框，先想好谁挡谁，不能让双方同时沿同一条视线单向穿墙。
@@ -90,6 +90,12 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
             BuildRole.DRESSING,obj.optInt("count",5).coerceIn(1,12),tint)
         keys[id] = index
     }
+    for (actor in nodes.filter { it.pose == Asset.SEATED }) {
+        val duplicate = nodes.firstOrNull {
+            it.kind == "mesh" && it.at == actor.at && ("椅" in it.name || "chair" in it.name.lowercase())
+        }
+        if (duplicate != null) invalid("${actor.name} 已自带座椅，请移除重叠的 ${duplicate.key}，将其引用改为 ${actor.key}，保留独立空椅")
+    }
     if (nodes.count { it.kind == "mesh" && it.copyOf == null } > 3) invalid("独立复杂模型超过三种，可将相同物件设为复用")
     val focus = plan.key("focus")?.let { keys[it] } ?: nodes.indexOfFirst { it.kind == "mesh" }.coerceAtLeast(0)
     val primary = if (nodes[focus].kind != "actor") focus else nodes.indexOfFirst { it.kind != "actor" }
@@ -127,5 +133,6 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
     }
     return DirectorGraph(plan.key("beat")?.take(80) ?: nodes[focus].name,style,room,nodes,focus,relations,
         CameraSetup(Camera.aimed(eye,target).bounded(),focal),lights,
-        List(minOf(3,risks?.length() ?: 0)) { risks!!.optString(it).take(90) })
+        List(minOf(3,risks?.length() ?: 0)) { risks!!.opt(it) }
+            .filterIsInstance<String>().map { it.trim().take(90) }.filter { it.isNotBlank() }.distinct())
 }

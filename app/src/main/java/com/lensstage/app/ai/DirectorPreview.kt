@@ -10,5 +10,6 @@ internal data class DirectorPreview(
     val style: Style,
     val camera: CameraSetup,
     val label: String,
-    val growingIds: Set<Int>
+    val growingIds: Set<Int>,
+    val risks: List<String> = emptyList()
 )
