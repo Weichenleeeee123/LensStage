@@ -42,8 +42,9 @@ private fun Prop.face(point: V3): Prop {
 
 private val kinds = setOf("facing", "visible", "hidden", "peek", "path", "frame", "occlude")
 
-private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>) {
-    val objects = props.filter { it.lamp == null }.associate { it.id to SightProp(it) }.toMutableMap()
+private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, context: BlockingScene? = null) {
+    val objects: MutableMap<Int, SightProp> = context?.objects ?:
+        props.filter { it.lamp == null }.associate { it.id to SightProp(it) }.toMutableMap()
     operator fun get(id: Int) = objects.getValue(id)
 
     val warnings = mutableListOf<String>()
@@ -59,19 +60,31 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>) {
         if (requests.size > 32) warnings += "调度关系超过 32 条"
     }
 
+    private val relations = context?.intents ?: intents
+
     fun clear(start: V3, end: V3, from: Int, to: Int) =
         objects.none { (id, obj) -> id != from && id != to && obj.blocks(start, end) }
 
     private fun path(a: SightProp, b: SightProp): Boolean {
         val start = a.prop.position
         val end = b.bounds.center.copy(y = b.bounds.min.y)
-        val side = (end + start * -1f).side()
-        // Sample shoulder width at shin, hip and head heights to catch low curbs and lintels.
-        for (height in listOf(.16f, .84f, 1.63f)) for (offset in -1..1) {
-            val delta = (V3(y = height) + side * (.28f * offset)) * a.prop.scale
-            if (!clear(start + delta, end + delta, a.prop.id, b.prop.id)) return false
+        fun walk(p: V3, q: V3): Boolean {
+            val side = (q + p * -1f).side()
+            // Sample shoulder width at shin, hip and head heights.
+            for (height in listOf(.16f, .84f, 1.63f)) for (offset in -1..1) {
+                val delta = (V3(y = height) + side * (.28f * offset)) * a.prop.scale
+                if (!clear(p + delta, q + delta, a.prop.id, b.prop.id)) return false
+            }
+            return true
         }
-        return true
+        if (walk(start, end)) return true
+        // A concealed actor can step out from cover before walking towards the reader.
+        if (relations.none { it.kind == "peek" && it.subject == a.prop.id && it.target == b.prop.id }) return false
+        val side = (end + start * -1f).side()
+        return listOf(.5f, -.5f, .9f, -.9f).any {
+            val corner = start + side * it
+            insideStageDeck(a.prop.copy(position = corner)) && walk(start, corner) && walk(corner, end)
+        }
     }
 
     private fun peeking(a: SightProp, b: SightProp, cover: SightProp): Boolean {
@@ -96,7 +109,67 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>) {
                     obj.blocks(center + delta * -1f, center)) }) continue
             return candidate
         }
-        return a
+        if (a.prop.direction == null) return a
+        // Extend the two silhouette tangents from the reader past the cover. Bounds
+        // propose positions only: the mesh must actually mask the body and clear the eyes.
+        val origin = a.prop.position
+        val eye = b.focus.copy(y = origin.y)
+        val bounds = cover.bounds
+        val rays = listOf(bounds.min.x, bounds.max.x).flatMap { x ->
+            listOf(bounds.min.z, bounds.max.z).map { z -> V3(x, origin.y, z) + eye * -1f }
+        }
+        var best = a
+        var distance = 3f
+        for (ray in rays) {
+            val normal = ray.side()
+            if (hypot(ray.x, ray.z) < .01f) continue
+            val projections = rays.map { it.x * normal.x + it.z * normal.z }
+            if (projections.min() < -.001f && projections.max() > .001f) continue
+            val outward = normal * (if (projections.sum() < 0f) 1f else -1f)
+            val along = ray * (1f / hypot(ray.x, ray.z))
+            for (step in 1..16) for (offset in listOf(.16f, .12f, .08f, .04f, 0f, -.04f)) {
+                val at = eye + ray + along * (.1f * step) + outward * (offset * a.prop.scale)
+                val travel = origin.distance(at)
+                if (travel > distance) continue
+                val prop = a.prop.copy(position = at).face(b.focus)
+                if (!insideStageDeck(prop)) continue
+                val candidate = SightProp(prop)
+                if (!peeking(candidate, b, cover) || !fitsByCover(candidate, cover, origin)) continue
+                best = candidate
+                distance = travel
+            }
+        }
+        return best
+    }
+
+    private fun fitsByCover(candidate: SightProp, cover: SightProp, origin: V3): Boolean {
+        val prop = candidate.prop
+        val at = prop.position
+        val hip = V3(y = .9f * prop.scale)
+        if (objects.any { (id, obj) -> id != prop.id && id != cover.prop.id &&
+                (obj.bounds.distance(candidate.bounds) < .01f || obj.blocks(origin + hip, at + hip)) }) return false
+        if (cover.bounds.distance(candidate.bounds) > 0f) return true
+        // The turned GLANCE pose has a wide, empty corner in its world AABB.
+        // Keep the whole torso outside the shelf envelope, even between boards.
+        if (prop.actorAsset != Asset.GLANCE ||
+            cover.bounds.distance(Bounds3(at, at + hip)) < .19f * prop.scale) return false
+        // Probe the extended hands and rear foot from the authored GLANCE pose.
+        return listOf(V3(-.48f, 1.12f, -.16f), V3(.08f, 1.13f, .32f), V3(-.18f, .1f, -.21f)).all {
+            val point = at + it.turn(prop.rotation.y) * prop.scale
+            cover.bounds.distance(Bounds3(point, point)) >= .08f * prop.scale && !cover.blocks(at + hip, point)
+        }
+    }
+
+    private fun unnoticed(reader: SightProp, observer: SightProp, via: Int?): Boolean {
+        val turn = heads[reader.prop.actorAsset]?.second ?: return false
+        val peek = relations.firstOrNull { it.kind == "peek" && it.subject == observer.prop.id &&
+            it.target == reader.prop.id && (via == null || it.via == via) } ?: return false
+        // Eye-to-eye visibility is reciprocal. A peek escapes notice only outside
+        // the reader's 120-degree attention cone, with the specified cover in use.
+        val gaze = V3(z = 1f).turn(reader.prop.rotation.y + turn)
+        val d = observer.focus + reader.focus * -1f
+        return d.x * gaze.x + d.z * gaze.z < .5f * hypot(d.x, d.z) &&
+            peeking(observer, reader, this[checkNotNull(peek.via)])
     }
 
     fun arrange() {
@@ -122,8 +195,9 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>) {
             }
             when (kind) {
                 "visible" -> if (!clear(from.focus, to.focus, a, b)) warnings += "${pair}之间的视线受阻"
-                "hidden" -> if (via?.let { !this[it].blocks(from.focus, to.focus) }
-                        ?: clear(from.focus, to.focus, a, b)) warnings += "${pair}之间缺少指定遮挡"
+                "hidden" -> if ((via?.let { !this[it].blocks(from.focus, to.focus) }
+                        ?: clear(from.focus, to.focus, a, b)) && !unnoticed(from, to, via))
+                    warnings += "${pair}之间缺少指定遮挡"
                 "peek" -> if (!peeking(from, to, this[checkNotNull(via)])) warnings += "${pair}未同时满足露眼和掩身"
                 "path" -> if (!path(from, to)) warnings += "${pair}之间的直线走位通道受阻"
             }
@@ -237,6 +311,18 @@ internal fun inspectBlocking(
     val scene = BlockingScene(props, intents)
     scene.checkActors()
     return (scene.warnings + Composition(scene, target).issues(camera)).distinct()
+}
+
+/** Share spatial indices while keeping each diagnostic attached to its own relation. */
+internal fun inspectRelations(
+    props: List<Prop>, intents: List<BlockingIntent>, setup: CameraSetup, target: V3
+): List<List<String>> {
+    val context = BlockingScene(props, intents)
+    return intents.map { intent ->
+        val scene = BlockingScene(props, listOf(intent), context)
+        scene.checkActors()
+        (scene.warnings + Composition(scene, target).issues(setup)).distinct()
+    }
 }
 
 internal fun solveBlocking(
