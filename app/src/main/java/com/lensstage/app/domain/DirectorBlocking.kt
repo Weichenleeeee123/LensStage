@@ -202,7 +202,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
         val start = first.camera.position
         val center = framed.fold(target) { p, id -> p + scene[id].focus } * (1f / (framed.size + 1))
         val offset = (start + center * -1f).let { if (hypot(it.x, it.z) < .3f) V3(0f, .3f, 4f) else it }
-        fun penalty(errors: List<String>) = errors.sumOf { when (it) {
+        fun penalty(errors: List<String>) = errors.fold(0) { sum, issue -> sum + when (issue) {
             proximity -> 300
             blocked -> 100
             else -> 50

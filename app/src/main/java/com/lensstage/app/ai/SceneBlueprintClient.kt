@@ -13,7 +13,8 @@ import org.json.JSONObject
 
 data class BlueprintResult(
     val props: List<Prop>, val source: String, val style: Style, val camera: CameraSetup? = null,
-    val fallbackReason: String? = null
+    val fallbackReason: String? = null,
+    val warnings: List<String> = emptyList()
 )
 
 internal enum class ScenePhase(val label: String) {
@@ -51,12 +52,18 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
     ): BlueprintResult = build(config, script, reference, style, false, onProgress)
 
     private suspend fun build(
+        config: AiSettings, script: String, reference: ByteArray?, style: Style,
+        useCustomDirection: Boolean, onProgress: suspend (ScenePhase) -> Unit
+    ) = buildProgressive(config, script, reference, style, useCustomDirection, onProgress) {}
+
+    suspend fun buildProgressive(
         config: AiSettings,
         script: String,
         reference: ByteArray?,
         style: Style,
         useCustomDirection: Boolean,
         onProgress: suspend (ScenePhase) -> Unit,
+        onPreview: suspend (DirectorPreview) -> Unit,
     ): BlueprintResult =
         withContext(Dispatchers.Default) {
             val llm = config.forLlm()
@@ -81,24 +88,29 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                                     .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference))))
                         } else userText
                         val messages = JSONArray()
-                            .put(JSONObject().put("role", "system").put("content", instructions +
+                            .put(JSONObject().put("role", "system").put("content", DIRECTOR_PROMPT +
                                 "\n本次光色方向为 ${chosenStyle.name}，不由光色推断主体种类。"))
                             .put(JSONObject().put("role", "user").put("content", userContent))
                         val body = JSONObject().put("model", llm.vision).put("messages", messages)
-                            .put("max_tokens", 1600).put("response_format", JSONObject().put("type", "json_object"))
+                            .put("max_tokens", 3000).put("response_format", JSONObject().put("type", "json_object"))
                         val reply = transport.post(llm, "chat/completions", body)
                         reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
                     }
                     if (raw != null) {
                         val plan = parsePlan(raw)
-                        val result = if (plan.has("stage_shell") || plan.has("hero") || !plan.has("props")) {
+                        val result = if (plan.has("nodes")) {
+                            val graph = decodeDirectorGraph(plan, chosenStyle)
+                            onProgress(ScenePhase.HERO)
+                            assembleGraph(graph, config, onPreview)
+                        } else if (plan.has("stage_shell") || plan.has("hero") || !plan.has("props")) {
                             if (plan.optJSONObject("hero") == null) throw CustomMeshUnavailable("缺少主体方案")
                             assemble(plan, chosenStyle, script, config, onProgress)
                         } else {
                             decodeFullSet(raw, chosenStyle, llm)
                         }
                         result.fallbackReason?.let { throw CustomMeshUnavailable(it) }
-                        if (result.props.none { it.model is Model.CodeMesh }) throw CustomMeshUnavailable("没有生成主体模型")
+                        if (!plan.has("nodes") && result.props.none { it.model is Model.CodeMesh })
+                            throw CustomMeshUnavailable("没有生成主体模型")
                         onProgress(ScenePhase.BUILD)
                         return@withContext result.withReferenceNote()
                     }
@@ -145,7 +157,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
     ): SceneIntent = withContext(Dispatchers.Default) {
         val llm = config.forLlm()
         require(llm.llmReady) { "此项微调需要在线模型" }
-        val scene = JSONObject().put("style", style.name).put("hero_id", sceneHero(props)?.id ?: JSONObject.NULL)
+        val scene = directionContext(props).put("style", style.name).put("hero_id", sceneHero(props)?.id ?: JSONObject.NULL)
         val contents = JSONArray()
         val lights = JSONArray()
         fun vector(p: V3) = JSONArray().put(p.x.toDouble()).put(p.y.toDouble()).put(p.z.toDouble())
@@ -239,13 +251,52 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         else -> style
     }
 
-    private val instructions = """你是 LensStage 电影导演。只输出一个 JSON 对象，字段如下：
-style 是 RAIN、NEON、SUN 之一，仅决定光色氛围。stage_shell 为 { "type":..., "palette":..., "options":{} }，只负责侧面与后景。默认 open（空台），适合独立道具、自然环境、自定义空间和无建筑背景。仅当导演确实需要对应建筑时才选择 courtyard、street、terrace、interior、plaza，palette 选 rain/warm/jade/cyber。庭院选项 corridor_height、lanterns、bridge，街巷 street_width（5.5..8）、skybridge、neon，露台 steps、rail_lamps，室内 arches，广场 columns（4..10）。不合场景的装饰开关明确给 false。
-hero 必填 {"title":"主体名","brief":"完整造型说明","position":[0,0,-1.8],"yaw":0,"max_width":4.2,"max_depth":4.2}。主体可为任何物体或组合，忠于指令与参考图，不套用场景类别的惯常建筑。下游建模师只看 brief 和空间约束，请在 brief 重述主体、数量、禁忌，指定真实宽高深、主次体块比例、标志轮廓、负空间、接合、朝向、明暗材质与景别下最重要的细节。勿将环境和演员焊在主体上。
-open 模式下可把导演指定的整组布景作为 hero 建造，无需套用建筑，最大宽 12 米、深 9 米、高 7 米。按实际占地指定 max_width 与 max_depth。圆形底座的宽、深均等于直径。导演明确指定的尺寸优先，未指定的方向为模型留足余量。
-props 必填数组，仅列叙事需要的演员道具，遵守空镜和人数要求，无则 []。条目格式 {"asset":"素材名","position":[x,y,z],"rotation":[0,yaw,0],"scale":1}，素材限 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STOOP、SPRINT、BACK_TO_BACK、STREETLAMP、TABLE。人物避开主体占地和视线，前中后景错开。
-lights 为至多三盏主、辅、轮廓灯的数组，条目 {"asset":"SOFT","position":[-3,4,3],"gel":"WHITE","intensity":12000}。asset 选 AMBER、CYAN、SOFT，gel 选 WARM、COOL、WHITE。灯高 2.5..5.5，亮度 1..30000，默认瞄准主体中心，可加 target:[x,y,z] 指向具体部位。
-camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要求改变角度与景别，target 落在主体关键部位，focal 选 24/35/50/85。全景留轮廓边距，特写突出一个视觉焦点。单位米、度，X 向右，Y 向上，镜头通常从 +Z 看向 -Z。物件 X ∈ [-6,6]，Z ∈ [-6.5,4.5]。"""
+    private suspend fun assembleGraph(
+        graph: DirectorGraph, config: AiSettings, preview: suspend (DirectorPreview) -> Unit
+    ): BlueprintResult {
+        val layout = DirectorLayout(graph)
+        val models = CodeCadClient(transport)
+        var items = layout.snapshots()
+        val initialTarget = propBounds(items[graph.focus]).center
+        val fixtures = decodeProps(graph.lights, initialTarget, requirePose = true)
+        if (fixtures.size != graph.lights.length()) throw CustomMeshUnavailable("灯光信息缺失")
+        val lights = stageLighting(fixtures, graph.style, initialTarget).mapIndexed { i, p -> p.copy(id = items.size+i) }
+        fun snapshot(label: String, growing: Set<Int>) =
+            DirectorPreview(items + lights,graph.style,graph.camera,label,growing)
+        preview(snapshot(graph.beat, items.mapTo(mutableSetOf()) { it.id }))
+        val customIds = layout.custom.flatMap(layout::instances).toSet()
+        var vertices = CodeCadEngine.MAX_VERTICES
+        var triangles = CodeCadEngine.MAX_TRIANGLES
+        fun charge(model: Model.CodeMesh, copies: Int) {
+            vertices -= copies * model.parts.sumOf { it.positions.size / 3 }
+            triangles -= copies * model.parts.sumOf { it.indices.size / 3 }
+            if (vertices < 0 || triangles < 0) throw CustomMeshUnavailable("整场模型超出预算，请简化次要物件")
+        }
+        items.filterNot { it.id in customIds }.forEach { (it.model as? Model.CodeMesh)?.let { m -> charge(m,1) } }
+        for ((i,id) in layout.custom.withIndex()) {
+            val n = layout.nodes[id]
+            val copies = layout.instances(id)
+            val remaining = layout.custom.drop(i + 1).sumOf { layout.instances(it).size }
+            val budget = MeshBudget((vertices - remaining*1024)/copies.size, (triangles - remaining*1536)/copies.size)
+            if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
+            val context = """本次只生成一件独立物体「${n.name}」，不要造房间、地面、演员或相邻道具。装配相连的部件共享尺寸和支点。
+局部原点在底面中心，正面朝 +Z，宽、高、深约 ${n.size.x}、${n.size.y}、${n.size.z} 米。外部位置与朝向已由片场处理。
+若指令要求悬空或漂浮，仅对明确悬浮的构件用 floating。推荐机位 ${graph.camera.focal}mm。"""
+            val result = models.generate(config,n.brief,title=n.name,budget=budget,stageContext=context,requireGenerated=true)
+            charge(result.model,copies.size)
+            layout.install(id,result.model)
+            items = layout.snapshots()
+            preview(snapshot("${i+1}/${layout.custom.size} · ${n.name} 已搭好",copies.toSet()))
+        }
+        val placed = layout.arrangeActors(items)
+        val target = propBounds(placed[graph.focus]).center
+        val solved = solveBlocking(placed,graph.relations,graph.camera,target)
+        val warnings = (layout.notices + solved.warnings).toList()
+        val props = solved.props + lights
+        val status = warnings.firstOrNull()?.let { "请检查 · $it" } ?: "布景完成 · ${items.size} 件"
+        preview(DirectorPreview(props,graph.style,solved.camera,status, emptySet()))
+        return BlueprintResult(props,status,graph.style,solved.camera,warnings=warnings)
+    }
 
     private suspend fun assemble(
         plan: JSONObject,
