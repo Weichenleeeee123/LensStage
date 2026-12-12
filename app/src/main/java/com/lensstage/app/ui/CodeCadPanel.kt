@@ -45,12 +45,17 @@ import com.lensstage.app.domain.VoiceUiState
 import com.lensstage.app.domain.resolveSceneCommand
 import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.state.LensStageStore
+import com.lensstage.app.state.TablePreview
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.haptic.controllerHapticFeedback
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.graphics.SpatialHoverStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,6 +74,16 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
     var replaceRequest by remember(state.sceneRevision) { mutableStateOf<String?>(null) }
     var pickerRevision by remember { mutableLongStateOf(-1L) }
     var directionGesture by remember(state.sceneRevision) { mutableStateOf<Any?>(null) }
+    var buildJob by remember { mutableStateOf<Job?>(null) }
+    var brief by remember { mutableStateOf("") }
+    var frame by remember { mutableStateOf<TablePreview?>(null) }
+    var original by remember { mutableStateOf(false) }
+    val previewVisible by rememberUpdatedState(visible && !original)
+    val displayed = frame?.takeIf { visible && !original && it.appliesTo(state) }
+    DisposableEffect(displayed) {
+        displayed?.let(store::showPreview)
+        onDispose { displayed?.let(store::hidePreview) }
+    }
 
     fun commitDirection() {
         store.commitGestureUndo(directionGesture)
@@ -86,6 +101,18 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
         failed = error
     }
 
+    fun stopBuild(message: String) {
+        buildJob?.cancel()
+        frame?.let(store::hidePreview)
+        frame = null
+        progress = message
+        report(message)
+    }
+
+    LaunchedEffect(frame?.appliesTo(state)) {
+        if (frame?.appliesTo(store.state.value) == false) stopBuild("片场已更改，已停止造景")
+    }
+
     fun runOperation(label: String, operation: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -96,9 +123,16 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                 operation()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: CustomMeshUnavailable) {
+                report(e.message.orEmpty(), error = true)
             } catch (e: Exception) {
                 report("${label.removeSuffix("…")}失败 · ${e.message ?: "未知错误"}", error = true)
             } finally {
+                frame?.let(store::hidePreview)
+                frame = null
+                brief = ""
+                original = false
+                buildJob = null
                 progress = ""
                 busy = false
             }
@@ -142,17 +176,29 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                         report("离线模式 · 已保留片场，请选下方灵感片场或配置在线模型", error = true)
                         return@runOperation
                     }
+                    buildJob = currentCoroutineContext().job
                     val image = withContext(Dispatchers.IO) { castFile?.readBytes() }
-                    val result = client.build(context, config, instruction, image, baseline.style,
-                        useCustomDirection = baseline.customStylePrompt.isNotBlank() || castFile != null || baseline.builtInCastStyle != null) { phase ->
-                        withContext(Dispatchers.Main.immediate) { progress = phase.label }
-                    }
+                    val result = client.buildProgressive(config, instruction, image, baseline.style,
+                        useCustomDirection = baseline.customStylePrompt.isNotBlank() || castFile != null || baseline.builtInCastStyle != null,
+                        onProgress = { phase ->
+                            withContext(Dispatchers.Main.immediate) { progress = phase.label }
+                        },
+                        onPreview = { plan ->
+                            withContext(Dispatchers.Main.immediate) {
+                                if (previewVisible) frame?.awaitGrowth()
+                                ensureActive()
+                                if (frame == null) brief = plan.label
+                                frame = TablePreview(baseline, plan)
+                            }
+                        })
                     if (config.canUseTrialLlm) store.refreshTrialQuotaAsync()
                     if (result.fallbackReason != null) {
                         report("已保留片场 · ${result.fallbackReason}，请重试或选灵感片场", error = true)
                         return@runOperation
                     }
-                    if (!store.replaceSceneIfUnchanged(baseline, result.props, instruction, result.style, result.camera)) {
+                    if (previewVisible) frame?.awaitGrowth()
+                    currentCoroutineContext().ensureActive()
+                    if (!store.replaceSceneIfUnchanged(baseline, result.props, instruction, result.style, result.camera, frame)) {
                         report("片场已更新，请重新提交造景", error = true)
                         return@runOperation
                     }
@@ -254,7 +300,24 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                     Control("取消", tier = ControlTier.GHOST, fontSize = 15.sp) { replaceRequest = null }
                 }
             }
-            if (failed && status == notice) {
+            if (buildJob != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(progress, color = GlassCyan, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    if (frame != null && state.hasScene) {
+                        Control(if (original) "看预览" else "看原景", fontSize = 16.sp) { original = !original }
+                    }
+                    Control("取消造景", fontSize = 16.sp, tier = ControlTier.GHOST) {
+                        stopBuild("已取消造景，片场未替换")
+                    }
+                }
+                frame?.let { preview ->
+                    if (brief.isNotBlank()) Text(brief, color = GlassPaper, fontSize = 16.sp,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (preview.plan.label != brief) Text(preview.plan.label, color = GlassMint,
+                        fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            } else if (failed && status == notice) {
                 Text(notice, color = GlassAmber, fontSize = 16.sp)
             } else if (status.isNotBlank() && voiceState.status != VoiceStatus.LISTENING) StatusPill(status, accent = when {
                 voiceError || (!busy && !listening && failed) -> GlassAmber
