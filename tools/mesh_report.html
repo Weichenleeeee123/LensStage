@@ -14,7 +14,7 @@
 <script>
 const runs=JSON.parse(document.querySelector('#payload').textContent)
 const el=s=>document.getElementById(s)
-let index=Math.min(1,runs.length-1),selected=''
+let index=0,selected=''
 function add(p,tag,text,cl=''){const node=document.createElement(tag);node.textContent=text;node.className=cl;p.append(node);return node}
 function button(p,text,on,action){const n=add(p,'button',text);n.setAttribute('aria-pressed',String(on));n.onclick=action;return n}
 function table(box,title,head,rows){
