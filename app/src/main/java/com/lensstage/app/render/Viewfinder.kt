@@ -97,6 +97,8 @@ internal class Viewfinder(
         camera.cameraPoseMode = SceneCaptureCameraPoseMode.ENTITY_TRANSFORM
         camera.filterMode = SceneCaptureFilterMode.INCLUDE_RENDER_LIST_ONLY
         camera.addEntityToRenderList(set, true)
+        // The capture otherwise omits the environment light that fills the stage's shadows.
+        camera.useGlobalIBL = true
         camera.shadowingEnabled = tabletop
         camera.backgroundColor = Color4(.025f, .03f, .04f, 1f)
         camera.captureMode = SceneCaptureMode.MANUAL
@@ -119,6 +121,8 @@ internal class Viewfinder(
 
         val screen = child(group, "Cinema monitor", Vector3(0f, 0f, 0f))
         val film = own(UnlitMaterial.create()).apply {
+            // SceneCapture already tone maps its output. Display it without a second pass.
+            setApplyToneMapping(false)
             setBaseColor(Color4.WHITE)
             setBaseColorTextureParameter(MaterialTextureParameter(target))
         }
