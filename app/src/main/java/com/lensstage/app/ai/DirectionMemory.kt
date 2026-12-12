@@ -14,7 +14,9 @@ internal fun directionContext(props: List<Prop>): JSONObject {
         for (link in tag.links.distinct()) {
             if (link.kind.isBlank()) continue
             val target = ids[link.target]?.singleOrNull() ?: continue
-            val relation = JSONObject().put("kind", link.kind).put("subject", subject).put("target", target)
+            val camera = link.kind.startsWith("camera_")
+            val relation = JSONObject().put("kind", link.kind.removePrefix("camera_"))
+                .put("subject", if (camera) -1 else subject).put("target", target)
             if (link.via != null) relation.put("via", ids[link.via]?.singleOrNull() ?: continue)
             relations.put(relation)
         }

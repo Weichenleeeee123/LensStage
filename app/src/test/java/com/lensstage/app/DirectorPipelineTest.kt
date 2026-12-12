@@ -42,7 +42,10 @@ class DirectorPipelineTest {
         assertEquals(1,result.props.count { it.actorAsset != null })
         assertEquals(.73f,propBounds(result.props[3]).min.y,.002f)
         assertEquals(1f,propBounds(result.props[1]).center.x,.01f)
-        assertTrue(result.props[0].rotation.y > 120f)
+        val guest = result.props[0]
+        val toDoor = propBounds(result.props[1]).center + guest.position * -1f
+        val expectedHead = Math.toDegrees(kotlin.math.atan2(toDoor.x,toDoor.z).toDouble()).toFloat()
+        assertEquals(0f,SliderMath.normalizeYaw(guest.rotation.y - 18f - expectedHead),3f)
         assertTrue(result.props[4].position.x < 0 && result.props[5].position.x > 0)
         assertNotEquals(frames[0].props[4].model,frames[1].props[4].model)
         assertEquals(3,directionContext(result.props).getJSONArray("relations").length())

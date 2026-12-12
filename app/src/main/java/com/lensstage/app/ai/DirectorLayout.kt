@@ -1,9 +1,6 @@
 package com.lensstage.app.ai
 
 import com.lensstage.app.domain.*
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** Coordinates are in metres. The room is centred on the deck and has an open camera side. */
 internal class DirectorLayout(private val graph: DirectorGraph) {
@@ -76,8 +73,13 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
             val support = n.on?.let { key ->
                 place(byKey[key] ?: throw CustomMeshUnavailable("${n.name} 找不到承托物"))
             }
-            val links = graph.relations.filter { it.subject == id }.map { link ->
-                DirectionLink(link.kind,nodes[link.target].key,link.via?.let { nodes[it].key })
+            val links = graph.relations.mapNotNull { link ->
+                val kind = when {
+                    link.subject == id -> link.kind
+                    link.subject == -1 && link.target == id -> "camera_${link.kind}"
+                    else -> return@mapNotNull null
+                }
+                DirectionLink(kind,nodes[link.target].key,link.via?.let { nodes[it].key })
             }
             val tag = DirectionTag(n.key,graph.beat,links)
             val baseY = support?.let { propBounds(it).max.y } ?: n.at.y.coerceAtLeast(0f)
@@ -117,8 +119,7 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
             laidOut[id] = prop
             return prop
         }
-        val props = nodes.indices.map(::place) + walls
-        return props
+        return nodes.indices.map(::place) + walls
     }
 
     fun arrangeActors(items: List<Prop>): List<Prop> {

@@ -79,6 +79,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                 }
                 try {
                     onProgress(ScenePhase.PLAN)
+                    val messages = JSONArray()
                     val raw = withTimeoutOrNull(20_000) {
                         val userText = script.ifBlank { "Reconstruct the reference composition." }
                         val userContent: Any = if (reference != null && supportsVision) {
@@ -87,19 +88,29 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                                 .put(JSONObject().put("type", "image_url")
                                     .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference))))
                         } else userText
-                        val messages = JSONArray()
-                            .put(JSONObject().put("role", "system").put("content", DIRECTOR_PROMPT +
+                        messages.put(JSONObject().put("role", "system").put("content", DIRECTOR_PROMPT +
                                 "\n本次光色方向为 ${chosenStyle.name}，不由光色推断主体种类。"))
                             .put(JSONObject().put("role", "user").put("content", userContent))
-                        val body = JSONObject().put("model", llm.vision).put("messages", messages)
-                            .put("max_tokens", 3000).put("response_format", JSONObject().put("type", "json_object"))
-                        val reply = transport.post(llm, "chat/completions", body)
-                        reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+                        requestPlan(llm,messages)
                     }
                     if (raw != null) {
-                        val plan = parsePlan(raw)
+                        val plan = try { parsePlan(raw) } catch (e: org.json.JSONException) {
+                            if (!raw.contains("\"nodes\"")) throw e
+                            JSONObject().put("nodes",JSONArray())
+                        }
                         val result = if (plan.has("nodes")) {
-                            val graph = decodeDirectorGraph(plan, chosenStyle)
+                            // A malformed layout gets one targeted retry, before any model
+                            // jobs start. Never retry a cancellation, network or quota error.
+                            val graph = try {
+                                parseLayout(plan,chosenStyle)
+                            } catch (e: CustomMeshUnavailable) {
+                                messages.put(JSONObject().put("role","assistant").put("content",raw.take(12000)))
+                                    .put(JSONObject().put("role","user").put("content",
+                                        "规划检查未通过：${e.reason}。仅修正有关节点，保持原意，返回完整 JSON。"))
+                                val corrected = withTimeoutOrNull(20_000) { requestPlan(llm,messages) }
+                                    ?: throw CustomMeshUnavailable("重新规划超时")
+                                parseLayout(parsePlan(corrected),chosenStyle)
+                            }
                             onProgress(ScenePhase.HERO)
                             assembleGraph(graph, config, onPreview)
                         } else if (plan.has("stage_shell") || plan.has("hero") || !plan.has("props")) {
@@ -131,6 +142,20 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             onProgress(ScenePhase.BUILD)
             OfflineFilmSets.build(chosenStyle, "离线预设 · $reason").copy(fallbackReason = reason).withReferenceNote()
         }
+
+    private suspend fun requestPlan(config: AiSettings, messages: JSONArray): String {
+        val body = JSONObject().put("model", config.vision).put("messages", messages)
+            .put("max_tokens", 3000).put("response_format", JSONObject().put("type", "json_object"))
+        if (config.base == "https://api.deepseek.com") body.put("temperature",.25)
+        return transport.post(config,"chat/completions",body).getJSONArray("choices")
+            .getJSONObject(0).getJSONObject("message").getString("content")
+    }
+
+    private fun parseLayout(plan: JSONObject, style: Style): DirectorGraph = try {
+        decodeDirectorGraph(plan,style)
+    } catch (e: org.json.JSONException) {
+        throw CustomMeshUnavailable("缺少节点或关系字段，检查 id、subject、target")
+    }
 
     internal fun parsePlan(raw: String): JSONObject {
         val json = stripCodeFence(raw)

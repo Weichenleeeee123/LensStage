@@ -209,6 +209,7 @@ torus 默认在水平 XZ 平面，法线朝 Y。竖直正面环用 rotate(90,0,0
 变换：translate(x,y,z)，rotate(rx,ry,rz)（度），scale(s) 或 scale(sx,sy,sz)，mirror("x" 或 "z")，radial(count,radius) 内可用 idx。
 点用 [x,y,z]。along(count,start,end) { ... } 沿两点间直线等距复制整组，含两端，不旋转，count 为 2..64 整数，idx 从 0 开始。beam(start,end,width,depth,overlap=0) 用矩形截面实梁连接两点，宽沿水平方向，厚垂直于梁轴和宽度，两端各延伸 overlap，总长 ≤ 24。阵列和连接共用端点变量，圆截面用 tube。
 装配时复用锚点，如 let hub=[0,2,0]，let pin=offset(hub,1,0,0)。at(pin) { ... } 将整组原点移到 pin；at(pin,pivot=[0,.5,0],rotation=[0,0,30]) 让子组绕自身 pivot 旋转后将该点对齐 pin，支持嵌套。hang(pin,.3) { box(.4,.2,.3) } 从 pin 加长 .3 的竖直吊索，自动对齐子组顶部，保持竖直，不继承父组旋转。
+对竖直轮架：明确轮心 hub、半径 R。轮圈用 at(hub,rotation=[90,0,0]) { torus(R,.065,36) }，轮轴也绕 X 转 90 度。支撑杆 beam 从地面连到同一个 hub。令 a=2*PI*i/n，定义 pin=offset(hub,R*cos(a),R*sin(a),0)，同一 pin 既是轮辐终点也是挂点，吊件用 hang(pin,落差) { ... }。轮心高度必须大于半径+落差+吊件高度。不要再用 stack 排列这些共轴构件。
 path(count,points,closed=false,follow=false) { ... } 在三维折线上按弧长等距装配，可用 idx；points 与 tube 共用，2..256 点。开放含两端，闭合不重复首位；count 为 2..64 整数，闭合至少 3。follow=true 时局部 +Z 顺切线，否则维持朝向。
 异形实体用 loft([截面1,截面2,...]) 放样封口。2..32 圈平行截面单向推进，每圈 3..64 个三维点，顶点数、起点和绕序对应，不重复首点。如 loft([[[-1,0,0],[1,0,0],[0,1,0]],[[-.6,0,2],[.6,0,2],[0,.7,2]]])。
 材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
