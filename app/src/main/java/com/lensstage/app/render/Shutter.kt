@@ -19,7 +19,7 @@ object Shutter {
         engine(ctx).png(state)
         Unit
     }
-    internal suspend fun previewReview(ctx: Context, state: SetState) = withContext(worker) {
+    suspend fun previewReview(ctx: Context, state: SetState) = withContext(worker) {
         engine(ctx).reviewSheet(state)
     }
     suspend fun shoot(ctx: Context,state: SetState,pressed: Long): Guide = withContext(worker) {

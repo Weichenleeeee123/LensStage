@@ -8,7 +8,7 @@ import org.json.JSONObject
 import java.net.URL
 import java.util.Base64
 
-internal data class ReviewSheet(val jpeg: ByteArray, val imageCode: String)
+data class ReviewSheet(val jpeg: ByteArray, val imageCode: String)
 internal data class MeshReview(val finding: String, val suggestion: String)
 
 private const val REVIEW_MODEL = "deepseek-flash"
