@@ -9,6 +9,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorMeshTransportTest {
+    @Test fun repairOnlyTheMissingDelimiterBetweenBriefAndPosition() {
+        val client = SceneBlueprintClient()
+        val result = client.parsePlan("""{"hero":{"brief":"三跨连拱。"position":[0,0,-2]}}""")
+        val hero = result.getJSONObject("hero")
+        assertEquals("三跨连拱。", hero.getString("brief"))
+        assertEquals(-2, hero.getJSONArray("position").getInt(2))
+        assertThrows(org.json.JSONException::class.java) {
+            client.parsePlan("""{"hero":{"brief":"坏数据"position":[0]}}""")
+        }
+        assertThrows(org.json.JSONException::class.java) {
+            client.parsePlan("""{"hero":{"brief":"未结束""")
+        }
+    }
+
     @Test fun openStageUsesFullBudgetWithoutImposingBuildingsOrActors() = runBlocking {
         val brief = "空旷的地面只有一对跨度八米的声学反射板"
         val code = """mirror("x") {
@@ -26,7 +40,8 @@ class DirectorMeshTransportTest {
                 val reply = when (++calls) {
                     1 -> {
                         assertTrue(prompt.contains("open"))
-                        """{"stage_shell":{"type":"open"},"hero":{"title":"反射板","brief":"$brief","max_width":9}}"""
+                        // Planner underestimated the depth. The real assembly still fits the open stage.
+                        """{"stage_shell":{"type":"open"},"hero":{"title":"反射板","brief":"$brief","max_width":9,"max_depth":1}}"""
                     }
                     2 -> {
                         assertTrue(prompt.contains("没有预制建筑"))
@@ -65,7 +80,7 @@ class DirectorMeshTransportTest {
             "hero":{"title":"黑胶唱机","brief":"$brief","max_width":2.5,"max_depth":2.1,"yaw":10},
             "props":[],
             "lights":[
-                {"asset":"AMBER","position":[-3,4,2]},
+                {"asset":"AMBER","position":[-3,4,5]},
                 {"asset":"CYAN","position":[2,3,-3],"target":[0,0.5,-1]},
                 {"asset":"SOFT","position":[0,5,2],"rotation":[-44,15,3],"target":[1,1,1]}
             ],
@@ -140,6 +155,7 @@ class DirectorMeshTransportTest {
         assertTrue(mesh.parts.all { it.indices.isNotEmpty() })
         val lights = result.props.filter { it.lamp != null }
         fun rotation(i: Int, target: V3): V3 = Camera.aimed(lights[i].position, target).let { V3(it.pitch, it.yaw) }
+        assertEquals(4.5f, lights[0].position.z, .001f)
         assertEquals(rotation(0, propBounds(hero).center), lights[0].rotation)
         assertEquals(rotation(1, V3(0f, .5f, -1f)), lights[1].rotation)
         assertEquals(V3(-44f, 15f, 3f), lights[2].rotation)

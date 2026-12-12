@@ -90,7 +90,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                         reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
                     }
                     if (raw != null) {
-                        val plan = JSONObject(stripCodeFence(raw))
+                        val plan = parsePlan(raw)
                         val result = if (plan.has("stage_shell") || plan.has("hero") || !plan.has("props")) {
                             if (plan.optJSONObject("hero") == null) throw CustomMeshUnavailable("缺少主体方案")
                             assemble(plan, chosenStyle, script, config, onProgress)
@@ -119,6 +119,26 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             onProgress(ScenePhase.BUILD)
             OfflineFilmSets.build(chosenStyle, "离线预设 · $reason").copy(fallbackReason = reason).withReferenceNote()
         }
+
+    internal fun parsePlan(raw: String): JSONObject {
+        val json = stripCodeFence(raw)
+        try {
+            return JSONObject(json)
+        } catch (error: org.json.JSONException) {
+            // One common truncation between adjacent fields is unambiguous. Only supply
+            // the missing string terminator and comma, never synthesize scene values.
+            val start = Regex("\"brief\"\\s*:\\s*\"").find(json)?.range?.last ?: throw error
+            var end = start + 1
+            while (end < json.length && json[end] != '"') end += if (json[end] == '\\') 2 else 1
+            if (end >= json.length || !Regex("^\"position\"\\s*:\\s*\\[").containsMatchIn(json.substring(end))) {
+                throw error
+            }
+            val repaired = JSONObject(json.substring(0, end) + "\"," + json.substring(end))
+            val hero = repaired.optJSONObject("hero") ?: throw error
+            if (hero.optString("brief").isBlank() || hero.optJSONArray("position")?.length() != 3) throw error
+            return repaired
+        }
+    }
 
     internal suspend fun planPatch(
         config: AiSettings, script: String, style: Style, props: List<Prop>
@@ -217,7 +237,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
     private val instructions = """你是 LensStage 电影导演。只输出一个 JSON 对象，字段如下：
 style 是 RAIN、NEON、SUN 之一，仅决定光色氛围。stage_shell 为 { "type":..., "palette":..., "options":{} }，只负责侧面与后景。默认 open（空台），适合独立道具、自然环境、自定义空间和无建筑背景。仅当导演确实需要对应建筑时才选择 courtyard、street、terrace、interior、plaza，palette 选 rain/warm/jade/cyber。庭院选项 corridor_height、lanterns、bridge，街巷 street_width（5.5..8）、skybridge、neon，露台 steps、rail_lamps，室内 arches，广场 columns（4..10）。不合场景的装饰开关明确给 false。
 hero 必填 {"title":"主体名","brief":"完整造型说明","position":[0,0,-1.8],"yaw":0,"max_width":4.2,"max_depth":4.2}。主体可为任何物体或组合，忠于指令与参考图，不套用场景类别的惯常建筑。下游建模师只看 brief 和空间约束，请在 brief 重述主体、数量、禁忌，指定真实宽高深、主次体块比例、标志轮廓、负空间、接合、朝向、明暗材质与景别下最重要的细节。勿将环境和演员焊在主体上。
-open 模式下可把导演指定的整组布景作为 hero 建造，无需套用建筑，最大宽 12 米、深 9 米、高 7 米。按实际需求指定 max_width 与 max_depth。
+open 模式下可把导演指定的整组布景作为 hero 建造，无需套用建筑，最大宽 12 米、深 9 米、高 7 米。按实际占地指定 max_width 与 max_depth。圆形底座的宽、深均等于直径。导演明确指定的尺寸优先，未指定的方向为模型留足余量。
 props 必填数组，仅列叙事需要的演员道具，遵守空镜和人数要求，无则 []。条目格式 {"asset":"素材名","position":[x,y,z],"rotation":[0,yaw,0],"scale":1}，素材限 STANDOFF、GLANCE、REACH、SEATED、KNEEL、STOOP、SPRINT、BACK_TO_BACK、STREETLAMP、TABLE。人物避开主体占地和视线，前中后景错开。
 lights 为至多三盏主、辅、轮廓灯的数组，条目 {"asset":"SOFT","position":[-3,4,3],"gel":"WHITE","intensity":12000}。asset 选 AMBER、CYAN、SOFT，gel 选 WARM、COOL、WHITE。灯高 2.5..5.5，亮度 1..30000，默认瞄准主体中心，可加 target:[x,y,z] 指向具体部位。
 camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要求改变角度与景别，target 落在主体关键部位，focal 选 24/35/50/85。全景留轮廓边距，特写突出一个视觉焦点。单位米、度，X 向右，Y 向上，镜头通常从 +Z 看向 -Z。物件 X ∈ [-6,6]，Z ∈ [-6.5,4.5]。"""
@@ -286,13 +306,21 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
         val start = runCatching { hint.vector("position", initial) }.getOrDefault(initial)
         val focal = hint.optInt("focal", 24).takeIf { it in cinemaFocals } ?: 24
         val setting = if (open) "空台，按要求建造自定义布景，没有预制建筑。" else "只建主体。背景石材 RGB ${palette.stone}。"
+        val envelope = if (open) {
+            "预计占地宽 ${placement.maxWidth} 米、深 ${placement.maxDepth} 米，以导演原始尺寸为准。可用空间最大宽 ${slot.width} 米、深 ${slot.depth} 米、高 ${slot.height} 米。"
+        } else {
+            "旋转后上限：宽 ${minOf(slot.width, placement.maxWidth) - .06f} 米，深 ${minOf(slot.depth, placement.maxDepth) - .06f} 米，高 ${slot.height} 米。超出时整体等比缩小。"
+        }
         val context = """${setting}舞台另行添加演员和灯光。正面默认朝 +Z，局部 XZ 居中。
 外部放置约 ${placement.position}，外部旋转 ${placement.yaw}°，不要重复平移旋转。
-旋转后上限：宽 ${minOf(slot.width, placement.maxWidth) - .06f} 米，深 ${minOf(slot.depth, placement.maxDepth) - .06f} 米，高 ${slot.height} 米。超出时整体等比缩小。
+$envelope
 机位 $start，${focal}mm。主特征应朝镜头可见，注意主体明度区分。"""
         val sculpture = CodeCadClient(transport).generate(config, placement.brief, title = placement.title,
             budget = budget, stageContext = context, requireGenerated = true)
-        val hero = fitHero(sculpture.model, placement.position, placement.yaw, placement.maxWidth, placement.maxDepth, slot)
+        // On an open stage the planner's footprint is an estimate, not a physical enclosure.
+        // A mistaken depth estimate must not shrink a correctly modelled object on all axes.
+        val hero = fitHero(sculpture.model, placement.position, placement.yaw,
+            if (open) slot.width else placement.maxWidth, if (open) slot.depth else placement.maxDepth, slot)
         val architecture = listOfNotNull(shell?.prop, hero)
         if (!insideStageDeck(hero)) throw CustomMeshUnavailable("主体超出片场")
         val dressing = arrangeDressing(requested, architecture, fillDefaults = !open && plannedProps == null)
@@ -481,7 +509,14 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
                     require(!obj.has("rotation") || obj.optJSONArray("rotation") != null)
                     require(!obj.has("scale") || obj.getDouble("scale").isFinite())
                 }
-                val pos = obj.vector("position")
+                val requested = obj.vector("position")
+                // A small overrun by a planned light can be corrected before aiming. Never
+                // silently pull a distant fixture onto the stage or move actors this way.
+                val pos = if (lampTarget != null && requested.x in -6.5f..6.5f &&
+                    requested.y in 2f..6f && requested.z in -7f..5f) {
+                    V3(requested.x.coerceIn(-6f, 6f), requested.y.coerceIn(2.5f, 5.5f),
+                        requested.z.coerceIn(-6.5f, 4.5f))
+                } else requested
                 val custom = obj.optJSONObject("blueprint")
                 val base = if (custom != null) Prop(0, ProceduralBlueprint.decode(custom.toString()), pos)
                     else stock(0, Asset.valueOf(obj.getString("asset").uppercase()), pos)

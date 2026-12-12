@@ -883,6 +883,10 @@ object CodeCadEngine {
 
         private fun evalFunc(name: String, args: List<Any>, line: Int): Any = when (name) {
             "material" -> brush(args, line)
+            "atan2" -> {
+                requireArgs(name, args, 2, 2, line)
+                kotlin.math.atan2(asDouble(args[0], line), asDouble(args[1], line))
+            }
             "sin" -> { requireArgs(name, args, 1, 1, line); sin(asDouble(args[0], line)) }
             "cos" -> { requireArgs(name, args, 1, 1, line); cos(asDouble(args[0], line)) }
             "tan" -> { requireArgs(name, args, 1, 1, line); tan(asDouble(args[0], line)) }
