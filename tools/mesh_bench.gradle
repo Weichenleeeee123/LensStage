@@ -1,0 +1,12 @@
+// Export only the test runtime classpath. No live call or secret is passed to Gradle.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(':app')
+    def suite = app.tasks.named('testDebugUnitTest')
+    app.tasks.register('meshBenchClasspath') {
+        dependsOn app.tasks.named('compileDebugUnitTestKotlin'), app.tasks.named('bundleDebugClassesToRuntimeJar')
+        doLast {
+            def path = new File(app.findProperty('meshBenchPath') as String)
+            path.text = suite.get().classpath.asPath
+        }
+    }
+}
