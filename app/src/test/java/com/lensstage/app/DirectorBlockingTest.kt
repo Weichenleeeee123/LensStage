@@ -1,0 +1,90 @@
+package com.lensstage.app
+
+import com.lensstage.app.domain.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class DirectorBlockingTest {
+    private fun mesh(id: Int, code: String, position: V3 = V3(), yaw: Float = 0f) =
+        Prop(id, CodeCadEngine.compileToModel("物件$id", code).first, position, V3(y = yaw))
+
+    private val camera = CameraSetup(Camera(V3(0f, 1.5f, 7f)))
+
+    @Test fun seatedAndGlanceCompensateForAuthoredHeadTurn() {
+        val seat = stock(1, Asset.SEATED, V3(0f, 0f, -2f))
+        val door = mesh(2, "arch(2.1,2.69,.38,.25)", V3(z = 2f))
+        val intents = listOf(BlockingIntent("facing", 1, 2), BlockingIntent("visible", 1, 2))
+        for ((asset, expected) in listOf(Asset.SEATED to 18f, Asset.GLANCE to -63f)) {
+            val original = listOf(seat.copy(model = Model.Stock(asset)), door)
+            val result = solveBlocking(original, intents, camera, propBounds(door).center)
+            assertTrue(result.warnings.toString(), result.warnings.isEmpty())
+            assertEquals(expected, result.props.first().rotation.y, 2f)
+            assertEquals(seat.position, result.props.first().position)
+            assertEquals(door, result.props.last())
+            assertTrue(inspectBlocking(original, intents, camera, propBounds(door).center).any { "朝向" in it })
+        }
+    }
+
+    @Test fun realOpeningAllowsSightAndWalkButLowBarrierOnlyAllowsSight() {
+        val a = stock(1, Asset.STANDOFF, V3(x = -2f))
+        val b = stock(2, Asset.STANDOFF, V3(x = 2f))
+        val intents = listOf(BlockingIntent("visible", 1, 2), BlockingIntent("path", 1, 2))
+        val aim = V3(2f, 1f, 0f)
+        val setup = CameraSetup(Camera.aimed(camera.camera.position, aim))
+        fun check(door: Prop) = inspectBlocking(listOf(a, b, door), intents, setup, aim)
+        assertTrue(check(mesh(3, "arch(2.1,2.69,.38,.25)", yaw = 90f)).isEmpty())
+        assertTrue(check(stock(3, Asset.ARCH, V3(), 90f)).isEmpty())
+        val low = check(mesh(3, "box(.2,.4,2)"))
+        assertEquals(1, low.size)
+        assertTrue(low.first().contains("走位"))
+        val wall = mesh(3, "box(.2,2.3,2)")
+        assertEquals(2, check(wall).size)
+        assertTrue(inspectBlocking(listOf(a, b, wall), listOf(BlockingIntent("hidden", 1, 2, 3)), setup, aim).isEmpty())
+    }
+
+    @Test fun peekOnlyMovesObserverNearShelfEdgeAndReportsImpossibleCover() {
+        val a = stock(1, Asset.STANDOFF, V3(x = .4f))
+        val b = stock(2, Asset.STANDOFF, V3(.4f, 0f, 4f))
+        val shelf = mesh(3, "box(1,2.1,.3)", V3(z = .8f))
+        val intents = listOf(BlockingIntent("peek", 1, 2, 3))
+        val aim = b.position + V3(y = 1.4f)
+        val result = solveBlocking(listOf(a, b, shelf), intents, camera, aim)
+        assertTrue(result.warnings.toString(), result.warnings.isEmpty())
+        assertTrue(result.props[0].position.x in .5f.. .9f)
+        assertEquals(listOf(b, shelf), result.props.drop(1))
+        assertEquals(result.warnings, inspectBlocking(result.props, intents, result.camera, aim))
+        val wall = mesh(3, "box(6,2.1,.3)", V3(z = .8f))
+        val blocked = solveBlocking(listOf(a, b, wall), intents, camera, aim)
+        assertTrue(blocked.warnings.any { "掩身" in it })
+        assertEquals(a.position, blocked.props.first().position)
+    }
+
+    @Test fun cameraHonoursBothDeliberateOcclusionAndVisibility() {
+        val person = stock(1, Asset.STANDOFF, V3())
+        val barrier = mesh(2, "box(1.2,2.5,.3)", V3(z = 2f))
+        val props = listOf(person, barrier)
+        val target = V3(y = 1.4f)
+        val hidden = listOf(BlockingIntent("occlude", 2, 1), BlockingIntent("hidden", -1, 1, 2))
+        assertEquals(camera, solveBlocking(props, hidden, camera, target).camera)
+        assertTrue(inspectBlocking(props, hidden, camera, target).isEmpty())
+        val visible = listOf(BlockingIntent("visible", -1, 1))
+        val result = solveBlocking(props, visible, camera, target)
+        assertNotEquals(camera, result.camera)
+        assertTrue(result.warnings.toString(), result.warnings.isEmpty())
+        assertEquals(props, result.props)
+    }
+
+    @Test fun multipleFramePairsAndInvalidReferences() {
+        val cast = (-1..1).map { stock(it + 1, Asset.STANDOFF, V3(x = it * 2.6f)) }
+        val initial = camera.copy(focal = 85)
+        val requests = listOf(BlockingIntent("frame", 0, 1), BlockingIntent("frame", 1, 2))
+        val target = V3(y = 1.3f)
+        assertEquals(2, inspectBlocking(cast, requests, initial, target).size)
+        val result = solveBlocking(cast, requests, initial, target)
+        assertTrue(result.warnings.toString(), result.warnings.isEmpty())
+        assertEquals(24, result.camera.focal)
+        assertEquals(cast, result.props)
+        val invalid = listOf(BlockingIntent("path", 0, 99), BlockingIntent("peek", 1, 2))
+        assertEquals(2, inspectBlocking(cast, invalid, camera, target).size)
+    }
+}
