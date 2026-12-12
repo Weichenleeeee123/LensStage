@@ -208,6 +208,9 @@ box 和 cylinder 以几何中心为原点。lantern(radius,height,cordLen=0.15) 
 torus 默认在水平 XZ 平面，法线朝 Y。竖直正面环用 rotate(90,0,0)，竖直侧环用 rotate(0,0,90)，仅绕 Y 转仍是水平环。extrude 将 XY 轮廓沿 Z 挤出，水平底板需外套 rotate(90,0,0)。
 变换：translate(x,y,z)，rotate(rx,ry,rz)（度），scale(s) 或 scale(sx,sy,sz)，mirror("x" 或 "z")，radial(count,radius) 内可用 idx。
 点用 [x,y,z]。along(count,start,end) { ... } 沿两点间直线等距复制整组，含两端，不旋转，count 为 2..64 整数，idx 从 0 开始。beam(start,end,width,depth,overlap=0) 用矩形截面实梁连接两点，宽沿水平方向，厚垂直于梁轴和宽度，两端各延伸 overlap，总长 ≤ 24。阵列和连接共用端点变量，圆截面用 tube。
+装配时复用锚点，如 let hub=[0,2,0]，let pin=offset(hub,1,0,0)。at(pin) { ... } 将整组原点移到 pin；at(pin,pivot=[0,.5,0],rotation=[0,0,30]) 让子组绕自身 pivot 旋转后将该点对齐 pin，支持嵌套。hang(pin,.3) { box(.4,.2,.3) } 从 pin 加长 .3 的竖直吊索，自动对齐子组顶部，保持竖直，不继承父组旋转。
+path(count,points,closed=false,follow=false) { ... } 在三维折线上按弧长等距装配，可用 idx；points 与 tube 共用，2..256 点。开放含两端，闭合不重复首位；count 为 2..64 整数，闭合至少 3。follow=true 时局部 +Z 顺切线，否则维持朝向。
+异形实体用 loft([截面1,截面2,...]) 放样封口。2..32 圈平行截面单向推进，每圈 3..64 个三维点，顶点数、起点和绕序对应，不重复首点。如 loft([[[-1,0,0],[1,0,0],[0,1,0]],[[-.6,0,2],[.6,0,2],[0,.7,2]]])。
 材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
 支持 for (i in 0..<n) { ... }、if/else、只读数组索引 heights[i]（从 0 开始）和 sin/cos/abs/sqrt/min/max/rad/PI。居中排列优先 along(n,[-span/2,0,0],[span/2,0,0])，其中 span 是首尾中心间距，须从底座宽度扣除单件宽度和两端留边。脚本编译后检查是否有悬空碎片。
 只使用上述语法。示意挂接计算：中心位于 y=0、高 h 的部件上沿为 h/2，厚 t 的上接件中心应在 h/2+t/2-咬合量。

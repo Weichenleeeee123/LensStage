@@ -89,6 +89,60 @@ class CodeCadAssemblyTest {
         assertEquals(2.8f, report.emissionBounds.last().max.y, 1e-5f)
     }
 
+    @Test fun sweptVehicleBodyIsClosedAndWoundOutwardAlongAnArbitraryAxis() {
+        val shape = """
+            let sections = []
+            for (s in [[-2,.28,.26],[0,.91,.83],[1.2,.78,.7],[2.5,.5,.42]]) {
+              let x = s[0]; let w = s[1]; let h = s[2]
+              sections = append(sections,[[x,0,-w],[x,0,w],[x,h,.7*w],[x,h,-.7*w]])
+            }
+            loft(sections)
+        """
+        val report = compile(shape)
+        assertEquals(28, report.triangleCount)
+        val mesh = report.parts.single()
+        val p = mesh.positions
+        fun vertex(i: Int) = V3(p[i*3], p[i*3+1], p[i*3+2])
+        val edges = mutableMapOf<Pair<V3,V3>, Int>()
+        for (i in mesh.indices.indices step 3) {
+            for (j in 0..2) {
+                val edge = vertex(mesh.indices[i+j]) to vertex(mesh.indices[i+(j+1)%3])
+                edges[edge] = (edges[edge] ?: 0) + 1
+            }
+        }
+        for ((edge, uses) in edges) {
+            assertEquals(1, uses)
+            assertEquals(1, edges[edge.second to edge.first])
+        }
+        val n = mesh.normals
+        assertEquals(-1f, n.first(), 1e-5f)
+        assertEquals(1f, n[n.size-3], 1e-5f)
+        assertThrows(CodeCadException::class.java) {
+            CodeCadEngine.compileGeneratedToModel("车壳", shape, MeshBudget(30,20))
+        }
+    }
+
+    @Test fun loftTriangulatesConcaveProfilesAndRejectsMisalignedContours() {
+        val ring = "[[0,0,0],[1,0,0],[1,1,0],[0,1,0]]"
+        val concave = compile("""
+            loft([[[0,0,0],[2,0,0],[1,1,0],[2,2,0],[0,2,0]],
+                  [[0,0,1],[2,0,1],[1,1,1],[2,2,1],[0,2,1]]])
+        """)
+        assertEquals(16, concave.triangleCount)
+        for ((bad, hint) in listOf(
+            ring to "重合",
+            "[[0,0,1],[1,0,1],[0,1,1]]" to "顶点数",
+            "[[0,0,1],[1,0,1],[1,1,1],[0,1,1.2]]" to "平行",
+            "[[0,0,1],[0,1,1],[1,1,1],[1,0,1]]" to "绕序",
+            "[[0,0,1],[2,0,1],[0,1,1],[1,1,1]]" to "自交",
+            "[[1,1,1],[0,1,1],[0,0,1],[1,0,1]]" to "折叠"
+        )) {
+            val error = assertThrows(CodeCadException::class.java) { CodeCadEngine.compile("\nloft([$ring,$bad])") }
+            assertEquals(error.message, 2, error.line)
+            assertTrue(error.message, error.message.orEmpty().contains(hint))
+        }
+    }
+
     @Test fun assemblyErrorsAreLocalAndBudgetsStillApply() {
         for ((code, hint) in listOf(
             "path(2,[[0,0,0],[0,0,0]]) { box(1,1,1) }" to "相邻点",

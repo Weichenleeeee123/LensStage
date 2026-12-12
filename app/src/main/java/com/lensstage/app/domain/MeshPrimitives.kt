@@ -115,7 +115,7 @@ internal class Mat4(val m: FloatArray) {
 
 /** Pure-Kotlin parametric & freeform 3D mesh generators + Ear-Clipping / Bishop Frame sweep. */
 internal object MeshPrimitives {
-    private class Builder {
+    internal class Builder {
         val pos = mutableListOf<Float>()
         val norm = mutableListOf<Float>()
         val idx = mutableListOf<Int>()

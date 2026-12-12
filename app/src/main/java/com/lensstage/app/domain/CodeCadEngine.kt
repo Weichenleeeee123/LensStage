@@ -22,10 +22,11 @@ object CodeCadEngine {
 
     private val solids = setOf(
         "box", "sphere", "cylinder", "cone", "torus", "tube", "lathe", "extrude",
-        "pillar", "roof", "gable_roof", "lantern", "arch", "stairs", "wall", "panel", "beam"
+        "pillar", "roof", "gable_roof", "lantern", "arch", "stairs", "wall", "panel", "beam", "loft"
     )
 
     private val commandParameters = mapOf(
+        "loft" to listOf("sections"),
         "at" to listOf("point", "pivot", "rotation"),
         "path" to listOf("count", "points", "closed", "follow"),
         "hang" to listOf("point", "drop", "radius"),
@@ -824,6 +825,19 @@ object CodeCadEngine {
                     val minorR = posDim(args[1], line)
                     val segs = if (args.size == 3) asDouble(args[2], line).roundToInt() else 28
                     emitShape(MeshPrimitives.torus(majorR, minorR, segs), line)
+                }
+                "loft" -> {
+                    val sections = param("sections")
+                    if (sections !is List<*> || sections.size !in 2..32) {
+                        throw CodeCadException("loft 需要 2..32 个平行截面，每个截面是一圈三维点", line)
+                    }
+                    val rings = sections.mapIndexed { i, section ->
+                        if (section !is List<*> || section.size !in 3..64) {
+                            throw CodeCadException("loft 第 ${i+1} 个截面需要 3..64 个三维点", line)
+                        }
+                        section.map { step(line); parseVec3(it, line) }
+                    }
+                    emitShape(SectionLoft.build(rings, line), line)
                 }
                 "extrude" -> {
                     requireArgs(cmd.name, args, 2, 2, line)
