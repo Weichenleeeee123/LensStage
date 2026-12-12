@@ -32,7 +32,9 @@ private fun portalPreset(title: String, stone: String, trim: String) = CodePrese
     """.trimIndent()
 )
 
-internal fun arrangeDressing(planned: List<Prop>, architecture: List<Prop>): List<Prop> {
+internal fun arrangeDressing(
+    planned: List<Prop>, architecture: List<Prop>, fillDefaults: Boolean = true
+): List<Prop> {
     val placed = mutableListOf<Prop>()
     val occupied = architecture.flatMap(::propCollisionBounds).toMutableList()
     fun place(prop: Prop) {
@@ -63,6 +65,7 @@ internal fun arrangeDressing(planned: List<Prop>, architecture: List<Prop>): Lis
     }
     fun actors() = placed.count { (it.model as? Model.Stock)?.asset?.family == Family.ACTOR }
     planned.take(12).forEach(::place)
+    if (!fillDefaults) return placed
     if (actors() < 2) place(stock(0, Asset.STANDOFF, V3(-1.43f, 0f, 1.32f), -33f))
     if (actors() < 2) place(stock(0, Asset.GLANCE, V3(1.32f, 0f, .90f), 148f))
     if (placed.none { (it.model as? Model.Stock)?.asset?.family != Family.ACTOR }) {
