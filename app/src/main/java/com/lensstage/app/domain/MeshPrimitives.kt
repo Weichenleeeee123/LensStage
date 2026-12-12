@@ -637,18 +637,7 @@ internal object MeshPrimitives {
     /** Local +Z follows the span. Keep the width horizontal, including for vertical posts. */
     fun beam(start: V3, end: V3, width: Float, depth: Float, overlap: Float): RawGeometry {
         val length = dist(start, end)
-        val forward = (end + start * -1f) * (1f / length)
-        val horizontal = sqrt(forward.x * forward.x + forward.z * forward.z)
-        val right = if (horizontal == 0f) V3(1f, 0f, 0f)
-            else V3(forward.z / horizontal, 0f, -forward.x / horizontal)
-        val up = V3(forward.y * right.z, horizontal, -forward.y * right.x)
-        val center = (start + end) * .5f
-        val frame = Mat4(floatArrayOf(
-            right.x, right.y, right.z, 0f,
-            up.x, up.y, up.z, 0f,
-            forward.x, forward.y, forward.z, 0f,
-            center.x, center.y, center.z, 1f
-        ))
+        val frame = AssemblyFrames.facing((start + end) * .5f, end + start * -1f)
         return box(width, depth, length + 2f * overlap).placed(frame)
     }
 

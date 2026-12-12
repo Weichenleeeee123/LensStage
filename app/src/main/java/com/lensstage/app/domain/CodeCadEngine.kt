@@ -26,6 +26,9 @@ object CodeCadEngine {
     )
 
     private val commandParameters = mapOf(
+        "at" to listOf("point", "pivot", "rotation"),
+        "path" to listOf("count", "points", "closed", "follow"),
+        "hang" to listOf("point", "drop", "radius"),
         "along" to listOf("count", "start", "end"),
         "beam" to listOf("start", "end", "width", "depth", "overlap"),
         "stack" to listOf("overlap"),
@@ -572,8 +575,8 @@ object CodeCadEngine {
                 if (it !in range) throw CodeCadException("$name 必须在 $range 范围内", line)
             }
             fun bodyOrThrow(): List<Stmt> = cmd.body ?: throw CodeCadException("'${cmd.name}' 需要 '{ ... }' 代码块", line)
-            fun pushTransform(m: Mat4, body: List<Stmt>, index: Int? = null) {
-                matStack.add(currentMat() * m)
+            fun pushTransform(m: Mat4, body: List<Stmt>, index: Int? = null, world: Boolean = false) {
+                matStack.add(if (world) m else currentMat() * m)
                 brushStack.add(currentBrush())
                 try {
                     val child = Scope(scope)
@@ -668,6 +671,43 @@ object CodeCadEngine {
                 "gable_roof" -> emitShape(MeshPrimitives.gableRoof(
                     dim("width"), dim("height"), dim("depth"), nonNegDim(optional("overhang", 0.15), line)
                 ), line)
+                "at" -> {
+                    val anchor = parseVec3(param("point"), line)
+                    val pivot = values["pivot"]?.let { parseVec3(it, line) } ?: V3()
+                    val rotation = values["rotation"]?.let { parseVec3(it, line, angles = true) } ?: V3()
+                    pushTransform(AssemblyFrames.joint(anchor, pivot, rotation), bodyOrThrow())
+                }
+                "path" -> {
+                    val closed = asBool(optional("closed", false), line)
+                    val follow = asBool(optional("follow", false), line)
+                    val count = amount("count", (if (closed) 3 else 2)..64)
+                    if (asDouble(param("count"), line) != count.toDouble()) {
+                        throw CodeCadException("path 的 count 必须为整数", line)
+                    }
+                    val input = param("points")
+                    if (input !is List<*> || input.size !in 2..256) {
+                        throw CodeCadException("path 需要 2..256 个三维路径点 [[x,y,z],...]", line)
+                    }
+                    val points = input.map { step(line); parseVec3(it, line) }
+                    val body = bodyOrThrow()
+                    AssemblyFrames.stations(currentMat(), points, count, closed, follow, line).forEachIndexed { i, m ->
+                        step(line)
+                        pushTransform(m, body, i)
+                    }
+                }
+                "hang" -> {
+                    val body = bodyOrThrow()
+                    val frame = AssemblyFrames.upright(currentMat(), parseVec3(param("point"), line))
+                    val drop = dim("drop")
+                    val radius = posDim(optional("radius", .018), line)
+                    val cord = MeshPrimitives.cylinder(radius, radius, drop, 8)
+                    emitShape(cord, line, transform = frame * Mat4.translate(0f, -drop/2, 0f))
+                    val start = collector.partCount
+                    val joint = frame * Mat4.translate(0f, -drop, 0f)
+                    pushTransform(joint, body, world = true)
+                    val bounds = collector.boundsFrom(start) ?: throw CodeCadException("hang 内需要被悬挂的实体", line)
+                    collector.moveY(start, joint.m[13] - bounds.max.y)
+                }
                 "translate" -> {
                     requireArgs(cmd.name, args, 3, 3, line)
                     val m = Mat4.translate(asPosFloat(args[0], line), asPosFloat(args[1], line), asPosFloat(args[2], line))
@@ -808,8 +848,10 @@ object CodeCadEngine {
             }
         }
 
-        private fun emitShape(raw: RawGeometry, line: Int, brush: MaterialBrush = currentBrush()) {
-            collector.emit(raw, currentMat(), brush.shade, brush.color, brush.emissive, line, floatingDepth > 0)
+        private fun emitShape(
+            raw: RawGeometry, line: Int, brush: MaterialBrush = currentBrush(), transform: Mat4 = currentMat()
+        ) {
+            collector.emit(raw, transform, brush.shade, brush.color, brush.emissive, line, floatingDepth > 0)
         }
 
         private fun evalExpr(expr: Expr, scope: Scope): Any = when (expr) {
@@ -882,6 +924,15 @@ object CodeCadEngine {
         }
 
         private fun evalFunc(name: String, args: List<Any>, line: Int): Any = when (name) {
+            "offset" -> {
+                requireArgs(name, args, 4, 4, line)
+                val point = parseVec3(args[0], line)
+                listOf(point.x, point.y, point.z).mapIndexed { i, coordinate ->
+                    val value = coordinate.toDouble() + asDouble(args[i+1], line)
+                    asPosFloat(value, line)
+                    value
+                }
+            }
             "material" -> brush(args, line)
             "atan2" -> {
                 requireArgs(name, args, 2, 2, line)
@@ -1003,10 +1054,11 @@ object CodeCadEngine {
             }
         }
 
-        private fun parseVec3(v: Any?, line: Int): V3 {
+        private fun parseVec3(v: Any?, line: Int, angles: Boolean = false): V3 {
             val tri = v as? List<*> ?: throw CodeCadException("三维点格式应为 [x, y, z]", line)
             if (tri.size != 3) throw CodeCadException("三维点需要 3 个坐标 [x, y, z]", line)
-            return V3(asPosFloat(tri[0]!!, line), asPosFloat(tri[1]!!, line), asPosFloat(tri[2]!!, line))
+            fun component(i: Int) = if (angles) asAngleFloat(tri[i]!!, line) else asPosFloat(tri[i]!!, line)
+            return V3(component(0), component(1), component(2))
         }
 
         private fun parseVec3List(v: Any, line: Int): List<V3> {
