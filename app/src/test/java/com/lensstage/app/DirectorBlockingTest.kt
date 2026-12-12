@@ -10,6 +10,14 @@ class DirectorBlockingTest {
 
     private val camera = CameraSetup(Camera(V3(0f, 1.5f, 7f)))
 
+    @Test fun cameraFailureDoesNotInvalidateUnrelatedActorSightlines() {
+        val props = listOf(stock(1, Asset.STANDOFF, V3(x = -2f)), stock(2, Asset.STANDOFF, V3(x = 2f)))
+        val links = listOf(BlockingIntent("visible", 1, 2))
+        val offScreen = V3(0f, 1f, 12f)
+        assertTrue(inspectBlocking(props, links, camera, offScreen).any { "画外" in it })
+        assertTrue(inspectRelations(props, links, camera, offScreen).single().isEmpty())
+    }
+
     @Test fun seatedAndGlanceCompensateForAuthoredHeadTurn() {
         val seat = stock(1, Asset.SEATED, V3(0f, 0f, -2f))
         val door = mesh(2, "arch(2.1,2.69,.38,.25)", V3(z = 2f))

@@ -230,7 +230,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
     private val proximity = "机位过于贴近布景"
     private val blocked = "主目标受遮挡或在画外"
 
-    fun issues(setup: CameraSetup): List<String> {
+    fun issues(setup: CameraSetup, includeSceneChecks: Boolean = true): List<String> {
         val camera = setup.camera
         val eye = camera.position
         val m = Mat4.rotateEulerDeg(camera.pitch, camera.yaw, camera.roll).m
@@ -242,9 +242,11 @@ private class Composition(private val scene: BlockingScene, private val target: 
             return depth in CAMERA_NEAR..CAMERA_FAR && abs(local(0)) <= half * .95f && abs(local(4)) <= half * .53f
         }
         val errors = mutableListOf<String>()
-        if (scene.objects.values.any { it.nearCamera(eye) }) errors += proximity
-        val mainId = subject?.prop?.id ?: -1
-        if (mainId !in hidden && (!contains(target) || !scene.clear(eye, target, -1, mainId))) errors += blocked
+        if (includeSceneChecks) {
+            if (scene.objects.values.any { it.nearCamera(eye) }) errors += proximity
+            val mainId = subject?.prop?.id ?: -1
+            if (mainId !in hidden && (!contains(target) || !scene.clear(eye, target, -1, mainId))) errors += blocked
+        }
         fun seen(id: Int) = contains(scene[id].focus) && scene.clear(eye, scene[id].focus, -1, id)
         for ((id, points) in framingPoints) {
             val item = scene[id]
@@ -321,7 +323,7 @@ internal fun inspectRelations(
     return intents.map { intent ->
         val scene = BlockingScene(props, listOf(intent), context)
         scene.checkActors()
-        (scene.warnings + Composition(scene, target).issues(setup)).distinct()
+        (scene.warnings + Composition(scene, target).issues(setup, includeSceneChecks = false)).distinct()
     }
 }
 
