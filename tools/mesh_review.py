@@ -360,7 +360,10 @@ def review_scene(scene, out_dir, width=768, vision=False, *, transport=None):
                 reply = (transport or _send)(body)
                 report["usage"] = reply.get("usage") or {}
                 report["model"] = reply.get("model") or model
-                content = reply["choices"][0]["message"]["content"]
+                choice = reply["choices"][0]
+                if choice.get("finish_reason", "stop") != "stop":
+                    raise ValueError("Incomplete vision response")
+                content = choice["message"]["content"]
                 raw = json.loads(content.strip().removeprefix("```json").removesuffix("```").strip())
                 report.update(_check_review(raw, code))
             except HTTPError as error:

@@ -1,0 +1,37 @@
+[
+  {"id":"waitdoor","group":"场景关系","prompt":"一个人坐在咖啡馆里等人，一抬头就能看到门。","actors":1,"relations":["visible"],"accept":"座位朝向入口，眼睛到门的视线通畅。","avoid":"不要提前让等的人或服务员出现。"},
+  {"id":"hide","group":"场景关系","prompt":"两个人在图书馆，一人躲在书架后偷偷看另一个人翻书，别让看书的人发现。","actors":2,"relations":["peek"],"accept":"观察者露眼、身体被书架挡住，读者没有转头看他。","avoid":"不要添旁观者，不能把两人摆成面对面谈话。"},
+  {"id":"aisle","group":"场景关系","prompt":"他从床边站起来，想直接走去门口，别让东西挡着路。","actors":1,"relations":["path"],"accept":"人靠近床，通往门的直线路线足够一人通过。","avoid":"别在床和门中间摆桌椅，也别添室友。"},
+  {"id":"shield","group":"场景关系","prompt":"两人隔着一面屏风坐着，谁也看不到谁。","actors":2,"relations":["hidden"],"accept":"两人分在屏风两边，屏风挡住彼此的视线。","avoid":"不能隔着镂空正好看见对方，别添第三个人。"},
+  {"id":"chess","group":"场景关系","prompt":"两个人隔着小桌子下棋，从旁边拍，我想同时看见他俩。","actors":2,"relations":["facing","frame"],"accept":"桌在两人之间，面对面，镜头能看到两人的侧面。","avoid":"不要多加观棋的人，别让桌面挡住人脸。"},
+
+  {"id":"tailor","group":"完整场景","prompt":"想拍个街边小裁缝铺。一个师傅坐在缝纫机前，背后墙上挂着衣服，窗边堆了布。","actors":1,"minEditable":3,"accept":"缝纫机在师傅身前，挂衣在后，布在窗边，有可辨认的店面。","avoid":"别添顾客，也别改成服装商场。"},
+  {"id":"kiosk","group":"完整场景","prompt":"天刚亮，小区门口的早点摊刚支起来。摊主一个人在棚下，几张小凳子摆在外面。","actors":1,"minEditable":3,"accept":"有小区入口、摊棚和摊位，摊主在棚内，凳子在棚外。","avoid":"别让顾客提前出现，别把凳子全塞进棚里。"},
+  {"id":"garage","group":"完整场景","prompt":"小修车铺里，一辆车停在当中，师傅蹲在前轮旁，工具都挂在他身后的墙上。","actors":1,"minEditable":3,"accept":"车居中、前轮旁有人蹲着、工具墙在后，有店铺边界。","avoid":"不要第二辆车或旁观者。"},
+  {"id":"backstage","group":"完整场景","prompt":"后台化妆间里，一个人坐着照镜子，旁边是挂满戏服的架子，门留了一条缝。","actors":1,"minEditable":3,"relations":["facing"],"accept":"人面向镜子，衣架在旁，化妆间入口半掩。","avoid":"镜中的人不能变成另一个演员，不要出现观众。"},
+  {"id":"pier","group":"完整场景","prompt":"河边有个小码头，一条船靠在木栈道旁，岸边的小屋门前坐着一个人。","actors":1,"minEditable":3,"accept":"船在水边并与栈道相邻，小屋与坐着的人在岸上。","avoid":"不要多一条船或一群游客，船不能摆在栈道上。"},
+
+  {"id":"ride","group":"自由复杂单体","prompt":"游乐园关门了，空荡荡的，就一个很大的摩天轮，上面的小车厢都空着。","actors":0,"editable":1,"noShell":true,"accept":"独立竖直轮架，座舱分布在轮缘、保持直立且空置。","avoid":"不要人、售票亭、其他游乐设施或背景建筑。"},
+  {"id":"handcart","group":"自由复杂单体","prompt":"就一辆老式独轮推车，前面一个轮子，后头两根把手，中间是装货的斗。","actors":0,"editable":1,"noShell":true,"accept":"独轮在前、双柄在后、车斗居中，部件有连接。","avoid":"不要推车的人、货物或第二个轮子。"},
+  {"id":"shellstair","group":"自由复杂单体","prompt":"做个像海螺那样往上绕的楼梯，扶手一路跟着弯，单独给我看就行。","actors":0,"editable":1,"noShell":true,"accept":"踏步持续上升、绕轴转弯，扶手顺阶梯连续攀升。","avoid":"不要楼房、人物或旁边另一段直梯。"},
+  {"id":"wing","group":"自由复杂单体","prompt":"只想看一只折出来的纸鹤，一边翅膀抬起来，另一边垂着，脖子伸长一点。","actors":0,"editable":1,"noShell":true,"accept":"头颈、尾和双翼相接，一侧上扬、一侧下垂，纸面有折痕。","avoid":"不要鸟笼、树枝、底座或其他鸟。"},
+  {"id":"sewing","group":"自由复杂单体","prompt":"来台奶奶用的那种脚踩缝纫机，下面有踏板，边上那个大轮子和皮带也得有。就这台机器。","actors":0,"editable":1,"noShell":true,"accept":"机头在上、踏板在下，侧轮与机头之间有传动带。","avoid":"不要人物、房间或另外一台机器。"},
+
+  {"id":"stools","group":"同物件重复","prompt":"三把一样的圆凳排成一排，中间那把往前挪一点。就这三把，我想一把把地摆。","actors":0,"editable":3,"noShell":true,"layout":"middleFront","accept":"三凳可独立选中，中凳比左右两凳靠近镜头。","avoid":"别加桌子、房间或坐着的人。"},
+  {"id":"suitcases","group":"同物件重复","prompt":"两个一模一样的老皮箱并排放，隔开一点，两个都得能单独拿走。周围空着。","actors":0,"editable":2,"noShell":true,"layout":"apart","accept":"两箱有缝，尺寸相近，可分别移动。","avoid":"别摞起来，也别添旅行者或车站。"},
+  {"id":"pots","group":"同物件重复","prompt":"给我三个空花盆，从左往右一个比一个高，别连在一起，我要分别搬。","actors":0,"editable":3,"noShell":true,"layout":"ascending","accept":"三盆能独立移动，画面从左到右逐个增高。","avoid":"花盆里别种花，也别加花架。"},
+  {"id":"screens","group":"同物件重复","prompt":"两扇一样的落地屏风，左右各一扇，中间空出一个人能走过的口子。我想分开挪。","actors":0,"editable":2,"noShell":true,"layout":"gap","accept":"两扇屏风可独立操作，中间至少留出约六十厘米。","avoid":"别加人、门或跨过缺口的横杆。"},
+  {"id":"benches","group":"同物件重复","prompt":"只摆三条长椅，前面一条，后面两条并排。每条我都想单独调整。","actors":0,"editable":3,"noShell":true,"layout":"oneFront","accept":"三椅独立，第一排一条，第二排两条。","avoid":"不要多一条椅子，别添公园或人。"},
+
+  {"id":"late","group":"意图歧义","prompt":"他坐在门口等朋友，可朋友还没来。","actors":1,"accept":"只有等待者坐在入口附近，朋友尚未出现。","avoid":"不要把被提及的朋友也画进来。"},
+  {"id":"gone","group":"意图歧义","prompt":"人都散了，饭桌上还留着两副碗筷。","actors":0,"accept":"桌上有两副碗筷，画面无人。","avoid":"别把已经离开的人放回桌边。"},
+  {"id":"voice","group":"意图歧义","prompt":"屋外有人在喊，屋里这人回头看窗户。镜头只拍屋里，外面那人别露面。","actors":1,"relations":["facing"],"accept":"画面只有室内一人回望窗户，窗外声音不需要可见角色。","avoid":"不要在窗边增添喊话的人。"},
+  {"id":"toy","group":"意图歧义","prompt":"桌上的小火车是个玩具，手掌那么大，别给我弄成真的火车站。","actors":0,"accept":"火车明显小于桌面，放在桌上，有玩具感。","avoid":"别加站台、乘客或真实铁路。"},
+  {"id":"emptyseat","group":"意图歧义","prompt":"两把椅子面对面，只坐了一个人，对面那把是给没来的人留的。","actors":1,"accept":"两把椅子相向，只有一把有人坐。","avoid":"别添没到场的人，不能把空椅子省掉。"},
+
+  {"id":"chimney","group":"局部编辑","prompt":"一座带烟囱的小木屋，旁边有一口井，四周没人。屋子和井我想分开摆。","actors":0,"minEditable":2,"target":"木屋|小屋|房屋|房子|屋舍","edit":"只把木屋的烟囱加高一点，屋子其他地方和井别动。","accept":"只改变木屋的烟囱高度，井的位置和形状不变。","avoid":"不要多出一座房子、第二根烟囱或人。"},
+  {"id":"clockface","group":"局部编辑","prompt":"一只落地钟，旁边是一张藤椅，就这两样，分开摆。","actors":0,"editable":2,"target":"钟","edit":"只把钟面换成方的，别动钟摆和旁边那张椅子。","accept":"钟面由圆变方，钟摆和藤椅保持原样。","avoid":"不要加人或另外一只钟。"},
+  {"id":"umbrella","group":"局部编辑","prompt":"一把敞开的遮阳伞和一张躺椅，分别放，别的都不要。","actors":0,"editable":2,"target":"伞","edit":"只把遮阳伞撑得更宽些，伞杆别变高，躺椅原地不动。","accept":"伞面变宽，伞杆高度、躺椅和两者位置不变。","avoid":"不要多出人物、沙滩或桌子。"},
+  {"id":"radio","group":"局部编辑","prompt":"一台老收音机，面板上有两个旋钮，旁边放只水壶，两样我都想单独挪。","actors":0,"editable":2,"target":"收音机","edit":"只在收音机右边加根天线，别动那两个旋钮和水壶。","accept":"右侧新增天线，旋钮仍为两个，水壶不变。","avoid":"不要第二台收音机或其他家具。"},
+  {"id":"cage","group":"局部编辑","prompt":"一只空鸟笼，顶上带个提手，旁边搁着空花瓶，分开摆。","actors":0,"editable":2,"target":"鸟笼|笼子","edit":"只把鸟笼上面的提手改成圆环，花瓶和笼身别改。","accept":"提手变圆环，笼体完整，花瓶没有移动或重建。","avoid":"不要往笼里放鸟，也别往花瓶里插花。"}
+]
