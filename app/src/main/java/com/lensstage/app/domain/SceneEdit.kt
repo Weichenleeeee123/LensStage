@@ -23,8 +23,13 @@ internal data class ScenePatch(
     val removals: Set<Int> = emptySet(),
     val additions: List<Prop> = emptyList(),
     val refineHero: String? = null,
-    val summary: String = "已微调片场"
+    val summary: String = "已微调片场",
+    val refineId: Int? = null
 ) {
+    fun refinementTarget(props: List<Prop>): Prop? =
+        if (refineId == null) sceneHero(props)
+        else props.singleOrNull { it.id == refineId && it.model is Model.CodeMesh }
+
     fun apply(props: List<Prop>, replacement: Pair<Int, Model.CodeMesh>? = null): List<Prop> {
         val byId = updates.groupBy(PropUpdate::id)
         val existing = props.mapNotNull { original ->

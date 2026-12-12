@@ -17,9 +17,9 @@ data class BlueprintResult(
 )
 
 internal enum class ScenePhase(val label: String) {
-    PLAN("1/2 规划片场骨架与走位…"),
-    HERO("2/2 正在生成主体模型…"),
-    BUILD("正在搭建片场…")
+    PLAN("分析场景、人物和视线…"),
+    HERO("正在逐件搭建布景…"),
+    BUILD("正在确认机位与构图…")
 }
 
 internal class SceneBlueprintClient(private val transport: AiTransport = ArkTransport) {
@@ -152,7 +152,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         for (prop in props) {
             val entry = JSONObject().put("id", prop.id).put("name", prop.label).put("position", vector(prop.position))
                 .put("scale", prop.scale.toDouble()).put("yaw", prop.rotation.y.toDouble())
-                .put("role", prop.buildRole.name)
+                .put("role", prop.buildRole.name).put("editable_mesh", prop.model is Model.CodeMesh)
             val asset = (prop.model as? Model.Stock)?.asset
             if (asset != null) entry.put("asset", asset.name)
             val lamp = prop.lamp
@@ -214,18 +214,23 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             stock(0, asset, position, item.number("yaw", 0f, -360f..360f))
         }
         val refinement = patch.optString("refine_hero").trim().takeUnless { it.isBlank() || it == "null" }?.take(420)
+        val refineId = if (patch.has("refine_id") && !patch.isNull("refine_id")) {
+            patch.optInt("refine_id", -1).also {
+                require(it >= 0 && it !in removals && refinement != null) { "指定的改模对象无效" }
+            }
+        } else null
         val summary = patch.optString("summary").trim().take(44)
         return SceneIntent.Patch(ScenePatch(
             enumValue<Style>(patch.optString("style")), patch.number("light_scale", 1f, .1f..4f),
             enumValue<Gel>(patch.optString("light_gel")), updates, removals, additions, refinement,
-            if (summary.isBlank()) "已微调片场" else "已微调片场 · $summary"
+            if (summary.isBlank()) "已微调片场" else "已微调片场 · $summary", refineId
         ))
     }
 
     private val PATCH_PROMPT = """你是 LensStage 微调导演。输入 JSON 包含当前场景、合法 ID 和用户指令。以当前物件为基础做最小改动。仅当用户明确要换整套布景时返回 {"action":"rebuild"}。
 否则仅输出 {"action":"patch","style":"RAIN|NEON|SUN","light_scale":0.75,"light_gel":"WARM|COOL|WHITE","prop_updates":[{"id":1,"delta_pos":[0,0,-0.8],"scale_mul":1.15,"delta_yaw":15}],"remove_ids":[],"add_props":[{"asset":"GLANCE","position":[1.0,0,1.2],"yaw":-30}],"refine_hero":"可选：仅刻画当前主体的自然语言指令","summary":"一句话概括变更"}。
 只填写需要修改的字段。world_size 是旋转缩放后的世界宽、高、深。X 向右，Y 向上，Z 正值向镜头。单位为米及度。演员可用 STANDOFF、GLANCE、REACH、SEATED、KNEEL，道具可用 STREETLAMP、TABLE、ARCH，灯可用 AMBER、CYAN、SOFT。
-只在明确要求时增删物件。位移和整体缩放用 prop_updates。主体自身的造型、材质、部件变化仅用 refine_hero，准确保留指令中的数量、比例、方位、接合位置和禁止改动的部分，不另加替代道具。"""
+只在明确要求时增删物件。位移和整体缩放用 prop_updates。修改某一件可建模物体的造型、材质或部件时用 refine_id 指定该物件 ID，refine_hero 写修改要求，保留数量、比例、方位及接合关系。勿将某一件的修改应用到所有同款物件。"""
 
     private fun styleFor(script: String, style: Style) = when {
         listOf("霓虹", "赛博", "餐厅", "百叶").any(script::contains) -> Style.NEON
