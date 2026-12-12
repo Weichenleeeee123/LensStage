@@ -70,6 +70,10 @@ internal class FilmSetRenderer(
     private val resources = mutableListOf<Resource>()
     private val meshes = mutableMapOf<Solid, MeshResource>()
     private val materials = mutableMapOf<Pair<Int, SurfaceFinish>, PhysicallyBasedMaterial>()
+    private val plasterMaterials = mutableMapOf<Pair<Int, SurfaceFinish>, PhysicallyBasedMaterial>()
+    private val plasterRamp by lazy {
+        own(createTexture(PlasterRelief.ramp(), PlasterRelief.WIDTH, 1, "lensstage_plaster_wash", linear = true))
+    }
     private val unlitMaterials = mutableMapOf<Int, UnlitMaterial>()
     private var beamTexture: TextureResource? = null
     private val studioBeam by lazy { makeStudioBeam() }
@@ -942,7 +946,11 @@ internal class FilmSetRenderer(
         applyStudioFinish(state.style)
         if (previous?.style != state.style || previous?.hasScene != state.hasScene) {
             val fill = if (state.hasScene) studioFill(state.style) else StudioFill(V3(1f, .96f, .90f), 550f)
-            fillEntity.pose.setEulerAngles(if (state.hasScene) EulerAngles(-48f, -28f, 0f) else EulerAngles(-90f, 0f, 0f))
+            fillEntity.pose.setEulerAngles(when {
+                !state.hasScene -> EulerAngles(-90f, 0f, 0f)
+                state.style == Style.SUN -> EulerAngles(-25f, -64f, 0f)
+                else -> EulerAngles(-42f, -48f, 0f)
+            })
             fillLight.color = Color4(fill.rgb.x, fill.rgb.y, fill.rgb.z, 1f)
             fillLight.intensity = fill.lux
             floorGrid.enabled = state.hasScene && (!studio || travelProgress < .65f)
@@ -988,7 +996,9 @@ internal class FilmSetRenderer(
                 lampGuides.remove(id)?.let { destroyLampGuide(it) }
             }
             for (prop in state.props) {
-                val modelChanged = objects.containsKey(prop.id) && propModels[prop.id] != prop.model
+                val oldProp = old?.props?.find { it.id == prop.id }
+                val modelChanged = objects.containsKey(prop.id) &&
+                    (propModels[prop.id] != prop.model || oldProp?.buildRole != prop.buildRole)
                 if (modelChanged) {
                     lights.remove(prop.id)
                     objects.remove(prop.id)?.destroy()
@@ -996,7 +1006,6 @@ internal class FilmSetRenderer(
                     lampGuides.remove(prop.id)?.let { destroyLampGuide(it) }
                 }
                 val node = objects.getOrPut(prop.id) { instantiate(prop) }
-                val oldProp = old?.props?.find { it.id == prop.id }
                 if (modelChanged || oldProp != prop) {
                     node.pose.setPosition(prop.position.vector())
                     node.pose.setEulerAngles(prop.rotation.angles())
@@ -1451,7 +1460,7 @@ internal class FilmSetRenderer(
         val model = when (val spec = prop.model) {
             is Model.Stock -> Entity.load("asset://models/${spec.asset.name.lowercase()}.glb")
             is Model.Blueprint -> primitive(spec.root)
-            is Model.CodeMesh -> codeMeshEntity(prop.id, spec)
+            is Model.CodeMesh -> codeMeshEntity(prop.id, spec, prop.buildRole)
         }
         if (prop.model is Model.CodeMesh || prop.lamp != null) {
             node.addChild(model)
@@ -1511,7 +1520,8 @@ internal class FilmSetRenderer(
         return node
     }
 
-    private fun codeMeshEntity(propId: Int, spec: Model.CodeMesh): Entity {
+    private fun codeMeshEntity(propId: Int, spec: Model.CodeMesh, role: BuildRole): Entity {
+        val relief = PlasterRelief(spec, role)
         contactSurfaces[propId] = spec.contactSurfaces()
         val rootNode = Entity()
         val allocated = propMeshes.getOrPut(propId) { mutableListOf() }
@@ -1542,7 +1552,11 @@ internal class FilmSetRenderer(
                 ((maxY - minY) * 0.5f).coerceAtLeast(0.005f),
                 ((maxZ - minZ) * 0.5f).coerceAtLeast(0.005f)
             )
-            val meshModel = MeshModel(positions, indices, normals)
+            val uv = List(vCount) { i ->
+                val y = 3 * i + 1
+                Vector2(relief.coordinate(part.positions[y], part.normals[y]), .5f)
+            }
+            val meshModel = MeshModel(positions, indices, normals, uv0 = uv)
             val meshRes = MeshResource.createWithMeshModel(
                 meshModel,
                 BoundingBox(center, halfExtent),
@@ -1552,7 +1566,7 @@ internal class FilmSetRenderer(
                 allocated.add(it)
             }
             val child = Entity()
-            child.components.set(ModelComponent(meshRes, resolveMaterial(part.shade, part.color, part.emissive)))
+            child.components.set(ModelComponent(meshRes, resolveMaterial(part.shade, part.color, part.emissive, relief = true)))
             rootNode.addChild(child)
             pieces += BuildNode(child, part.pivotY, part.buildTier)
         }
@@ -1577,7 +1591,7 @@ internal class FilmSetRenderer(
         spec.children.forEach { addChild(primitive(it)) }
     }
 
-    private fun resolveMaterial(shade: Float, color: V3?, emissive: Float): Material {
+    private fun resolveMaterial(shade: Float, color: V3?, emissive: Float, relief: Boolean = false): Material {
         val (tint, finish) = setSurfaceMaterial(shade, color, emissive)
         val r = tint.x.coerceIn(0f, 1f)
         val g = tint.y.coerceIn(0f, 1f)
@@ -1591,7 +1605,7 @@ internal class FilmSetRenderer(
                 }
             }
         }
-        return pbrColorMaterial(r, g, b, finish)
+        return pbrColorMaterial(r, g, b, finish, relief)
     }
 
     private fun box(parent: Entity, center: V3, size: V3, shade: Float): Entity {
@@ -1619,11 +1633,14 @@ internal class FilmSetRenderer(
     private fun material(shade: Float) = pbrColorMaterial(shade, shade, shade)
 
     private fun pbrColorMaterial(r: Float, g: Float, b: Float,
-                                 finish: SurfaceFinish = if (studio) SurfaceFinish(.81f, 0f) else surfaceFinish(r, g, b)): PhysicallyBasedMaterial {
+                                 finish: SurfaceFinish = if (studio) SurfaceFinish(.81f, 0f) else surfaceFinish(r, g, b),
+                                 relief: Boolean = false): PhysicallyBasedMaterial {
         val key = ((r * 255f).toInt() shl 16) or ((g * 255f).toInt() shl 8) or (b * 255f).toInt()
-        return materials.getOrPut(key to finish) {
+        val cache = if (relief) plasterMaterials else materials
+        return cache.getOrPut(key to finish) {
             own(PhysicallyBasedMaterial.create()).apply {
                 setBaseColor(Color4(r, g, b, 1f))
+                if (relief) setBaseColorTextureParameter(MaterialTextureParameter(plasterRamp, trilinearSampler()))
                 setRoughness(finish.roughness)
                 setMetallic(finish.metallic)
                 stabilizeHighlights()

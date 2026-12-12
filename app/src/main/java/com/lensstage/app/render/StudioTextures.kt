@@ -33,22 +33,24 @@ internal data class StudioAtmosphere(
 )
 
 internal fun studioAtmosphere(style: Style): StudioAtmosphere = when (style) {
-    Style.RAIN -> StudioAtmosphere(V3(.09f, .15f, .22f), StudioFill(V3(.76f, .87f, 1f), 530f),
-        -1.1f, 185f, 1.28f, .17f, V3(.28f, -4.6f, .12f), V3(.66f, .78f, 1f), .63f)
-    Style.NEON -> StudioAtmosphere(V3(.20f, .12f, .13f), StudioFill(V3(.88f, .78f, 1f), 570f),
-        -1.3f, 42f, 2.8f, .055f, V3(.20f, -.38f, .18f), V3(.75f, .69f, 1f), .34f)
-    Style.SUN -> StudioAtmosphere(V3(.39f, .32f, .25f), StudioFill(V3(1f, .92f, .81f), 870f),
-        -.65f, 31f, 3.5f, .06f, V3(.18f, .12f, .08f), V3(1f, .85f, .67f), .44f)
+    Style.RAIN -> StudioAtmosphere(V3(.045f, .085f, .135f), StudioFill(V3(.62f, .79f, 1f), 345f),
+        -1.75f, 185f, 1.28f, .17f, V3(.28f, -4.6f, .12f), V3(.66f, .78f, 1f), .63f)
+    Style.NEON -> StudioAtmosphere(V3(.080f, .063f, .13f), StudioFill(V3(.76f, .71f, 1f), 355f),
+        -1.95f, 42f, 2.8f, .055f, V3(.20f, -.38f, .18f), V3(.75f, .69f, 1f), .34f)
+    Style.SUN -> StudioAtmosphere(V3(.47f, .32f, .21f), StudioFill(V3(1f, .83f, .62f), 750f),
+        -1.25f, 31f, 3.5f, .06f, V3(.18f, .12f, .08f), V3(1f, .85f, .67f), .44f)
 }
 
 internal fun plasterTint(color: V3): V3 {
     val light = (.2126f * color.x + .7152f * color.y + .0722f * color.z).coerceIn(0f, 1f)
-    val tone = .55f + .32f * light
+    val t = ((light - .12f) / .66f).coerceIn(0f, 1f)
+    val tone = .55f + .32f * t * t * (3f - 2f * t)
     return V3(tone + .017f, tone + .008f, tone)
 }
 
 internal fun practicalTint(color: V3, emission: Float): V3 {
-    val mix = .22f + .25f * emission.coerceIn(0f, 1f)
+    val strength = emission.coerceIn(0f, 1f)
+    val mix = .22f + .36f * strength * strength
     return V3(.76f, .75f, .73f) * (1f - mix) + color * mix
 }
 
@@ -167,7 +169,7 @@ internal object StudioTextures {
 
     data class FloorPixels(val color: IntArray, val roughness: IntArray)
 
-    fun groundHaze(radius: Float): Float = smooth(.18f, .72f, radius) * .92f
+    fun groundHaze(radius: Float): Float = smooth(.135f, .63f, radius) * .98f
 
     fun beamFalloff(distance: Float): Float =
         smooth(0f, .14f, distance) * (1f - smooth(.36f, 1f, distance))
