@@ -7,6 +7,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CodeCadSyntaxTest {
+    @Test fun generatedRailsMayAccumulatePathPointsWithinBudget() {
+        val rail = CodeCadEngine.compileGeneratedToModel("扶手","""
+            let pts=[]
+            for(i in 0..<8) {
+                let a=radians(45*i)
+                pts=pts+[[cos(a),degrees(a)/225,sin(a)]]
+            }
+            tube(pts,.05,8)
+        """.trimIndent()).second
+        assertTrue(rail.emissionBounds.single().max.y > 1.35f)
+        val error = assertThrows(CodeCadException::class.java) {
+            CodeCadEngine.compile("let x=[1]; for(i in 0..<14){ x=x+x }; box(1,1,1)")
+        }
+        assertTrue(error.message.orEmpty().contains("4096"))
+    }
+
     @Test fun mirroredSupportsAllowMaterialValuesButCannotSwallowTransforms() {
         val report = CodeCadEngine.compileGeneratedToModel("支架", """
             let steel = material(.25,.3,.4)

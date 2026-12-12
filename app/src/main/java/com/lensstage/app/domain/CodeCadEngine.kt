@@ -902,7 +902,9 @@ object CodeCadEngine {
                     val l = evalExpr(expr.left, scope)
                     val r = evalExpr(expr.right, scope)
                     when (expr.op) {
-                        "+" -> asDouble(l, expr.line) + asDouble(r, expr.line)
+                        "+" -> if (l is List<*> && r is List<*>) {
+                            joinArrays(l,r,expr.line)
+                        } else asDouble(l, expr.line) + asDouble(r, expr.line)
                         "-" -> asDouble(l, expr.line) - asDouble(r, expr.line)
                         "*" -> asDouble(l, expr.line) * asDouble(r, expr.line)
                         "/" -> {
@@ -935,6 +937,11 @@ object CodeCadEngine {
                 asUnitFloat(args[2], line, "color.b"))
             val emission = if (args.size == 4) asUnitFloat(args[3], line, "emissive") else 0f
             return MaterialBrush(.85f, rgb, emission)
+        }
+
+        private fun joinArrays(left: List<*>, right: List<*>, line: Int): List<*> {
+            if (left.size + right.size > 4096) throw CodeCadException("数组拼接上限为 4096 项",line)
+            return left + right
         }
 
         private fun evalFunc(name: String, args: List<Any>, line: Int): Any = when (name) {
@@ -971,12 +978,12 @@ object CodeCadEngine {
                 requireArgs(name, args, 3, 3, line)
                 asDouble(args[0], line).coerceIn(asDouble(args[1], line), asDouble(args[2], line))
             }
-            "rad" -> { requireArgs(name, args, 1, 1, line); Math.toRadians(asDouble(args[0], line)) }
-            "deg" -> { requireArgs(name, args, 1, 1, line); Math.toDegrees(asDouble(args[0], line)) }
+            "rad", "radians" -> { requireArgs(name, args, 1, 1, line); Math.toRadians(asDouble(args[0], line)) }
+            "deg", "degrees" -> { requireArgs(name, args, 1, 1, line); Math.toDegrees(asDouble(args[0], line)) }
             "append", "push" -> {
                 requireArgs(name, args, 2, 2, line)
                 val base = args[0] as? List<*> ?: throw CodeCadException("$name 第一个参数应为数组", line)
-                base + listOf(args[1])
+                joinArrays(base,listOf(args[1]),line)
             }
             else -> throw CodeCadException("未知函数 '$name'", line)
         }
