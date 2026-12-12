@@ -588,7 +588,27 @@ private fun PropSliders(prop: Prop, props: List<Prop>) {
 }
 
 @Composable
-internal fun ActionAxisWarning() = StatusPill("当前在演员另一侧", accent = GlassAmber)
+private fun FramingRow(mode: FramingMode, editable: Boolean, hint: String?) {
+    val axisWarning by LensStageStore.studioAxisWarning.collectAsState()
+    // Keep the shutter row still when the grip changes or the camera crosses the axis.
+    Row(
+        Modifier.fillMaxWidth().height(44.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        StatusPill(mode.framingLabel, fontSize = 17.sp)
+        if (mode == FramingMode.LOCKED) {
+            Control("恢复跟身", enabled = editable, fontSize = 17.sp, horizontalPadding = 9.dp) {
+                LensStageStore.followBody()
+            }
+        }
+        if (axisWarning) StatusPill("越轴 · 演员另一侧", accent = GlassAmber, fontSize = 16.sp)
+        if (hint != null) {
+            Text(hint, color = Paper, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false))
+        }
+    }
+}
 
 @Composable
 internal fun ViewfinderOsd() {
@@ -764,13 +784,20 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     val flash by remember { derivedStateOf { snapshot.value.flashSeq } }
     var flashRim by remember { mutableStateOf(false) }
     var onboarding by remember { mutableStateOf(false) }
+    var handheldShot by remember(studioReady) { mutableStateOf(false) }
     LaunchedEffect(studioReady) {
-        if (studioReady && !studioOnboardingShown) {
-            studioOnboardingShown = true
-            onboarding = true
-            delay(7000)
+        onboarding = studioReady && !studioOnboardingShown
+        if (onboarding) studioOnboardingShown = true
+    }
+    val hint = if (onboarding && !revealVisible && !more && blockingStart == null && !controls.recording)
+        controls.framingMode.framingHint(handheldShot) else null
+    LaunchedEffect(hint, handheldShot, controls.framingMode) {
+        if (handheldShot && controls.framingMode != FramingMode.HANDHELD) {
             onboarding = false
-        } else onboarding = false
+        } else if (hint != null) {
+            delay(12_000)
+            onboarding = false
+        }
     }
 
     LaunchedEffect(studioReady) {
@@ -836,6 +863,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         store.finishSceneAdjustment()
         busy = true
         val snapshot = store.commitStudioFraming()
+        if (onboarding && snapshot.framingMode == FramingMode.HANDHELD) handheldShot = true
         com.lensstage.app.state.FilmProduction.expose(ctx, snapshot, pressed) { result ->
             notice = if (!result.endsWith(" ms")) result else ""
             busy = false
@@ -856,15 +884,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         val selected = subject
-        if (onboarding && !revealVisible) {
-            Text(
-                "走动蹲下就能取景，握住右手侧键掌镜，扣扳机拍，松手定格。",
-                color = GlassPaper,
-                fontSize = 17.sp,
-                maxLines = 2,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 1.dp, bottom = 2.dp)
-            )
-        }
+        FramingRow(controls.framingMode, editable, hint)
         if (blockingStart != null) {
             Row(Modifier.fillMaxWidth().glassCard().padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -905,15 +925,6 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         if (more) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                val framing = when (controls.framingMode) {
-                    FramingMode.FOLLOW -> "跟身取景"
-                    FramingMode.HANDHELD -> "手持取景"
-                    FramingMode.LOCKED -> "定格 · 切回跟身"
-                }
-                Control(framing, enabled = editable && controls.framingMode != FramingMode.HANDHELD,
-                    chosen = controls.framingMode == FramingMode.FOLLOW, fontSize = 16.sp) {
-                    if (controls.framingMode == FramingMode.LOCKED) store.followBody()
-                }
                 Row(Modifier.glassCard(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     for (mm in cinemaFocals) {
                         Control("$mm", chosen = controls.focal == mm, enabled = editable && blockingStart == null,
@@ -943,8 +954,6 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
                 }
                 Control("↶", enabled = editable && controls.canUndo && blockingStart == null, tier = ControlTier.GHOST,
                     horizontalPadding = 5.dp, modifier = Modifier.semantics { contentDescription = "撤销" }) { store.undo() }
-                val axisWarning by store.studioAxisWarning.collectAsState()
-                if (axisWarning) ActionAxisWarning()
             }
             StudioDrawer(controls, editable, readyToCapture && blockingStart == null, duration,
                 onStart = { captureBlocking(start = true) })
