@@ -67,6 +67,9 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             } else this
             var reason = "无 Key"
             if (llm.llmReady) {
+                if (script.isBlank() && reference != null && !supportsVision) {
+                    throw CustomMeshUnavailable("当前模型无法读取参考图，请补充文字描述")
+                }
                 try {
                     onProgress(ScenePhase.PLAN)
                     val raw = withTimeoutOrNull(20_000) {
@@ -95,7 +98,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                             decodeFullSet(raw, chosenStyle, llm)
                         }
                         result.fallbackReason?.let { throw CustomMeshUnavailable(it) }
-                        if (result.props.none { it.lamp == null }) throw CustomMeshUnavailable("没有可用主体")
+                        if (result.props.none { it.model is Model.CodeMesh }) throw CustomMeshUnavailable("没有生成主体模型")
                         onProgress(ScenePhase.BUILD)
                         return@withContext result.withReferenceNote()
                     }
@@ -104,9 +107,11 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                 catch (e: CustomMeshUnavailable) { throw e }
                 catch (e: org.json.JSONException) { throw CustomMeshUnavailable("规划数据无效") }
                 catch (e: Exception) {
-                    reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) }
-                        ?.let { if (it == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else it }
-                        ?: "服务不可用"
+                    if (e.message == "HTTP 429" && config.canUseTrialLlm) {
+                        val quota = "今日免费造景体验已用完，可在设置填 Key"
+                        return@withContext BlueprintResult(emptyList(), quota, chosenStyle, fallbackReason = quota)
+                    }
+                    reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) } ?: "服务不可用"
                 }
                 throw CustomMeshUnavailable(reason)
             }
@@ -159,18 +164,27 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         require(patch.optString("action").equals("patch", ignoreCase = true)) { "在线模型未返回可用的微调方案" }
 
         fun entries(key: String, limit: Int): List<JSONObject> {
-            val array = patch.optJSONArray(key) ?: return emptyList()
-            return (0 until minOf(array.length(), limit)).mapNotNull { array.optJSONObject(it) }
+            if (!patch.has(key)) return emptyList()
+            val array = requireNotNull(patch.optJSONArray(key)) { "微调清单无效，请重试" }
+            require(array.length() <= limit) { "微调物件超过 $limit 件，请分次修改" }
+            return (0 until array.length()).map { requireNotNull(array.optJSONObject(it)) { "微调物件无效" } }
         }
-        val updates = entries("prop_updates", 32).mapNotNull { item ->
+        val updates = entries("prop_updates", 32).map { item ->
             val id = item.optInt("id", -1)
-            if (id < 0) return@mapNotNull null
-            val delta = runCatching { item.vector("delta_pos") }.getOrDefault(V3())
+            require(id >= 0) { "物件编号无效" }
+            val delta = requireNotNull(runCatching {
+                require(!item.has("delta_pos") || item.optJSONArray("delta_pos") != null)
+                item.vector("delta_pos")
+            }.getOrNull()) { "物件位移无效" }
             PropUpdate(id, V3(delta.x.coerceIn(-4f, 4f), delta.y.coerceIn(-4f, 4f), delta.z.coerceIn(-4f, 4f)),
                 item.number("scale_mul", 1f, .5f..2f), item.number("delta_yaw", 0f, -180f..180f))
         }
         val removeList = patch.optJSONArray("remove_ids") ?: JSONArray()
-        val removals = (0 until minOf(removeList.length(), 32)).map { removeList.optInt(it, -1) }.filter { it >= 0 }.toSet()
+        require((!patch.has("remove_ids") || patch.optJSONArray("remove_ids") != null) && removeList.length() <= 32) {
+            "移除清单无效或超过 32 件"
+        }
+        val removals = (0 until removeList.length()).map { removeList.optInt(it, -1) }.toSet()
+        require(removals.all { it >= 0 }) { "移除物件编号无效" }
         val additions = entries("add_props", 8).map { item ->
             val asset = requireNotNull(enumValue<Asset>(item.optString("asset"))) { "新增道具类型无效，请重试" }
             val position = requireNotNull(runCatching {
@@ -178,9 +192,6 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                 item.vector("position")
             }.getOrNull()) { "新增道具位置无效，请重试" }
             stock(0, asset, position, item.number("yaw", 0f, -360f..360f))
-        }
-        require(!patch.has("add_props") || additions.size == patch.optJSONArray("add_props")?.length()) {
-            "新增道具信息无效或超过 8 件，请重试"
         }
         val refinement = patch.optString("refine_hero").trim().takeUnless { it.isBlank() || it == "null" }?.take(420)
         val summary = patch.optString("summary").trim().take(44)
@@ -287,7 +298,12 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
         val dressing = arrangeDressing(requested, architecture, fillDefaults = !open && plannedProps == null)
         val bounds = propBounds(hero)
         val heroTarget = bounds.center
-        val lights = stageLighting(decodeProps(plan.optJSONArray("lights") ?: JSONArray(), heroTarget), style, heroTarget)
+        val plannedLights = plan.optJSONArray("lights")
+        val fixtures = decodeProps(plannedLights ?: JSONArray(), heroTarget, requirePose = true)
+        if (plan.has("lights") && fixtures.size != plannedLights?.length()) {
+            throw CustomMeshUnavailable("灯光类型或位置无效")
+        }
+        val lights = stageLighting(fixtures, style, heroTarget)
         val props = (architecture + dressing + lights).mapIndexed { index, prop -> prop.copy(id = index) }
         val target = runCatching { hint.vector("target", heroTarget) }.getOrDefault(heroTarget).let {
             V3(it.x.coerceIn(bounds.min.x, bounds.max.x), it.y.coerceIn(bounds.min.y, bounds.max.y),

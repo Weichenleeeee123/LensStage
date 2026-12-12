@@ -54,6 +54,16 @@ class SceneRecoveryTest {
         }
     }
 
+    @Test fun unsupportedReferenceOnlyRequestDoesNotSpendAPlanningCall() = runBlocking {
+        val mock = Fake { error("unexpected request") }
+        val config = AiSettings(base = "https://api.deepseek.com", key = "mock")
+        val failure = runCatching {
+            SceneBlueprintClient(mock).build(config, "", byteArrayOf(1), Style.SUN)
+        }.exceptionOrNull()
+        assertTrue(failure is CustomMeshUnavailable && failure.reason.contains("参考图"))
+        assertEquals(0, mock.requests)
+    }
+
     @Test fun failedRefinementKeepsEveryLocalEditAtomicAndSuccessfulOnesUndoSeparately() = runBlocking {
         val store = LensStageStore
         fun model(code: String) = CodeCadEngine.compileToModel("展台", code).first
@@ -69,6 +79,8 @@ class SceneRecoveryTest {
             ), "展台", Style.SUN, CameraSetup(Camera(V3(0f, 2f, 5f)), 50))
             val base = store.state.value
             val patch = ScenePatch(lightScale = .5f, refineHero = "加高")
+            val stale = ScenePatch(lightScale = .5f, updates = listOf(PropUpdate(-99, V3(1f))))
+            assertTrue(runCatching { store.applyScenePatch(base, stale) }.isFailure)
             assertTrue(runCatching { store.applyScenePatch(base, patch, base.selected to failed.model) }.isFailure)
             assertTrue(runCatching { store.replaceSelectedModel(base, model("box(6,1,1)")) }.isFailure)
             assertTrue(runCatching { store.replaceSelectedModel(base, model("box(1,10,1)")) }.isFailure)

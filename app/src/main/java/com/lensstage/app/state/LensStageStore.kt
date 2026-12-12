@@ -738,6 +738,10 @@ object LensStageStore {
     internal fun applyScenePatch(expected: SetState, patch: ScenePatch, refined: Pair<Int, Model.CodeMesh>? = null): Boolean = synchronized(historyLock) {
         val baseline = mutable.value
         if (baseline.props !== expected.props || baseline.style != expected.style || baseline.sceneRevision != expected.sceneRevision) return@synchronized false
+        val ids = baseline.props.mapTo(mutableSetOf(), Prop::id)
+        check(ids.containsAll(patch.removals) && patch.updates.all { it.id in ids && it.id !in patch.removals }) {
+            "微调目标不存在或与移除指令冲突，请重试"
+        }
         commitSceneChange(null) { current ->
             val revision = refined?.takeIf { (id, model) -> current.props.any { it.id == id && it.model != model } }
             if (patch.refineHero != null || refined != null) {

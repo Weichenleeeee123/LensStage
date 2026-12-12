@@ -82,6 +82,7 @@ internal fun stageLighting(planned: List<Prop>, style: Style, target: V3): List<
     val lights = planned.filter { it.lamp?.intensity?.let { power -> power > 0f } == true }
         .filter { abs(it.position.x) <= 6f && it.position.z in -6.5f..4.5f && it.position.y in 2.5f..5.5f }
         .distinctBy { it.position }.take(3)
+    if (lights.size != planned.size) throw CustomMeshUnavailable("灯光越界、位置重复或超过三盏")
     val defaults = OfflineFilmSets.lighting(style)
         .filter { fixture -> lights.none { it.position == fixture.position } }
         .map { fixture ->
