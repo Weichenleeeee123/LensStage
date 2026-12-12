@@ -67,6 +67,52 @@ class DirectorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_edit(scene, change, 0)
 
+    def test_incomplete_geometry_or_stock_motion_rejects_edit(self):
+        scene = fixture()
+        change = copy.deepcopy(scene)
+        change["objects"][0]["code"] = "box(2,1,1)"
+        change["parts"][0]["positions"][3] = 2
+        change["stocks"] = [{"asset":"chair"}]
+        with self.assertRaises(ValueError):
+            verify_edit(scene, change, 0)
+        change.pop("stocks")
+        change["parts"].pop(0)
+        with self.assertRaises(ValueError):
+            verify_edit(scene, change, 0)
+
+    def test_extra_object_is_failed_check_and_unknown_relation_needs_review(self):
+        scene = fixture()
+        scene["objects"].append(dict(scene["objects"][0], id=10))
+        scene["relations"] = [{"from":0, "to":3, "type":"visible"}]
+        result = assess(scene, dict(actors=0, layout="gap"), "base")
+        self.assertIn("机位下的排列", result["issues"])
+        self.assertIsNone(result["checks"][-1]["ok"])
+
+    def test_correction_writes_separate_versions_and_never_reuses_folder(self):
+        args = SimpleNamespace(width=128, vision=True, correct=True, replay=None,
+                               suite="director", classpath=Mock())
+        folder = Path(mkdtemp(prefix="lensstage-copy-")) / "mock-1"
+        args.classpath.read_text.return_value = "fixture"
+        scene = fixture()
+        scene["objects"].pop()
+        scene["parts"].pop()
+        change = copy.deepcopy(scene)
+        change["objects"][0]["code"] = "box(2,1,1)"
+        change["parts"][0]["positions"][3] = 2
+        case = {"actors":0, "prompt":"物件"}
+        with patch.object(bench.subprocess, "Popen") as popen, patch.object(
+                bench, "exchange", side_effect=[scene, change]) as exchange, patch.object(
+                bench, "review_with_guard", return_value={"status":"reviewed", "score":60, "repair_instruction":"调整"}):
+            popen.return_value.poll.return_value = 0
+            row = bench.run(case, folder, args, None, threading.Event())
+            self.assertEqual(["base","correction"], [a["step"] for a in row["attempts"]])
+            self.assertEqual(0, exchange.call_args.args[1]["targetId"])
+            with self.assertRaises(FileExistsError):
+                bench.run(case, folder, args, None, threading.Event())
+        for step, expected in (("base",scene), ("correction",change)):
+            self.assertEqual(expected, bench.read(folder / step / "scene.json"))
+            self.assertEqual(expected["objects"][0]["code"], (folder / step / "object-0.dsl").read_text())
+
     def test_rejection_halts_all_subsequent_generation_or_vision_requests(self):
         for code in (401,402,403,429):
             stop = threading.Event()

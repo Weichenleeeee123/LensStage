@@ -52,15 +52,19 @@ def verify_edit(original, candidate, target_id):
     if (a.keys() != b.keys() or target_id not in a or
             len(a) != len(original["objects"]) or len(b) != len(candidate["objects"])):
         raise ValueError("修改时物件集合发生变化，保留原版本")
-    if any(a[i] != b[i] for i in a if i != target_id) or original["camera"] != candidate["camera"]:
+    if (any(a[i] != b[i] for i in a if i != target_id) or original["camera"] != candidate["camera"]
+            or original.get("stocks") != candidate.get("stocks")):
         raise ValueError("修改波及其他物件或机位，保留原版本")
-    for key in ("kind", "position", "rotation", "scale"):
+    for key in ("kind", "editable", "position", "rotation", "scale"):
         if a[target_id].get(key) != b[target_id].get(key):
             raise ValueError("修改改变了目标的类别或位姿，保留原版本")
     if not b[target_id].get("code") or a[target_id].get("code") == b[target_id]["code"]:
         raise ValueError("目标建模代码没有改变，保留原版本")
     def geometry(scene, target):
-        return fingerprint([p for p in scene["parts"] if (p["id"] == target_id) == target])
+        parts = [p for p in scene["parts"] if (p["id"] == target_id) == target]
+        if target and not any(p["indices"] and p["positions"] for p in parts):
+            raise ValueError("目标网格缺失，保留原版本")
+        return fingerprint(parts)
     if geometry(original, False) != geometry(candidate, False) or geometry(original, True) == geometry(candidate, True):
         raise ValueError("目标几何未变或其他物件被重建，保留原版本")
 
@@ -75,7 +79,9 @@ def layout_check(layout, objects, camera):
         records.append((center[0], -center[2], hi[1] - lo[1], (hi - lo) @ np.abs(basis[:, 0]) / 2))
     records.sort()
     evidence = "从左至右 (横向,景深,高度)/m " + ", ".join("(%.2f,%.2f,%.2f)" % r[:3] for r in records)
-    if layout in ("gap", "apart") and len(records) == 2:
+    if layout in ("gap", "apart"):
+        if len(records) != 2:
+            return False, "物件数量不符"
         gap = records[1][0] - records[0][0] - sum(r[3] for r in records)
         return gap >= (.6 if layout == "gap" else .01), evidence + "，包围盒间距 %.2f m" % gap
     if len(records) != 3:
@@ -128,8 +134,8 @@ def assess(scene, case, step):
             ok = None
         check("要求关系 " + kind, ok, f"{len(matching)} 条记录")
     for r in relations:
-        if r.get("ok") is False:
-            check(f'{r["from"]} → {r["to"]} {r["type"]}', False, r.get("detail", ""))
+        if r.get("ok") is not True:
+            check(f'{r["from"]} → {r["to"]} {r["type"]}', r.get("ok"), r.get("detail", ""))
     return dict(step=step, checks=checks, issues=[c["name"] for c in checks if c.get("ok") is False],
                 size=scene.get("heroSize"), actors=scene["actors"], heroId=scene.get("heroId"),
                 editableCount=distinct if available else None, meshCount=len(editable_meshes(scene)) if available else None,
