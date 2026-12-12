@@ -125,7 +125,7 @@ $currentCode
         val detail = error.message.orEmpty()
         val guidance = when {
             "截断" in detail || "EOF" in detail -> "已有代码过长。请从头写紧凑版本，保留关键轮廓和装配约束，控制在 90 行内；用 mirror/along/for 替代重复件，避免逐行列点。不要接着残缺语句续写。"
-            "loft" in detail -> "每圈用相同顺序和点数，固定一个共同的坐标轴。例：沿 Z 轴时第一圈所有 z=0，第二圈所有 z=1。无法保证平行则以 extrude 逐面折叠拼接，勿重发原来的截面。"
+            "loft" in detail -> "尖端、薄面、褶皱、非平行截面请直接换成共享边的 facet(a,b,c) 三角面拼接，勿再使用重合点或扭曲截面。如确实需要实心放样，沿 Z 轴时第一圈所有 z=0，第二圈所有 z=1，每圈按一致绕序排列。"
             "悬空" in detail -> "对照出错部件的 X/Z 和支撑面范围，检查阵列两端是否落在底座内。居中阵列用 along 或 (i-(n-1)/2)*间距。检查底部 Y 能否碰到支撑面。"
             "超出" in detail || "上限" in detail -> "保持数量和主轮廓，优先减少圆周分段和重复装饰。"
             else -> "按语法逐项核对参数数量及变换的嵌套顺序。"
@@ -216,6 +216,7 @@ torus 默认在水平 XZ 平面，法线朝 Y。竖直正面环用 rotate(90,0,0
 对竖直轮架：明确轮心 hub、半径 R。轮圈用 at(hub,rotation=[90,0,0]) { torus(R,.065,36) }，轮轴也绕 X 转 90 度。支撑杆 beam 从地面连到同一个 hub。令 a=2*PI*i/n，定义 pin=offset(hub,R*cos(a),R*sin(a),0)，同一 pin 既是轮辐终点也是挂点，吊件用 hang(pin,落差) { ... }。轮心高度必须大于半径+落差+吊件高度。不要再用 stack 排列这些共轴构件。
 path(count,points,closed=false,follow=false) { ... } 在三维折线上按弧长等距装配，可用 idx；points 与 tube 共用，2..256 点。开放含两端，闭合不重复首位；count 为 2..64 整数，闭合至少 3。follow=true 时局部 +Z 顺切线，否则维持朝向。
 异形实体用 loft([截面1,截面2,...]) 放样封口。2..32 圈平行截面单向推进，每圈 3..64 个三维点，顶点数、起点和绕序对应，不重复首点。沿 Z 推进时同一圈所有 z 必须相等，下一圈 z 严格增大，禁止共用顶点。沿 Y 同理。如 loft([[[-1,0,0],[1,0,0],[0,1,0]],[[-.6,0,2],[.6,0,2],[0,.7,2]]])。
+折纸、布面、翼面和尖角优先用 facet(a,b,c,thickness=0.006)，三个不共线的三维点构成有厚度的三角片。两片沿共用边折叠如 facet(a,b,c); facet(c,b,d)。放射状蒙皮用 for 逐片连接中心与相邻边缘点。此类形体不要用 loft。
 材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
 支持 for (i in 0..<n) { ... }、if/else、只读数组索引 heights[i]（从 0 开始）和 sin/cos/abs/sqrt/min/max/rad/PI。居中排列优先 along(n,[-span/2,0,0],[span/2,0,0])，其中 span 是首尾中心间距，须从底座宽度扣除单件宽度和两端留边。脚本编译后检查是否有悬空碎片。
 只使用上述语法。示意挂接计算：中心位于 y=0、高 h 的部件上沿为 h/2，厚 t 的上接件中心应在 h/2+t/2-咬合量。

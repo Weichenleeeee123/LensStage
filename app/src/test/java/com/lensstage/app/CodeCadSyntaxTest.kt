@@ -7,6 +7,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CodeCadSyntaxTest {
+    @Test fun foldedSheetsKeepTheirHingeAndBothSurfaces() {
+        val report = CodeCadEngine.compileGeneratedToModel("折面","""
+            let a=[0,0,0]
+            let b=[1,0,0]
+            facet(a,b,[0,1,0],thickness=.02)
+            facet(b,a,[0,.5,1])
+        """.trimIndent()).second
+        assertEquals(2,report.emissionBounds.size)
+        assertEquals(-.01f,report.emissionBounds.first().min.z,.0001f)
+        assertEquals(.01f,report.emissionBounds.first().max.z,.0001f)
+        assertEquals(16,report.parts.sumOf { it.indices.size/3 })
+        for (bad in listOf("[2,0,0]", "[0,0,0]", "[0,1,0],0")) {
+            assertThrows(CodeCadException::class.java) { CodeCadEngine.compile("facet([0,0,0],[1,0,0],$bad)") }
+        }
+    }
+
     @Test fun generatedRailsMayAccumulatePathPointsWithinBudget() {
         val rail = CodeCadEngine.compileGeneratedToModel("扶手","""
             let pts=[]

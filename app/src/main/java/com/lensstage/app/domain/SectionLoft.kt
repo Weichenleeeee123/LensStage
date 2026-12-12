@@ -25,6 +25,17 @@ internal object SectionLoft {
             onEdge(a,b,c) || onEdge(a,b,d) || onEdge(c,d,a) || onEdge(c,d,b)
     }
 
+    /** Keep the three supplied hinge points on the mid-plane, even if winding is reversed. */
+    fun facet(a: V3, b: V3, c: V3, thickness: Float, line: Int): RawGeometry {
+        val normal = (b-a) cross (c-a)
+        val area = normal.length()
+        if (area < 1e-6f) throw CodeCadException("facet 需要三个不共线的不同顶点", line)
+        if (thickness < .0001f) throw CodeCadException("facet 厚度至少 0.0001 米", line)
+        val half = normal * (.5f * thickness / area)
+        val points = listOf(a,b,c)
+        return build(listOf(points.map { it-half }, points.map { it+half }), line)
+    }
+
     fun build(sections: List<List<V3>>, line: Int): RawGeometry {
         fun invalid(message: String): Nothing = throw CodeCadException("loft $message", line)
         val count = sections.first().size

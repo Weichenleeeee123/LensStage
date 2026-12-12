@@ -22,11 +22,12 @@ object CodeCadEngine {
 
     private val solids = setOf(
         "box", "sphere", "cylinder", "cone", "torus", "tube", "lathe", "extrude",
-        "pillar", "roof", "gable_roof", "lantern", "arch", "stairs", "wall", "panel", "beam", "loft"
+        "pillar", "roof", "gable_roof", "lantern", "arch", "stairs", "wall", "panel", "beam", "loft", "facet"
     )
 
     private val commandParameters = mapOf(
         "loft" to listOf("sections"),
+        "facet" to listOf("a", "b", "c", "thickness"),
         "at" to listOf("point", "pivot", "rotation"),
         "path" to listOf("count", "points", "closed", "follow"),
         "hang" to listOf("point", "drop", "radius"),
@@ -826,6 +827,9 @@ object CodeCadEngine {
                     val segs = if (args.size == 3) asDouble(args[2], line).roundToInt() else 28
                     emitShape(MeshPrimitives.torus(majorR, minorR, segs), line)
                 }
+                "facet" -> emitShape(SectionLoft.facet(
+                    parseVec3(param("a"), line), parseVec3(param("b"), line), parseVec3(param("c"), line),
+                    posDim(optional("thickness", .006), line), line), line)
                 "loft" -> {
                     val sections = param("sections")
                     if (sections !is List<*> || sections.size !in 2..32) {
