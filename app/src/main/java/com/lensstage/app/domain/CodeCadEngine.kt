@@ -21,6 +21,8 @@ object CodeCadEngine {
     const val MAX_TRIANGLES = 64_000
 
     private val commandParameters = mapOf(
+        "along" to listOf("count", "start", "end"),
+        "beam" to listOf("start", "end", "width", "depth", "overlap"),
         "stack" to listOf("overlap"),
         "roof" to listOf("sides", "radius", "height", "flare", "overhang"),
         "pillar" to listOf("radius", "height"),
@@ -521,11 +523,13 @@ object CodeCadEngine {
                 if (it !in range) throw CodeCadException("$name 必须在 $range 范围内", line)
             }
             fun bodyOrThrow(): List<Stmt> = cmd.body ?: throw CodeCadException("'${cmd.name}' 需要 '{ ... }' 代码块", line)
-            fun pushTransform(m: Mat4, body: List<Stmt>) {
+            fun pushTransform(m: Mat4, body: List<Stmt>, index: Int? = null) {
                 matStack.add(currentMat() * m)
                 brushStack.add(currentBrush())
                 try {
-                    execBlock(body, Scope(scope), depth + 1)
+                    val child = Scope(scope)
+                    if (index != null) child.define("idx", index.toDouble())
+                    execBlock(body, child, depth + 1)
                 } finally {
                     matStack.removeAt(matStack.lastIndex)
                     brushStack.removeAt(brushStack.lastIndex)
@@ -636,6 +640,32 @@ object CodeCadEngine {
                     }
                     pushTransform(m, body)
                 }
+                "along", "beam" -> {
+                    val start = parseVec3(param("start"), line)
+                    val end = parseVec3(param("end"), line)
+                    val delta = end + start * -1f
+                    val length = sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z)
+                    if (length < 1e-5f) throw CodeCadException("${cmd.name} 的 start、end 应为两个不同的点", line)
+                    if (cmd.name == "along") {
+                        val count = amount("count", 2..64)
+                        if (asDouble(param("count"), line) != count.toDouble()) {
+                            throw CodeCadException("along 的 count 必须为 2..64 的整数", line)
+                        }
+                        val body = bodyOrThrow()
+                        for (i in 0 until count) {
+                            step(line)
+                            val p = if (i == count - 1) end else start + delta * (i.toFloat() / (count - 1))
+                            pushTransform(Mat4.translate(p.x, p.y, p.z), body, i)
+                        }
+                    } else {
+                        if (cmd.body != null) throw CodeCadException("beam 是实体，不接受代码块", line)
+                        val overlap = asDouble(optional("overlap", 0.0), line)
+                        if (overlap < 0 || length + 2 * overlap > 24.0) {
+                            throw CodeCadException("beam 的 overlap 不得为负，两端延伸后总长须 ≤ 24", line)
+                        }
+                        emitShape(MeshPrimitives.beam(start, end, dim("width"), dim("depth"), overlap.toFloat()), line)
+                    }
+                }
                 "radial" -> {
                     requireArgs(cmd.name, args, 2, 2, line)
                     val count = asDouble(args[0], line).roundToInt()
@@ -646,15 +676,7 @@ object CodeCadEngine {
                         step(line)
                         val angleDeg = 360f * i / count.toFloat()
                         val m = Mat4.rotateEulerDeg(0f, angleDeg, 0f) * Mat4.translate(radius, 0f, 0f)
-                        val loopScope = Scope(scope).apply { define("idx", i.toDouble()) }
-                        matStack.add(currentMat() * m)
-                        brushStack.add(currentBrush())
-                        try {
-                            execBlock(body, loopScope, depth + 1)
-                        } finally {
-                            matStack.removeAt(matStack.lastIndex)
-                            brushStack.removeAt(brushStack.lastIndex)
-                        }
+                        pushTransform(m, body, i)
                     }
                 }
                 "material" -> {
@@ -876,13 +898,15 @@ object CodeCadEngine {
             }
         }
 
+        private fun parseVec3(v: Any?, line: Int): V3 {
+            val tri = v as? List<*> ?: throw CodeCadException("三维点格式应为 [x, y, z]", line)
+            if (tri.size != 3) throw CodeCadException("三维点需要 3 个坐标 [x, y, z]", line)
+            return V3(asPosFloat(tri[0]!!, line), asPosFloat(tri[1]!!, line), asPosFloat(tri[2]!!, line))
+        }
+
         private fun parseVec3List(v: Any, line: Int): List<V3> {
             val list = v as? List<*> ?: throw CodeCadException("需要三维点数组 [[x, y, z], ...]", line)
-            return list.map { item ->
-                val tri = item as? List<*> ?: throw CodeCadException("三维点格式应为 [x, y, z]", line)
-                if (tri.size != 3) throw CodeCadException("三维点需要 3 个坐标", line)
-                V3(asPosFloat(tri[0]!!, line), asPosFloat(tri[1]!!, line), asPosFloat(tri[2]!!, line))
-            }
+            return list.map { parseVec3(it, line) }
         }
     }
 
