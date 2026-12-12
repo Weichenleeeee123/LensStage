@@ -7,6 +7,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CodeCadSyntaxTest {
+    @Test fun mirroredSupportsAllowMaterialValuesButCannotSwallowTransforms() {
+        val report = CodeCadEngine.compileGeneratedToModel("支架", """
+            let steel = material(.25,.3,.4)
+            let xs = [-1,1]
+            for (x in xs) {
+                translate(x,.5,0) { box(.1,1,.1) { steel } }
+            }
+            translate(0,1,0) { box(2.2,.1,.1) { material(.75,.7,.6) } }
+        """.trimIndent()).second
+        assertEquals(3, report.emissionBounds.size)
+        assertEquals(setOf(-1f, 0f, 1f), report.emissionBounds.map { it.center.x }.toSet())
+        assertEquals(2, report.parts.map { it.color }.distinct().size)
+        for (source in listOf("for (i in 3) { box(1,1,1) }", "box(1,1,1){material(.4,.3,.2);box(1,1,1)}",
+            "let m = material(2,.1,.2); box(1,1,1){m}", "let m=1; box(1,1,1){m}")) {
+            assertThrows(CodeCadException::class.java) { CodeCadEngine.compileGeneratedToModel("invalid",source) }
+        }
+    }
+
     @Test fun generatedColumnsUseTheRequestedHeightsAndSupportNestedCoordinateLists() {
         val source = """
             let heights = [1.90,2.48,3.05,3.62,4.20,3.62,3.05,2.48,1.90]

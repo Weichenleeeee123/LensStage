@@ -122,9 +122,15 @@ $currentCode
     }
 
     private fun appendRepair(messages: JSONArray, code: String, error: CodeCadException) {
+        val detail = error.message.orEmpty()
+        val guidance = when {
+            "悬空" in detail -> "对照出错部件的 X/Z 和支撑面范围，检查阵列两端是否落在底座内。居中阵列用 along 或 (i-(n-1)/2)*间距。检查底部 Y 能否碰到支撑面。"
+            "超出" in detail || "上限" in detail -> "保持数量和主轮廓，优先减少圆周分段和重复装饰。"
+            else -> "按语法逐项核对参数数量及变换的嵌套顺序。"
+        }
         messages.put(JSONObject().put("role", "assistant").put("content", code))
         messages.put(JSONObject().put("role", "user").put(
-            "content", "建模代码编译失败：${error.message}。保留主体特征与比例，修正接合或降低重复细节与曲面段数，勿以悬浮规避检查。仅输出完整可执行建模代码。"
+            "content", "建模代码编译失败：${detail.take(600)}。$guidance 保留主体特征与比例，勿以悬浮规避检查。仅输出完整可执行建模代码。"
         ))
     }
 
@@ -140,11 +146,12 @@ $currentCode
         for (attempt in 0..repairs) {
             val code = stripCodeFence(withTimeout(40_000L) {
                 val body = JSONObject().put("model", config.vision).put("messages", messages).put("max_tokens", 4096)
+                if (config.base.startsWith("https://api.deepseek.com")) body.put("temperature", .25)
                 val reply = transport.post(config, "chat/completions", body)
                 reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
             })
             try {
-                val (model, report) = CodeCadEngine.compileToModel(title, code, budget)
+                val (model, report) = CodeCadEngine.compileGeneratedToModel(title, code, budget)
                 return CodeCadResult(model, report, if (attempt == 0) source else repairedSource)
             } catch (error: CodeCadException) {
                 if (attempt == repairs) throw error
@@ -178,6 +185,17 @@ $currentCode
 
     companion object {
         internal const val SYSTEM_PROMPT = """你是 LensStage 参数化建模师。只输出可执行 DSL，不要解释。单位为米，Y 向上。
+以下为独立语法片段，仅示范语法，造型和题材由导演决定。宁可精炼构件，优先保证目标物体的数量、轮廓和接触关系。
+let r = 0.15
+let h = 1.5
+material(0.7,0.6,0.5)
+translate(0,h/2,0) { cylinder(r,r,h,16) }
+translate(0,h+0.04,0) { box(0.4,0.1,0.4) }
+for (i in 0..<4) {
+  let a = i*PI/2
+  translate(r*cos(a),h,r*sin(a)) { sphere(0.04,12) }
+}
+上面是完整语法示范。所有几何实体都是叶子节点。使用前置独立 material 命令；变换块内直接写实体。避免定义函数、三元表达式、裸大括号和对象方法。sin/cos 使用弧度。每个 for 中显式给坐标，循环本身不会逐层抬升。避免无关的装饰。
 先用 let 定义尺寸、跨距、层高、挂点等布局参数，再用变量和表达式布局，禁止手算并散布魔法数字。
 从导演要求或参考图提取决定身份的轮廓、非对称特征与镂空。远景先保证剪影和主次比例，中景用前后错层、开口和厚度，近景再加可信接缝与有限重复件。不要自行添加建筑、底座、配景或无关装饰。
 白模仍要有主面、暗部结构、亮部焦点的明度分组，靠几何起伏和材质共同区分。发光只用于真实光源。避免共面重叠、薄如纸的承重件及脱离主体的细节。
@@ -186,10 +204,12 @@ stack(overlap = 0.02) 自动让下一层底部咬入上一层顶部。grounded {
 建筑原语底部 y=0：pillar(radius,height)，arch(width,height,depth,thickness)（height >= width / 2），stairs(width,height,depth,steps)，wall(width,height,depth,windowCols=0,door=false)，roof(sides,radius,height,flare=0.25,overhang=0.2)，gable_roof(width,height,depth,overhang=0.15)。
 需要自定开孔时用 panel(width,height,depth,openings)；板底 y=0，x、z 居中。openings 是 1..16 个互不接触的 [中心x,底y,宽,高] 贯穿孔，左右与顶部留边，门底可为 0。例 panel(5,3,.2,[[-1,0,1,2],[1,1,1.5,.9]])。
 box 和 cylinder 以几何中心为原点。lantern(radius,height,cordLen=0.15) 原点在顶部挂点，向下延伸。
+实体不能带后缀代码块。变换写在外层，如 translate(0,h/2,0) { cylinder(r,r,h,16) }。圆柱只用 (半径,高度) 或 (下半径,上半径,高度,段数) 四参，禁止三参。圆柱轴为 Y。
+torus 默认在水平 XZ 平面，法线朝 Y。竖直正面环用 rotate(90,0,0)，竖直侧环用 rotate(0,0,90)，仅绕 Y 转仍是水平环。extrude 将 XY 轮廓沿 Z 挤出，水平底板需外套 rotate(90,0,0)。
 变换：translate(x,y,z)，rotate(rx,ry,rz)（度），scale(s) 或 scale(sx,sy,sz)，mirror("x" 或 "z")，radial(count,radius) 内可用 idx。
 点用 [x,y,z]。along(count,start,end) { ... } 沿两点间直线等距复制整组，含两端，不旋转，count 为 2..64 整数，idx 从 0 开始。beam(start,end,width,depth,overlap=0) 用矩形截面实梁连接两点，宽沿水平方向，厚垂直于梁轴和宽度，两端各延伸 overlap，总长 ≤ 24。阵列和连接共用端点变量，圆截面用 tube。
 材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
-支持 for (i in 0..<n) { ... }、if/else 和 sin/cos/abs/sqrt/min/max/rad/PI。脚本编译后检查是否有悬空碎片。
+支持 for (i in 0..<n) { ... }、if/else、只读数组索引 heights[i]（从 0 开始）和 sin/cos/abs/sqrt/min/max/rad/PI。居中排列优先 along(n,[-span/2,0,0],[span/2,0,0])，其中 span 是首尾中心间距，须从底座宽度扣除单件宽度和两端留边。脚本编译后检查是否有悬空碎片。
 只使用上述语法。示意挂接计算：中心位于 y=0、高 h 的部件上沿为 h/2，厚 t 的上接件中心应在 h/2+t/2-咬合量。
 """
 

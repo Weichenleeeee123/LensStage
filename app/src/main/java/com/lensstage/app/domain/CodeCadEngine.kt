@@ -192,6 +192,7 @@ object CodeCadEngine {
         data class VarDecl(val name: String, val expr: Expr, override val line: Int) : Stmt
         data class Assign(val name: String, val expr: Expr, override val line: Int) : Stmt
         data class IfStmt(val cond: Expr, val thenBranch: List<Stmt>, val elseBranch: List<Stmt>, override val line: Int) : Stmt
+        data class ForItems(val name: String, val items: Expr, val body: List<Stmt>, override val line: Int) : Stmt
         data class ForRange(
             val varName: String,
             val start: Expr,
@@ -287,16 +288,22 @@ object CodeCadEngine {
                     } else if (name !in setOf("grounded", "stack", "floating")) {
                         throw CodeCadException("'$name' 需要参数括号", t.line)
                     }
-                    if (peek().type == TokType.LBRACE && name in solids) {
-                        throw CodeCadException(
-                            "$name 是实体，不能后接代码块。变换应写在外层：translate(x,y,z) { $name(...) }", t.line
-                        )
-                    }
                     if (generated && name == "cylinder" && args.size == 3) {
                         throw CodeCadException(
                             "cylinder 三参有歧义。圆柱用 cylinder(r,h) 或 cylinder(r,r,h,segs)，" +
                                 "圆台用 cylinder(rb,rt,h,segs)，例如 cylinder(.2,.2,1.3,12)", t.line
                         )
+                    }
+                    if (name in solids && match(TokType.LBRACE)) {
+                        // Normalize a single material suffix to the existing scoped brush.
+                        val brush = parseExpr()
+                        match(TokType.SEMI)
+                        if ((brush !is Expr.Var && !(brush is Expr.Call && brush.name == "material")) ||
+                            !match(TokType.RBRACE)) {
+                            throw CodeCadException("$name 后只可指定材质。变换应写在外层：translate(x,y,z) { $name(...) }", t.line)
+                        }
+                        val entity = Stmt.Command(name, args, null, t.line)
+                        return Stmt.Command("material", listOf(null to brush), listOf(entity), t.line)
                     }
                     val body = if (peek().type == TokType.LBRACE) parseBlock() else null
                     match(TokType.SEMI)
@@ -323,13 +330,14 @@ object CodeCadEngine {
             return Stmt.IfStmt(cond, thenBranch, elseBranch, kw.line)
         }
 
-        private fun parseFor(): Stmt.ForRange {
+        private fun parseFor(): Stmt {
             val kw = advance()
             expect(TokType.LPAREN, "for 后需要 '('")
             val varName = expect(TokType.IDENT, "for 循环需要索引变量名").text
             val inTok = expect(TokType.IDENT, "for 循环需要使用 'in'")
             if (inTok.text != "in") throw CodeCadException("for 循环需要使用 'in'", inTok.line)
             val start = parseExpr()
+            if (match(TokType.RPAREN)) return Stmt.ForItems(varName, start, parseBlock(), kw.line)
             val inclusive = when {
                 match(TokType.DOTDOT) -> true
                 match(TokType.DOTDOTLT) -> false
@@ -517,6 +525,16 @@ object CodeCadEngine {
                     val cond = asBool(evalExpr(s.cond, scope), s.line)
                     val branch = if (cond) s.thenBranch else s.elseBranch
                     if (branch.isNotEmpty()) execBlock(branch, Scope(scope), depth + 1)
+                }
+                is Stmt.ForItems -> {
+                    val values = evalExpr(s.items, scope) as? List<*>
+                        ?: throw CodeCadException("for 需要数组或区间，例如 for (i in 0..<n)", s.line)
+                    for (item in values) {
+                        step(s.line)
+                        val child = Scope(scope)
+                        child.define(s.name, checkNotNull(item))
+                        execBlock(s.body, child, depth + 1)
+                    }
                 }
                 is Stmt.ForRange -> {
                     val start = asDouble(evalExpr(s.start, scope), s.line).roundToInt()
@@ -719,12 +737,7 @@ object CodeCadEngine {
                     }
                 }
                 "material" -> {
-                    requireArgs(cmd.name, args, 3, 4, line)
-                    val r = asUnitFloat(args[0], line, "color.r")
-                    val g = asUnitFloat(args[1], line, "color.g")
-                    val b = asUnitFloat(args[2], line, "color.b")
-                    val e = if (args.size == 4) asUnitFloat(args[3], line, "emissive") else 0f
-                    val nextBrush = MaterialBrush(shade = 0.85f, color = V3(r, g, b), emissive = e)
+                    val nextBrush = brush(args, line)
                     if (cmd.body != null) {
                         matStack.add(currentMat())
                         brushStack.add(nextBrush)
@@ -859,7 +872,17 @@ object CodeCadEngine {
             is Expr.Call -> evalFunc(expr.name, expr.args.map { evalExpr(it, scope) }, expr.line)
         }
 
+        private fun brush(args: List<Any>, line: Int): MaterialBrush {
+            if (args.size == 1 && args.first() is MaterialBrush) return args.first() as MaterialBrush
+            requireArgs("material", args, 3, 4, line)
+            val rgb = V3(asUnitFloat(args[0], line, "color.r"), asUnitFloat(args[1], line, "color.g"),
+                asUnitFloat(args[2], line, "color.b"))
+            val emission = if (args.size == 4) asUnitFloat(args[3], line, "emissive") else 0f
+            return MaterialBrush(.85f, rgb, emission)
+        }
+
         private fun evalFunc(name: String, args: List<Any>, line: Int): Any = when (name) {
+            "material" -> brush(args, line)
             "sin" -> { requireArgs(name, args, 1, 1, line); sin(asDouble(args[0], line)) }
             "cos" -> { requireArgs(name, args, 1, 1, line); cos(asDouble(args[0], line)) }
             "tan" -> { requireArgs(name, args, 1, 1, line); tan(asDouble(args[0], line)) }
