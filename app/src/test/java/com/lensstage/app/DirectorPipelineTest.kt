@@ -10,6 +10,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorPipelineTest {
+    @Test fun identicalThinCopiesSurviveMinimumDisplaySizeButDifferentShapesFail() {
+        val pair = """{"nodes":[{"id":"a","kind":"mesh","size":[0.02,0.01,0.24]},
+            {"id":"b","copyOf":"a","size":[0.02,0.01,0.24]}]}"""
+        val nodes = decodeDirectorGraph(JSONObject(pair),Style.SUN).nodes
+        assertEquals(nodes.first().size,nodes.last().size)
+        assertThrows(CustomMeshUnavailable::class.java) {
+            decodeDirectorGraph(JSONObject(pair.replace("0.24]}]","1.24]}]")),Style.SUN)
+        }
+    }
+
     private val cafe = """{"beat":"他等在门口对面的桌边","room":[9,3.5,8],"focus":"guest",
         "nodes":[
             {"id":"guest","kind":"actor","pose":"SEATED","at":[-1,0,2]},

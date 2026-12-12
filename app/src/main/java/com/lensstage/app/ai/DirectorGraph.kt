@@ -65,7 +65,9 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         val kind = original?.kind ?: obj.key("kind")?.lowercase() ?: "mesh"
         val defaultSize = basicSizes[kind] ?: invalid("未知物体类型 $kind")
         val name = (obj.key("name") ?: original?.name ?: id).take(36)
-        val raw = original?.size ?: obj.vec("size", defaultSize)
+        // Compare requested dimensions before the stage clamps thin props to a visible size.
+        val raw = if (source == null) obj.vec("size", defaultSize)
+            else list.getJSONObject(keys.getValue(source)).vec("size", defaultSize)
         if (source != null && obj.has("size")) {
             val duplicate = obj.vec("size",raw)
             if (listOf(duplicate.x/raw.x,duplicate.y/raw.y,duplicate.z/raw.z).any { it !in .8f..1.2f })
