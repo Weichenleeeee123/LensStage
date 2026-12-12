@@ -64,7 +64,11 @@ internal fun arrangeDressing(
         }
     }
     fun actors() = placed.count { (it.model as? Model.Stock)?.asset?.family == Family.ACTOR }
-    planned.take(12).forEach(::place)
+    for (item in planned) {
+        val count = placed.size
+        place(item)
+        if (placed.size == count) throw CustomMeshUnavailable("「${item.label}」碰撞或越界，找不到空位")
+    }
     if (!fillDefaults) return placed
     if (actors() < 2) place(stock(0, Asset.STANDOFF, V3(-1.43f, 0f, 1.32f), -33f))
     if (actors() < 2) place(stock(0, Asset.GLANCE, V3(1.32f, 0f, .90f), 148f))

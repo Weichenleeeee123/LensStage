@@ -12,7 +12,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class BlueprintResult(
-    val props: List<Prop>, val source: String, val style: Style, val camera: CameraSetup? = null
+    val props: List<Prop>, val source: String, val style: Style, val camera: CameraSetup? = null,
+    val fallbackReason: String? = null
 )
 
 internal enum class ScenePhase(val label: String) {
@@ -88,26 +89,30 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                     if (raw != null) {
                         val plan = JSONObject(stripCodeFence(raw))
                         val result = if (plan.has("stage_shell") || plan.has("hero") || !plan.has("props")) {
+                            if (plan.optJSONObject("hero") == null) throw CustomMeshUnavailable("缺少主体方案")
                             assemble(plan, chosenStyle, script, config, onProgress)
                         } else {
                             decodeFullSet(raw, chosenStyle, llm)
                         }
+                        result.fallbackReason?.let { throw CustomMeshUnavailable(it) }
+                        if (result.props.none { it.lamp == null }) throw CustomMeshUnavailable("没有可用主体")
                         onProgress(ScenePhase.BUILD)
                         return@withContext result.withReferenceNote()
                     }
                     reason = "20 秒超时"
                 } catch (e: CancellationException) { throw e }
                 catch (e: CustomMeshUnavailable) { throw e }
+                catch (e: org.json.JSONException) { throw CustomMeshUnavailable("规划数据无效") }
                 catch (e: Exception) {
                     reason = e.message?.takeIf { it.matches(Regex("HTTP [0-9]{3}")) }
                         ?.let { if (it == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else it }
                         ?: "服务不可用"
                 }
+                throw CustomMeshUnavailable(reason)
             }
+            // Keep the offline preview API for callers without credentials. It is never a generated replacement.
             onProgress(ScenePhase.BUILD)
-            val fallback = if (llm.key.isBlank()) OfflineFilmSets.build(chosenStyle, "离线预设 · $reason")
-                else assemble(JSONObject(), chosenStyle, script, AiSettings(), {}, "离线预设 · $reason")
-            fallback.withReferenceNote()
+            OfflineFilmSets.build(chosenStyle, "离线预设 · $reason").copy(fallbackReason = reason).withReferenceNote()
         }
 
     internal suspend fun planPatch(
@@ -166,10 +171,16 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         }
         val removeList = patch.optJSONArray("remove_ids") ?: JSONArray()
         val removals = (0 until minOf(removeList.length(), 32)).map { removeList.optInt(it, -1) }.filter { it >= 0 }.toSet()
-        val additions = entries("add_props", 8).mapNotNull { item ->
-            val asset = enumValue<Asset>(item.optString("asset")) ?: return@mapNotNull null
-            val position = runCatching { item.vector("position") }.getOrNull() ?: return@mapNotNull null
+        val additions = entries("add_props", 8).map { item ->
+            val asset = requireNotNull(enumValue<Asset>(item.optString("asset"))) { "新增道具类型无效，请重试" }
+            val position = requireNotNull(runCatching {
+                require(item.optJSONArray("position") != null)
+                item.vector("position")
+            }.getOrNull()) { "新增道具位置无效，请重试" }
             stock(0, asset, position, item.number("yaw", 0f, -360f..360f))
+        }
+        require(!patch.has("add_props") || additions.size == patch.optJSONArray("add_props")?.length()) {
+            "新增道具信息无效或超过 8 件，请重试"
         }
         val refinement = patch.optString("refine_hero").trim().takeUnless { it.isBlank() || it == "null" }?.take(420)
         val summary = patch.optString("summary").trim().take(44)
@@ -205,8 +216,7 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
         chosenStyle: Style,
         script: String,
         config: AiSettings,
-        onProgress: suspend (ScenePhase) -> Unit,
-        source: String = "在线布景"
+        onProgress: suspend (ScenePhase) -> Unit
     ): BlueprintResult {
         val style = enumValue<Style>(plan.optString("style")) ?: chosenStyle
         val spec = plan.optJSONObject("stage_shell")
@@ -236,18 +246,25 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
 
         // An open stage leaves both space and the entire mesh budget to the director.
         val slot = shell?.heroSlot ?: HeroSlot(width = 12f, depth = 9f, height = 7f)
-        val fallback = if (open) null else heroPreset(type)
         val request = plan.optJSONObject("hero") ?: JSONObject()
         val title = request.optString("title").trim().take(32)
         val brief = request.optString("brief").trim().take(1600)
         val placement = HeroRequest(
-            title.ifBlank { brief.ifBlank { script.trim() }.take(32).ifBlank { fallback?.title ?: "自定义布景" } },
-            brief.ifBlank { listOf(title, script.trim()).filter { it.isNotBlank() }.joinToString(" · ").take(1600).ifBlank { fallback?.prompt ?: "还原参考图中的主体" } },
+            title.ifBlank { brief.ifBlank { script.trim() }.take(32).ifBlank { "自定义布景" } },
+            brief.ifBlank { listOf(title, script.trim()).filter { it.isNotBlank() }.joinToString(" · ").take(1600)
+                .ifBlank { throw CustomMeshUnavailable("主体描述为空") } },
             runCatching { request.vector("position", slot.center) }.getOrDefault(slot.center),
             request.number("yaw", 0f, -360f..360f),
             request.number("max_width", slot.width, .45f..slot.width),
             request.number("max_depth", slot.depth, .45f..slot.depth)
         )
+        val plannedProps = plan.optJSONArray("props")
+        val requested = decodeProps(plannedProps ?: JSONArray(), requirePose = true).filter {
+            it.lamp == null && it.position.y in 0f..4f
+        }
+        if (plan.has("props") && (requested.size != plannedProps?.length() || requested.size > 12)) {
+            throw CustomMeshUnavailable("道具信息无效或超过 12 件")
+        }
         onProgress(ScenePhase.HERO)
         val budget = MeshBudget(
             CodeCadEngine.MAX_VERTICES - (shell?.report?.vertexCount ?: 0),
@@ -263,13 +280,11 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
 旋转后上限：宽 ${minOf(slot.width, placement.maxWidth) - .06f} 米，深 ${minOf(slot.depth, placement.maxDepth) - .06f} 米，高 ${slot.height} 米。超出时整体等比缩小。
 机位 $start，${focal}mm。主特征应朝镜头可见，注意主体明度区分。"""
         val sculpture = CodeCadClient(transport).generate(config, placement.brief, title = placement.title,
-            fallback = fallback, budget = budget, stageContext = context, requireGenerated = open)
+            budget = budget, stageContext = context, requireGenerated = true)
         val hero = fitHero(sculpture.model, placement.position, placement.yaw, placement.maxWidth, placement.maxDepth, slot)
         val architecture = listOfNotNull(shell?.prop, hero)
-        val plannedProps = plan.optJSONArray("props")
-        val dressing = arrangeDressing(decodeProps(plannedProps ?: JSONArray()).filter {
-            it.model is Model.Stock && it.lamp == null && it.position.y in 0f..4f
-        }, architecture, fillDefaults = !open && plannedProps == null)
+        if (!insideStageDeck(hero)) throw CustomMeshUnavailable("主体超出片场")
+        val dressing = arrangeDressing(requested, architecture, fillDefaults = !open && plannedProps == null)
         val bounds = propBounds(hero)
         val heroTarget = bounds.center
         val lights = stageLighting(decodeProps(plan.optJSONArray("lights") ?: JSONArray(), heroTarget), style, heroTarget)
@@ -279,8 +294,7 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
                 it.z.coerceIn(bounds.min.z, bounds.max.z))
         }
         val camera = CameraSetup(ensureClearCameraSightline(Camera(start), target, props), focal)
-        val label = if (source == "在线布景" && sculpture.source.startsWith("离线示范代码")) "$source · 主体使用离线模型" else source
-        return BlueprintResult(props, label, style, camera)
+        return BlueprintResult(props, "在线布景", style, camera)
     }
 
     private fun defaultShell(script: String, style: Style) = when {
@@ -324,7 +338,9 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
     internal suspend fun decodeFullSet(raw: String, style: Style, config: AiSettings? = null): BlueprintResult {
         val scene = JSONObject(stripCodeFence(raw))
         if (!scene.has("code_sets") && !scene.has("lights") && !scene.has("camera_preset")) {
-            return BlueprintResult(decode(raw), "在线布景", style)
+            val props = decode(raw)
+            val complete = props.size == scene.getJSONArray("props").length() && props.all(::insideStageDeck)
+            return BlueprintResult(props, "在线布景", style, fallbackReason = if (complete) null else "物件无效或越界")
         }
         val sets = scene.optJSONArray("code_sets") ?: JSONArray()
         var degraded = 0
@@ -370,6 +386,7 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
             }
         }
         if (architecture.isEmpty()) return OfflineFilmSets.build(style, "离线预设 · 缺少建筑方案")
+            .copy(fallbackReason = "缺少建筑方案")
 
         val props = decodeProps(scene.optJSONArray("props") ?: JSONArray()).filter {
             it.lamp == null && it.position.x in -6f..6f && it.position.z in -6.5f..4.5f &&
@@ -396,7 +413,11 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
         return BlueprintResult(
             (architecture + props + lights).mapIndexed { i, prop -> prop.copy(id = i) },
             if (degraded == 0) "在线布景" else "在线布景 · ${degraded} 区域已用复合蓝图补齐",
-            style, camera
+            style, camera, fallbackReason = when {
+                degraded > 0 || architecture.size != sets.length() -> "建筑方案未完整生成"
+                props.size != (scene.optJSONArray("props")?.length() ?: 0) -> "物件无效或越界"
+                else -> null
+            }
         )
     }
 
@@ -435,10 +456,15 @@ camera_preset 为 {"position":[0,2,7],"target":[0,1.4,-1.8],"focal":35}，按要
         return V3(axis(0), axis(1), axis(2))
     }
 
-    private fun decodeProps(array: JSONArray, lampTarget: V3? = null): List<Prop> = buildList {
+    private fun decodeProps(array: JSONArray, lampTarget: V3? = null, requirePose: Boolean = false): List<Prop> = buildList {
         for (i in 0 until array.length().coerceAtMost(32)) {
             val prop = runCatching {
                 val obj = array.getJSONObject(i)
+                if (requirePose) {
+                    require(obj.optJSONArray("position") != null)
+                    require(!obj.has("rotation") || obj.optJSONArray("rotation") != null)
+                    require(!obj.has("scale") || obj.getDouble("scale").isFinite())
+                }
                 val pos = obj.vector("position")
                 val custom = obj.optJSONObject("blueprint")
                 val base = if (custom != null) Prop(0, ProceduralBlueprint.decode(custom.toString()), pos)
