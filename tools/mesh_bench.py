@@ -139,9 +139,11 @@ def run(case, folder, args, key):
                 proc.stdin.write("{}\n")
                 proc.stdin.close()
                 proc.wait(timeout=5)
-            except (BrokenPipeError, subprocess.TimeoutExpired):
-                proc.kill()
-                proc.wait()
+            except (OSError, subprocess.TimeoutExpired):
+                # Windows may report EINVAL when the compiler has already closed its pipe.
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
         proc.stdout.close()
         summary["elapsed"] = round(time.monotonic()-start, 2)
         write(folder / "result.json", summary)
