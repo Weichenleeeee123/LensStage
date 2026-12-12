@@ -49,15 +49,15 @@ object MeshBench {
             .put("inBounds", props.filter { it.lamp == null }.all(::insideStageDeck))
         val links = directionContext(props).getJSONArray("relations")
         val relations = JSONArray()
-        for (index in 0 until links.length()) {
+        val intents = List(links.length()) { index ->
             val item = links.getJSONObject(index)
-            val a = item.getInt("subject")
-            val b = item.getInt("target")
-            val kind = item.getString("kind")
-            val via = item.optInt("via",-1).takeIf { it >= 0 }
-            val target = propBounds(props.single { it.id == b }).center
-            val issues = inspectBlocking(props,listOf(BlockingIntent(kind,a,b,via)), setup,target)
-                .filterNot { it == "主目标受遮挡或在画外" || it == "机位过于贴近布景" }
+            BlockingIntent(item.getString("kind"),item.getInt("subject"),item.getInt("target"),
+                item.optInt("via",-1).takeIf { it >= 0 })
+        }
+        val checks = inspectRelations(props,intents,setup,propBounds(hero ?: props.first()).center)
+        for ((index, intent) in intents.withIndex()) {
+            val (kind,a,b,via) = intent
+            val issues = checks[index]
             relations.put(JSONObject().put("from",a).put("to",b).put("type",kind)
                 .put("via",via).put("ok",issues.isEmpty()).put("detail",issues.joinToString("，")))
         }
