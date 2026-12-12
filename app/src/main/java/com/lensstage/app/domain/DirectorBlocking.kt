@@ -136,8 +136,23 @@ private class Composition(private val scene: BlockingScene, private val target: 
         .flatMap { listOf(it.subject, it.target) }.distinct()
     private val hidden = scene.intents.filter { it.kind == "occlude" || it.kind == "hidden" && it.subject == -1 }
         .map { it.target }
-    private val subject = scene.objects.values.filter { it.bounds.distance(Bounds3(target, target)) < .01f }
-        .minByOrNull { it.focus.distance(target) + if (it.prop.buildRole == BuildRole.SHELL) 100f else 0f }
+    private val subject = scene.objects.values.filter {
+        it.prop.buildRole != BuildRole.SHELL && it.bounds.distance(Bounds3(target, target)) < .01f
+    }.minByOrNull { it.focus.distance(target) }
+    // A head or centre point alone can fit a long lens while most of the object is cropped.
+    private val framingPoints = framed.associateWith { id ->
+        val item = scene[id]
+        val bounds = item.bounds
+        val center = bounds.center
+        if (item.prop.actorAsset != null) {
+            listOf(center, item.focus, item.focus + V3(y = .11f * item.prop.scale))
+        } else {
+            val extent = (bounds.max + bounds.min * -1f) * .44f
+            listOf(center, center + V3(x = extent.x), center + V3(x = -extent.x),
+                center + V3(y = extent.y), center + V3(y = -extent.y),
+                center + V3(z = extent.z), center + V3(z = -extent.z))
+        }
+    }
     private val proximity = "机位过于贴近布景"
     private val blocked = "主目标受遮挡或在画外"
 
@@ -157,18 +172,20 @@ private class Composition(private val scene: BlockingScene, private val target: 
         val mainId = subject?.prop?.id ?: -1
         if (mainId !in hidden && (!contains(target) || !scene.clear(eye, target, -1, mainId))) errors += blocked
         fun seen(id: Int) = contains(scene[id].focus) && scene.clear(eye, scene[id].focus, -1, id)
-        for (id in framed) {
+        for ((id, points) in framingPoints) {
             val item = scene[id]
-            if (!contains(item.bounds.center) || !contains(item.focus) || id !in hidden && !seen(id))
+            if (!points.all(::contains) || id !in hidden && !seen(id))
                 errors += "未能同框（${item.prop.label} #$id）"
         }
         for ((kind, a, b, via) in scene.intents) {
             val dest = scene[b]
             when (kind) {
                 "visible" -> if (a == -1 && !seen(b)) errors += "镜头看不到${dest.prop.label}"
-                "hidden" -> if (a == -1 && (!contains(dest.focus) ||
-                    !(via?.let { scene[it].blocks(eye, dest.focus) } ?: !scene.clear(eye, dest.focus, -1, b)))) {
-                    errors += "未能按意图藏住${dest.prop.label}"
+                "hidden" -> if (a == -1) {
+                    val concealed = listOf(dest.focus, dest.bounds.center).all { point ->
+                        contains(point) && (via?.let { scene[it].blocks(eye, point) } ?: !scene.clear(eye, point, -1, b))
+                    }
+                    if (!concealed) errors += "未能按意图藏住${dest.prop.label}"
                 }
                 "occlude" -> if (!contains(dest.focus) || !scene[a].blocks(eye, dest.focus))
                     errors += "${scene[a].prop.label}未遮挡${dest.prop.label}"

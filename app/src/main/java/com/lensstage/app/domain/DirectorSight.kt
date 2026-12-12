@@ -43,9 +43,14 @@ private class SightMesh(positions: FloatArray, private val indices: IntArray, ma
             builder.build()
         }
 
-        fun hits(start: V3, ray: V3): Boolean {
-            if (!bounds.intersects(start, ray)) return false
-            if (left != null) return left.hits(start, ray) || checkNotNull(right).hits(start, ray)
+        fun intersections(start: V3, ray: V3, firstOnly: Boolean): Int {
+            if (!bounds.intersects(start, ray)) return 0
+            if (left != null) {
+                val hits = left.intersections(start, ray, firstOnly)
+                if (firstOnly && hits != 0) return hits
+                return hits + checkNotNull(right).intersections(start, ray, firstOnly)
+            }
+            var hits = 0
             // Double-sided Möller–Trumbore test on the finite segment.
             for (i in first until end step 3) {
                 val a = vertices[indices[i]]
@@ -60,14 +65,19 @@ private class SightMesh(positions: FloatArray, private val indices: IntArray, ma
                 val q = offset.cross(ab)
                 val v = ray.dot(q) / det
                 if (v < -1e-5f || u + v > 1.00001f) continue
-                if (ac.dot(q) / det in .0001f.. .9999f) return true
+                val t = ac.dot(q) / det
+                if (t > .0001f && t < .9999f) {
+                    if (firstOnly) return 1
+                    hits++
+                }
             }
-            return false
+            return hits
         }
     }
 
     private val root = Node(0, indices.size)
-    fun hits(start: V3, ray: V3) = root.hits(start, ray)
+    fun hits(start: V3, ray: V3) = root.intersections(start, ray, firstOnly = true) != 0
+    fun crossings(start: V3, ray: V3) = root.intersections(start, ray, firstOnly = false)
 }
 
 /** Read-only spatial queries. Never conflate a mesh's bounding box with a filled volume. */
@@ -95,9 +105,16 @@ internal class SightProp(val prop: Prop) {
     }
 
     fun nearCamera(point: V3): Boolean {
-        if (bounds.distance(Bounds3(point, point)) >= .35f) return false
+        val distance = bounds.distance(Bounds3(point, point))
+        if (distance >= .35f) return false
         if (surfaces.isEmpty()) return true
-        return cameraAxes.any { blocks(point + it, point + it * -1f) }
+        if (cameraAxes.any { blocks(point + it, point + it * -1f) }) return true
+        if (distance > 0f) return false
+        // Deep inside a solid all short probes can miss. Check parity on both sides of
+        // an oblique line, avoiding the diagonals shared by most box-face triangles.
+        val ray = V3(1f, .3571f, .6113f) * (bounds.max.x - bounds.min.x + 1f)
+        fun inside(direction: V3) = surfaces.sumOf { it.crossings(point, direction) } % 2 == 1
+        return inside(ray) && inside(ray * -1f)
     }
 
     private companion object {

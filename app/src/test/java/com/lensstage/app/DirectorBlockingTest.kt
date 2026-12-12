@@ -50,7 +50,7 @@ class DirectorBlockingTest {
         val aim = b.position + V3(y = 1.4f)
         val result = solveBlocking(listOf(a, b, shelf), intents, camera, aim)
         assertTrue(result.warnings.toString(), result.warnings.isEmpty())
-        assertTrue(result.props[0].position.x in .5f.. .9f)
+        assertTrue(result.props[0].position.x in 0.5f..0.9f)
         assertEquals(listOf(b, shelf), result.props.drop(1))
         assertEquals(result.warnings, inspectBlocking(result.props, intents, result.camera, aim))
         val wall = mesh(3, "box(6,2.1,.3)", V3(z = .8f))
@@ -86,5 +86,29 @@ class DirectorBlockingTest {
         assertEquals(cast, result.props)
         val invalid = listOf(BlockingIntent("path", 0, 99), BlockingIntent("peek", 1, 2))
         assertEquals(2, inspectBlocking(cast, invalid, camera, target).size)
+    }
+
+    @Test fun avoidsCameraInsideSolidAndDoesNotIgnoreContainingShell() {
+        val wall = mesh(4, "box(2,3,2)", V3(z = 4f)).copy(buildRole = BuildRole.SHELL)
+        val bad = CameraSetup(Camera(V3(0f, 1.5f, 4f)))
+        val problems = inspectBlocking(listOf(wall), emptyList(), bad, V3(y = 1.4f))
+        assertTrue(problems.any { "贴近" in it })
+        val room = mesh(5, "mirror(\"z\") { translate(0,1.5,2) { box(6,3,.2) } }")
+            .copy(buildRole = BuildRole.SHELL)
+        val roomCenter = V3(y = 1.4f)
+        assertTrue(inspectBlocking(listOf(room), emptyList(), camera, roomCenter).any { "遮挡" in it })
+        val interior = CameraSetup(Camera(V3(0f, 1.5f, 1f)))
+        assertTrue(inspectBlocking(listOf(room), emptyList(), interior, roomCenter).isEmpty())
+    }
+
+    @Test fun frameChecksTheActualExtentOfLargeObjects() {
+        val sign = mesh(1, "box(5,2,.2)")
+        val initial = camera.copy(focal = 85)
+        val intents = listOf(BlockingIntent("frame", 1, 1))
+        val target = propBounds(sign).center
+        assertTrue(inspectBlocking(listOf(sign), intents, initial, target).any { "同框" in it })
+        val result = solveBlocking(listOf(sign), intents, initial, target)
+        assertTrue(result.warnings.toString(), result.warnings.isEmpty())
+        assertEquals(sign, result.props.single())
     }
 }
