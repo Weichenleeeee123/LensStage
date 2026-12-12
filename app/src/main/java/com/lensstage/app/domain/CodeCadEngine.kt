@@ -20,6 +20,11 @@ object CodeCadEngine {
     const val MAX_VERTICES = 36_000
     const val MAX_TRIANGLES = 64_000
 
+    private val solids = setOf(
+        "box", "sphere", "cylinder", "cone", "torus", "tube", "lathe", "extrude",
+        "pillar", "roof", "gable_roof", "lantern", "arch", "stairs", "wall", "panel", "beam"
+    )
+
     private val commandParameters = mapOf(
         "along" to listOf("count", "start", "end"),
         "beam" to listOf("start", "end", "width", "depth", "overlap"),
@@ -202,7 +207,7 @@ object CodeCadEngine {
         ) : Stmt
     }
 
-    private class Parser(private val tokens: List<Token>) {
+    private class Parser(private val tokens: List<Token>, private val generated: Boolean) {
         private var pos = 0
         private fun peek() = tokens[pos]
         private fun peekNext() = tokens.getOrElse(pos + 1) { tokens.last() }
@@ -278,6 +283,17 @@ object CodeCadEngine {
                         expect(TokType.RPAREN, "函数调用需要 ')'")
                     } else if (name !in setOf("grounded", "stack", "floating")) {
                         throw CodeCadException("'$name' 需要参数括号", t.line)
+                    }
+                    if (peek().type == TokType.LBRACE && name in solids) {
+                        throw CodeCadException(
+                            "$name 是实体，不能后接代码块。变换应写在外层：translate(x,y,z) { $name(...) }", t.line
+                        )
+                    }
+                    if (generated && name == "cylinder" && args.size == 3) {
+                        throw CodeCadException(
+                            "cylinder 三参有歧义。圆柱用 cylinder(r,h) 或 cylinder(r,r,h,segs)，" +
+                                "圆台用 cylinder(rb,rt,h,segs)，例如 cylinder(.2,.2,1.3,12)", t.line
+                        )
                     }
                     val body = if (peek().type == TokType.LBRACE) parseBlock() else null
                     match(TokType.SEMI)
@@ -594,7 +610,6 @@ object CodeCadEngine {
                     dim("width"), dim("height"), dim("depth"), amount("steps", 1..32)
                 ), line)
                 "panel" -> {
-                    if (cmd.body != null) throw CodeCadException("panel 是实体，不接受代码块", line)
                     val width = dim("width")
                     val height = dim("height")
                     val openings = parseOpenings(param("openings"), width, height, line)
@@ -669,7 +684,6 @@ object CodeCadEngine {
                             pushTransform(Mat4.translate(p.x, p.y, p.z), body, i)
                         }
                     } else {
-                        if (cmd.body != null) throw CodeCadException("beam 是实体，不接受代码块", line)
                         val overlap = asDouble(optional("overlap", 0.0), line)
                         if (overlap < 0 || length + 2 * overlap > 24.0) {
                             throw CodeCadException("beam 的 overlap 不得为负，两端延伸后总长须 ≤ 24", line)
@@ -951,12 +965,12 @@ object CodeCadEngine {
 
     fun compile(code: String): CompileReport = compile(code, MeshBudget())
 
-    private fun compile(code: String, budget: MeshBudget): CompileReport {
+    private fun compile(code: String, budget: MeshBudget, generated: Boolean = false): CompileReport {
         if (code.length > 64_000) throw CodeCadException("建模代码长度超限")
         val startNanos = System.nanoTime()
         val tokens = tokenize(code)
         return try {
-            Evaluator(budget).run(Parser(tokens).parseProgram(), startNanos)
+            Evaluator(budget).run(Parser(tokens, generated).parseProgram(), startNanos)
         } catch (_: StackOverflowError) {
             throw CodeCadException("表达式或代码块嵌套过深")
         }
@@ -965,8 +979,15 @@ object CodeCadEngine {
     fun compileToModel(title: String, code: String): Pair<Model.CodeMesh, CompileReport> =
         compileToModel(title, code, MeshBudget())
 
-    internal fun compileToModel(title: String, code: String, budget: MeshBudget): Pair<Model.CodeMesh, CompileReport> {
-        val report = compile(code, budget)
+    internal fun compileToModel(title: String, code: String, budget: MeshBudget): Pair<Model.CodeMesh, CompileReport> =
+        modelReport(title, code, compile(code, budget))
+
+    /** Require unambiguous generation without changing the three-argument frusta in saved scripts. */
+    internal fun compileGeneratedToModel(
+        title: String, code: String, budget: MeshBudget = MeshBudget()
+    ): Pair<Model.CodeMesh, CompileReport> = modelReport(title, code, compile(code, budget, generated = true))
+
+    private fun modelReport(title: String, code: String, report: CompileReport): Pair<Model.CodeMesh, CompileReport> {
         return Model.CodeMesh(title, code, report.parts, report.emissionBounds) to report
     }
 }
