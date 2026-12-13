@@ -31,6 +31,7 @@ import com.lensstage.app.domain.mrTableCameraPosition
 import com.lensstage.app.ui.HapticStep
 import com.lensstage.app.render.FilmSetRenderer
 import com.lensstage.app.render.MONITOR_OFFSET_X
+import com.lensstage.app.render.MONITOR_TOE_IN_YAW
 import com.lensstage.app.render.studioFloorCache
 import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.platform.FramingTracking
@@ -144,44 +145,30 @@ fun HomeStage(studio: Boolean) {
         val scene = renderer ?: return@LaunchedEffect
         if (!studio || !studioReady) return@LaunchedEffect
         val hud = StudioHudFollow()
-        var handMount: FramingPose? = null
         fun placeAttachment(entity: Entity?, pose: FramingPose) {
             entity?.components?.get<TransformComponent>()?.apply {
                 setPosition(Vector3(pose.position.x, pose.position.y, pose.position.z))
                 setEulerAngles(EulerAngles(pose.pitch, pose.yaw, pose.roll))
             }
         }
-        tracking.follow { head, hand, gripHeld, elapsed ->
+        tracking.follow { head, elapsed ->
             val walking = StudioKeys.advance(elapsed)
             val previous = store.state.value
             scene.frameStudioOrigin(previous, store.liveStudioOrigin(previous))
             scene.faceStudioBeams(head)
             val headMount = head?.let(scene::deviceInStudio)
             val body = hud.advance(headMount, elapsed)
-            val mode = previous.framingMode.withGrip(gripHeld)
-            val optics = when (mode) {
-                FramingMode.FOLLOW -> head?.let(scene::cameraInSet)
-                FramingMode.HANDHELD -> hand?.let(scene::cameraInSet)
-                FramingMode.LOCKED -> null
-            }
-            val opticalCamera = store.applyTrackedFraming(gripHeld, optics.takeIf { mode == FramingMode.FOLLOW },
-                optics.takeIf { mode == FramingMode.HANDHELD })
+            val optics = if (previous.framingMode == FramingMode.FOLLOW) head?.let(scene::cameraInSet) else null
+            val opticalCamera = store.applyTrackedFraming(optics)
             scene.frameStudioCamera(opticalCamera)
             if (!walking) store.commitStudioWalk()
             store.updateStudioAxisWarning()
-            when (mode) {
-                FramingMode.FOLLOW -> handMount = null
-                FramingMode.HANDHELD -> if (hand != null) handMount = scene.deviceInStudio(hand)
-                FramingMode.LOCKED -> Unit
-            }
-            val mount = handMount ?: body.bodyOffset(MONITOR_OFFSET_X, -.07f, -1.74f)
-            scene.placeMonitor(mount, handMount != null)
-            placeAttachment(osdEntity, if (handMount == null) body.bodyOffset(MONITOR_OFFSET_X, .21f, -1.73f)
-                else mount.bodyOffset(0f, .26f, .045f))
+            val mount = body.bodyOffset(MONITOR_OFFSET_X, -.04f, -1.68f, MONITOR_TOE_IN_YAW)
+            scene.placeMonitor(mount)
+            placeAttachment(osdEntity, body.bodyOffset(MONITOR_OFFSET_X, .21f, -1.67f, MONITOR_TOE_IN_YAW))
             placeAttachment(barEntity, body.bodyOffset(0f, STUDIO_BAR_HEIGHT, STUDIO_BAR_DEPTH))
             placeAttachment(storyboardEntity, body.bodyOffset(0f, -.02f, -1.19f))
             scene.captureFinder()
-            mode == FramingMode.HANDHELD && optics != null
         }
     }
     val captureMrPip = !studio && displayed.captureMrPip
@@ -371,7 +358,7 @@ fun HomeStage(studio: Boolean) {
             previous = frame
         }
     }
-    val canManipulate = preview == null && (!studio || studioReady && state.framingMode != FramingMode.HANDHELD)
+    val canManipulate = preview == null && (!studio || studioReady)
     val hitProps = TargetEntity.any { it.getName().startsWith("prop-") }
     val hitCameraOrProps = TargetEntity.any {
         val name = it.getName()
@@ -652,7 +639,7 @@ fun HomeStage(studio: Boolean) {
             content.addEntity(monitor)
             scene.attachMonitor(monitor)
             attachments.entity("osd")?.let { osd ->
-                osd.components.get<TransformComponent>()?.setPosition(Vector3(MONITOR_OFFSET_X, 1.86f, -1.73f))
+                osd.components.get<TransformComponent>()?.setPosition(Vector3(MONITOR_OFFSET_X, 1.86f, -1.67f))
                 osd.enabled = false
                 content.addEntity(osd)
                 osdEntity = osd

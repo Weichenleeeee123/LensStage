@@ -14,9 +14,10 @@ import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 
-private const val SCREEN_W = 0.88f
-private const val SCREEN_H = 0.495f
-internal const val MONITOR_OFFSET_X = -.91f
+private const val SCREEN_W = 0.76f
+private const val SCREEN_H = 0.4275f
+internal const val MONITOR_OFFSET_X = -.68f
+internal const val MONITOR_TOE_IN_YAW = 16f
 internal val viewfinderAntiAliasing = AntiAliasingMode.MSAA_2X
 
 /** A visible monitor keeps its last frame and coalesces edits into at most 20 captures per second. */
@@ -81,7 +82,7 @@ internal class Viewfinder(
     private val cadence = ViewfinderCaptureCadence()
     private var msaaEnabled = false
     private var scopeState = false
-    private var lastMount: Pair<FramingPose, Boolean>? = null
+    private var lastMount: FramingPose? = null
 
     fun initialize() {
         val target = own(
@@ -114,7 +115,7 @@ internal class Viewfinder(
         Log.i("LensStageViewfinder", "Capture mode=MANUAL tabletop=$tabletop msaa2x=$msaaEnabled shadows=$tabletop")
 
         val group = child(root, "Cinema monitor group",
-            if (tabletop) Vector3(.24f, .23f, .18f) else Vector3(MONITOR_OFFSET_X, 1.58f, -1.74f))
+            if (tabletop) Vector3(.24f, .23f, .18f) else Vector3(MONITOR_OFFSET_X, 1.61f, -1.68f))
         if (tabletop) group.components.get<TransformComponent>()!!.setScaleVector(Vector3(.58f / SCREEN_W))
         group.enabled = false
         screenGroup = group
@@ -278,17 +279,14 @@ internal class Viewfinder(
         invalidate()
     }
 
-    fun mount(pose: FramingPose, handheld: Boolean) {
-        val mount = pose to handheld
-        if (mount == lastMount) return
+    fun mount(pose: FramingPose) {
+        if (pose == lastMount) return
         val transform = screenGroup?.components?.get<TransformComponent>() ?: return
         val rotation = EulerAngles(0f, pose.yaw, 0f).toQuat() * opticalPitchRoll(pose.pitch, pose.roll)
-        val base = Vector3(pose.position.x, pose.position.y, pose.position.z)
-        val offset = if (handheld) rotation.rotateVector(Vector3(0f, .11f, .035f)) else Vector3(0f)
-        transform.setPosition(base + offset)
+        transform.setPosition(Vector3(pose.position.x, pose.position.y, pose.position.z))
         transform.setQuaternion(rotation)
-        transform.setScaleVector(Vector3(if (handheld) .44f else 1f))
-        lastMount = mount
+        transform.setScaleVector(Vector3(1f))
+        lastMount = pose
     }
 
     fun lens(mm: Int) {

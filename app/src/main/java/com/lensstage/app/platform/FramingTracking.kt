@@ -18,9 +18,12 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 internal data class FramingPose(val position: V3, val yaw: Float, val pitch: Float = 0f, val roll: Float = 0f) {
-    fun bodyOffset(x: Float, y: Float, z: Float): FramingPose {
+    fun bodyOffset(x: Float, y: Float, z: Float, yawOffset: Float = 0f): FramingPose {
         val angle = radians(yaw)
-        return FramingPose(position + V3(x * cos(angle) + z * sin(angle), y, -x * sin(angle) + z * cos(angle)), yaw)
+        return FramingPose(
+            position + V3(x * cos(angle) + z * sin(angle), y, -x * sin(angle) + z * cos(angle)),
+            MotionTranslator.wrapAngle(yaw + yawOffset),
+        )
     }
 }
 
@@ -44,7 +47,6 @@ internal data class TrackedDevice(val position: Vector3, val rotation: Quat)
 
 internal class FramingTracking {
     private val controllers by lazy { ControllerTrackingProvider() }
-    private val gripShutter = GripShutter()
 
     fun startControllerInput(): AutoCloseable {
         val listener = object : ControllerTrackingProvider.ControllerActionListener {
@@ -55,8 +57,7 @@ internal class FramingTracking {
                 StudioKeys.setSpatialInput(StudioAxes(
                     left.thumbstickValue.x, -left.thumbstickValue.y,
                     right.thumbstickValue.x, -right.thumbstickValue.y,
-                ), gripShutter.sample(right.gripPressed, right.gripValue,
-                    if (right.triggerPressed) 1f else right.triggerValue))
+                ))
             }
         }
         val started = runCatching {
@@ -68,12 +69,11 @@ internal class FramingTracking {
                 runCatching { controllers.removeControllerActionListener(listener) }
                 stop(controllers)
             }
-            gripShutter.clear()
-            StudioKeys.setSpatialInput(StudioAxes(), false)
+            StudioKeys.setSpatialInput(StudioAxes())
         }
     }
 
-    suspend fun follow(onFrame: (TrackedDevice?, TrackedDevice?, Boolean, Float) -> Boolean) {
+    suspend fun follow(onFrame: (TrackedDevice?, Float) -> Unit) {
         val headset = runCatching { HMDTrackingProvider().also { it.start() } }
             .onFailure { Log.w("LensStageTracking", "Headset tracking unavailable", it) }.getOrNull()
         try {
@@ -82,14 +82,10 @@ internal class FramingTracking {
                 val frame = withFrameNanos { it }
                 val elapsed = (frame - previous) * 1e-9f
                 previous = frame
-                val input = gripShutter.takeFrame()
-                val hand = if (input.held && controllers.state == DataProvider.State.STARTED) {
-                    controllers.latestData?.right?.let { device(it.position, it.rotation, allowOrigin = false) }
-                } else null
                 val head = if (headset?.state == DataProvider.State.STARTED) {
                     headset.latestData?.hmdPose?.let { device(it.position, it.rotation, allowOrigin = true) }
                 } else null
-                if (onFrame(head, hand, input.held, elapsed) && input.shutter) StudioKeys.queueShutter()
+                onFrame(head, elapsed)
             }
         } finally {
             headset?.let(::stop)

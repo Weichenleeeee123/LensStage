@@ -43,7 +43,6 @@ import com.lensstage.app.ai.presetRailing
 import com.lensstage.app.domain.*
 import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.platform.StudioKeys
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import com.lensstage.app.domain.FramingMode
 import com.lensstage.app.state.LensStageStore
@@ -652,15 +651,6 @@ private data class StudioControls(
     val canUndo: Boolean, val developerCodeMode: Boolean, val autoRenderStill: Boolean, val shotCount: Int,
 )
 
-internal fun Modifier.studioPointer() = pointerInput(Unit) {
-    awaitPointerEventScope {
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            if (StudioKeys.gripHeld) event.changes.forEach { it.consume() }
-        }
-    }
-}
-
 @Composable
 private fun StudioSubjectHud(prop: Prop, lead: Prop?, status: String) {
     val store = LensStageStore
@@ -786,17 +776,14 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     val flash by remember { derivedStateOf { snapshot.value.flashSeq } }
     var flashRim by remember { mutableStateOf(false) }
     var onboarding by remember { mutableStateOf(false) }
-    var handheldShot by remember(studioReady) { mutableStateOf(false) }
     LaunchedEffect(studioReady) {
         onboarding = studioReady && !studioOnboardingShown
         if (onboarding) studioOnboardingShown = true
     }
     val hint = if (onboarding && !revealVisible && !more && blockingStart == null && !controls.recording)
-        controls.framingMode.framingHint(handheldShot) else null
-    LaunchedEffect(hint, handheldShot, controls.framingMode) {
-        if (handheldShot && controls.framingMode != FramingMode.HANDHELD) {
-            onboarding = false
-        } else if (hint != null) {
+        controls.framingMode.framingHint() else null
+    LaunchedEffect(hint) {
+        if (hint != null) {
             delay(12_000)
             onboarding = false
         }
@@ -865,7 +852,6 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         store.finishSceneAdjustment()
         busy = true
         val snapshot = store.commitStudioFraming()
-        if (onboarding && snapshot.framingMode == FramingMode.HANDHELD) handheldShot = true
         com.lensstage.app.state.FilmProduction.expose(ctx, snapshot, pressed) { result ->
             notice = if (!result.endsWith(" ms")) result else ""
             busy = false
@@ -881,7 +867,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     }
 
     Column(
-        Modifier.width(if (more) 920.dp else 540.dp).studioPointer().glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
+        Modifier.width(if (more) 920.dp else 540.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {

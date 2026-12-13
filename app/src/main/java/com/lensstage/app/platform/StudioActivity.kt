@@ -26,48 +26,10 @@ internal data class StudioAxes(
     }
 }
 
-internal class ShutterEdge {
-    private var down = false
-
-    @Synchronized fun sample(value: Float): Boolean {
-        if (value <= .35f) down = false
-        if (down || !value.isFinite() || value < .65f) return false
-        down = true
-        return true
-    }
-}
-
-internal data class GripFrame(val held: Boolean, val shutter: Boolean)
-
-/** Samples trigger edges even during UI use so a held UI trigger cannot turn into a shutter. */
-internal class GripShutter {
-    private val trigger = ShutterEdge()
-    private var held = false
-    private var shutter = false
-
-    @Synchronized fun sample(pressed: Boolean, grip: Float, triggerValue: Float): Boolean {
-        held = pressed || (grip.isFinite() && grip >= if (held) .35f else .58f)
-        if (trigger.sample(triggerValue) && held) shutter = true
-        if (!held) shutter = false
-        return held
-    }
-
-    @Synchronized fun takeFrame() = GripFrame(held, shutter).also { shutter = false }
-
-    @Synchronized fun clear() {
-        held = false
-        shutter = false
-        trigger.sample(0f)
-    }
-}
-
-/** Spatial attachments have their own Android window and forward keys to this same controller. */
 internal object StudioKeys {
     private val held = mutableSetOf<Int>()
     private var sticks = StudioAxes()
     @Volatile private var spatialSticks = StudioAxes()
-    @Volatile var gripHeld = false
-        private set
     private val shutterPressed = AtomicBoolean()
     private val axes = mapOf(
         KeyEvent.KEYCODE_W to floatArrayOf(0f,0f,1f), KeyEvent.KEYCODE_S to floatArrayOf(0f,0f,-1f),
@@ -80,12 +42,10 @@ internal object StudioKeys {
         held.clear()
         sticks = StudioAxes()
         spatialSticks = StudioAxes()
-        gripHeld = false
         shutterPressed.set(false)
     }
-    fun setSpatialInput(axes: StudioAxes, held: Boolean) {
+    fun setSpatialInput(axes: StudioAxes) {
         spatialSticks = axes
-        gripHeld = held
     }
     fun queueShutter() = shutterPressed.set(true)
     fun consumeShutterPress() = shutterPressed.getAndSet(false)

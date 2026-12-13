@@ -900,28 +900,16 @@ object LensStageStore {
         it.copy(framingMode = FramingMode.FOLLOW, seatedHeight = 0f, seatedPitch = 0f,
             shot = null, activeMotionPlayback = null)
     }
-    internal fun applyTrackedFraming(gripHeld: Boolean, head: Camera?, hand: Camera?): Camera {
+    internal fun applyTrackedFraming(head: Camera?): Camera {
         val snapshot = state.value
-        if (snapshot.space != Space.STUDIO || snapshot.progress != 1f) return snapshot.camera
-        val mode = snapshot.framingMode.withGrip(gripHeld)
-        if (mode == FramingMode.LOCKED && snapshot.framingMode == FramingMode.LOCKED) return snapshot.camera
-        val frame = liveFrame(snapshot) ?: StudioFrame(snapshot)
-        val camera = when (mode) {
-            FramingMode.FOLLOW -> head?.let { pose ->
-                pose.copy(position = pose.position + V3(y = frame.seatedHeight),
-                    pitch = (pose.pitch + frame.seatedPitch).coerceIn(-89.9f, 89.9f))
-            }
-            FramingMode.HANDHELD -> hand
-            FramingMode.LOCKED -> null
-        } ?: frame.camera
-        if (mode != snapshot.framingMode) {
-            draftChange {
-                if (it.space != Space.STUDIO || it.progress != 1f || it.framingMode != snapshot.framingMode) it
-                else it.copy(framingMode = mode, camera = camera, shot = null, activeMotionPlayback = null)
-            }
-            studioFrame = null
-            return state.value.camera
+        if (snapshot.space != Space.STUDIO || snapshot.progress != 1f || snapshot.framingMode != FramingMode.FOLLOW) {
+            return snapshot.camera
         }
+        val frame = liveFrame(snapshot) ?: StudioFrame(snapshot)
+        val camera = head?.let { pose ->
+            pose.copy(position = pose.position + V3(y = frame.seatedHeight),
+                pitch = (pose.pitch + frame.seatedPitch).coerceIn(-89.9f, 89.9f))
+        } ?: frame.camera
         if (!camera.differsFrom(frame.camera, .002f, .12f)) return frame.camera
         studioFrame = frame.copy(camera = camera)
         return camera

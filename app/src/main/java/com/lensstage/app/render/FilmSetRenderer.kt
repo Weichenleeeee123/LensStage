@@ -191,8 +191,8 @@ internal class FilmSetRenderer(
         lampGuides.values.forEach { faceBeam(it, eye) }
     }
 
-    fun placeMonitor(pose: FramingPose, handheld: Boolean) {
-        finder?.mount(pose, handheld)
+    fun placeMonitor(pose: FramingPose) {
+        finder?.mount(pose)
     }
 
     fun frameStudioOrigin(state: SetState, origin: StageOrigin?) {
