@@ -77,6 +77,9 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val trialQuota: TrialQuota? = null,
                     internal val openSettingsSeq: Long = 0L,
                     internal val tablePick: TablePick = TablePick.ALL,
+                    internal val tableView: TableView = TableView.STANDARD,
+                    internal val recenterSeq: Long = 0,
+                    internal val monitorRight: Boolean = false,
                     internal val fineDrag: Boolean = false,
                     internal val stageOrigin: StageOrigin? = null) {
     internal val activePick get() = when {
@@ -102,7 +105,7 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
 
     val subject: Prop? get() = props.firstOrNull { it.id == selected }
     val miniatureDeck by lazy { tableDeck(props, fullSet) }
-    val miniatureScale by lazy { tableScale(props, miniatureDeck) }
+    val miniatureScale by lazy { tableScale(props, miniatureDeck) * tableView.zoom }
 }
 
 internal fun SetState.findShot(id: String): Still? =
@@ -814,6 +817,13 @@ object LensStageStore {
     }
 
     fun setTablePick(mode: TablePick) = mutable.update { it.copy(tablePick = mode) }
+    fun cycleTableView() = mutable.update { it.copy(tableView = it.tableView.next()) }
+    fun recenterTable() = mutable.update {
+        if (it.space == Space.TABLE && tablePreview.value == null) {
+            it.copy(tableView = TableView.STANDARD, recenterSeq = it.recenterSeq + 1)
+        } else it
+    }
+    fun swapMonitor() = mutable.update { it.copy(monitorRight = !it.monitorRight, viewfinderVisible = true) }
     fun toggleFineDrag() = mutable.update { it.copy(fineDrag = !it.fineDrag) }
 
     fun select(id: Int) = draftChange { s ->

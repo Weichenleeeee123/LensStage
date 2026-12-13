@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lensstage.app.STUDIO_ID
+import com.lensstage.app.TABLE_ID
 import com.lensstage.app.boardId
 import com.lensstage.app.ai.loadSteps
 import com.lensstage.app.ai.SceneBlueprintClient
@@ -197,6 +198,11 @@ fun DirectorPanel() {
         ) {
             Text("造景台", color = Paper, fontWeight = FontWeight.Bold, fontSize = 26.sp)
             Spacer(Modifier.weight(1f))
+            Control("面板归位", enabled = store.tablePreview.collectAsState().value == null,
+                tier = ControlTier.GHOST, fontSize = 15.sp) {
+                navigator.restoreWindowContainer(TABLE_ID)
+                store.recenterTable()
+            }
             if (state.board.isNotEmpty() || state.archivedShots.isNotEmpty()) {
                 Control("审片", tier = ControlTier.GHOST) {
                     if (!navigator.restoreWindowContainer(boardId(0), tag = "wall")) {
@@ -1032,6 +1038,8 @@ private fun StudioDrawer(
                         fontSize = 16.sp, horizontalPadding = 5.dp, tier = ControlTier.GHOST) { store.setCameraRoll(angle.toFloat()) }
                 }
             }
+            Control(if (snapshot.value.monitorRight) "移到左侧" else "移到右侧",
+                fontSize = 15.sp, horizontalPadding = 7.dp, tier = ControlTier.GHOST) { store.swapMonitor() }
             Control("机位回正", enabled = editable, fontSize = 16.sp, tier = ControlTier.GHOST) {
                 store.resetCamera()
                 preset = null

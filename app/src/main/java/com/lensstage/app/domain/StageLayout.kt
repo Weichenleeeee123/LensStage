@@ -155,6 +155,13 @@ internal fun tableDeck(props: List<Prop>, fullSet: Boolean): SetSurface {
     return openingDeck.copy(center = openingDeck.center.copy(z = (front + back) / 2f), size = V3(2f * x, .14f, front - back))
 }
 
+// Presentation only: the underlying camera, coordinates, deck and project stay in metres.
+enum class TableView(val label: String, val zoom: Float, val depth: Float) {
+    STANDARD("标准", 1f, .14f), CLOSE("近看", 1.09f, .21f), OVERVIEW("全览", .82f, .02f);
+
+    fun next() = entries[(ordinal + 1) % entries.size]
+}
+
 internal fun tableScale(props: List<Prop>, deck: SetSurface): Float {
     val half = deck.size * .5f
     val deckRadius = horizontalRadius(Bounds3(deck.center + half * -1f, deck.center + half))

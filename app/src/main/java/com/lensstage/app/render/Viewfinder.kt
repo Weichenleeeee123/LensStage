@@ -16,8 +16,8 @@ import com.pico.spatial.core.math.Vector3
 
 private const val SCREEN_W = 0.76f
 private const val SCREEN_H = 0.4275f
-internal const val MONITOR_OFFSET_X = -.68f
-internal const val MONITOR_TOE_IN_YAW = 16f
+internal const val MONITOR_OFFSET_X = -.61f
+internal const val MONITOR_TOE_IN_YAW = 20.6f
 internal val viewfinderAntiAliasing = AntiAliasingMode.MSAA_2X
 
 /** A visible monitor keeps its last frame and coalesces edits into at most 20 captures per second. */

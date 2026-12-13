@@ -69,6 +69,7 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -164,9 +165,10 @@ fun HomeStage(studio: Boolean) {
             scene.frameStudioCamera(opticalCamera)
             if (!walking) store.commitStudioWalk()
             store.updateStudioAxisWarning()
-            val mount = body.bodyOffset(MONITOR_OFFSET_X, -.04f, -1.68f, MONITOR_TOE_IN_YAW)
+            val side = if (previous.monitorRight) -1f else 1f
+            val mount = body.bodyOffset(side * MONITOR_OFFSET_X, -.04f, -1.62f, side * MONITOR_TOE_IN_YAW)
             scene.placeMonitor(mount)
-            placeAttachment(osdEntity, body.bodyOffset(MONITOR_OFFSET_X, .21f, -1.67f, MONITOR_TOE_IN_YAW))
+            placeAttachment(osdEntity, body.bodyOffset(side * MONITOR_OFFSET_X, .21f, -1.61f, side * MONITOR_TOE_IN_YAW))
             placeAttachment(barEntity, body.bodyOffset(0f, STUDIO_BAR_HEIGHT, STUDIO_BAR_DEPTH))
             placeAttachment(storyboardEntity, body.bodyOffset(0f, -.02f, -1.19f))
             scene.captureFinder()
@@ -272,6 +274,21 @@ fun HomeStage(studio: Boolean) {
         } finally {
             target.setFlash(0f)
         }
+    }
+    var handledRecenter by remember { mutableLongStateOf(state.recenterSeq) }
+    LaunchedEffect(state.recenterSeq) {
+        if (studio || state.space != Space.TABLE || state.recenterSeq == handledRecenter) return@LaunchedEffect
+        val wallId = boardId(0)
+        val reopenWall = navigator.minimizeWindowContainer(wallId, tag = "wall")
+        navigator.closeWindowContainer(DESK_ID, tag = "controls")
+        if (reopenWall) navigator.closeWindowContainer(wallId, tag = "wall")
+        // Close and open on different frames: SpaceOS can coalesce operations on the same tag.
+        delay(250)
+        if (store.state.value.space == Space.TABLE) {
+            navigator.openWindowContainer(DESK_ID, tag = "controls")
+            if (reopenWall) navigator.openWindowContainer(wallId, tag = "wall")
+        }
+        handledRecenter = state.recenterSeq
     }
     LaunchedEffect(renderer, returning) {
         val scene = renderer ?: return@LaunchedEffect
@@ -607,14 +624,12 @@ fun HomeStage(studio: Boolean) {
                         }
                     }
                 }
-                Control("归位", tier = ControlTier.GHOST, fontSize = 15.sp) {
-                    navigator.closeWindowContainer(DESK_ID, tag = "controls")
-                    navigator.openWindowContainer(DESK_ID, tag = "controls")
-                    val wallId = boardId(0)
-                    if (navigator.minimizeWindowContainer(wallId, tag = "wall")) {
-                        navigator.closeWindowContainer(wallId, tag = "wall")
-                        navigator.openWindowContainer(wallId, tag = "wall")
-                    }
+                Control("沙盘 · ${state.tableView.label}", enabled = preview == null, fontSize = 15.sp) {
+                    store.cycleTableView()
+                }
+                Control("归位", enabled = preview == null && handledRecenter == state.recenterSeq,
+                    tier = ControlTier.GHOST, fontSize = 15.sp) {
+                    store.recenterTable()
                 }
                 if (state.hasScene) DropIn()
             }
@@ -653,7 +668,7 @@ fun HomeStage(studio: Boolean) {
         }
         val bar = checkNotNull(attachments.entity("director"))
         bar.components.get<TransformComponent>()?.apply {
-            setPosition(if (studio) Vector3(0f, 1.65f + STUDIO_BAR_HEIGHT, STUDIO_BAR_DEPTH) else Vector3(0f, -.39f, .42f))
+            setPosition(if (studio) Vector3(0f, 1.65f + STUDIO_BAR_HEIGHT, STUDIO_BAR_DEPTH) else Vector3(0f, -.408f, .55f))
         }
         if (studio) {
             bar.enabled = false

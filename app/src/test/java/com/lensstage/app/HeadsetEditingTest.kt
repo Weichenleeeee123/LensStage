@@ -6,6 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HeadsetEditingTest {
+    @Test fun tableViewsChangeOnlyPresentationAndCycleBack() {
+        val initial = SetState(fullSet = true)
+        val close = initial.copy(tableView = initial.tableView.next())
+        val wide = close.copy(tableView = close.tableView.next())
+        assertTrue(close.miniatureScale > initial.miniatureScale)
+        assertTrue(wide.miniatureScale < initial.miniatureScale)
+        assertEquals(initial.tableView, wide.tableView.next())
+        assertEquals(initial.camera,close.camera)
+        assertEquals(initial.miniatureDeck,close.miniatureDeck)
+        assertTrue(close.tableView.depth > initial.tableView.depth)
+    }
+
     @Test fun pickingCanReachAnActorBehindAnArbitraryMeshAndExcludeTheShell() {
         val block = Prop(2, CodeCadEngine.compileToModel("柜子", "box(2,2,1)").first, V3())
         val props = listOf(stock(1,Asset.SEATED,V3()), block, block.copy(id=3,buildRole=BuildRole.SHELL),

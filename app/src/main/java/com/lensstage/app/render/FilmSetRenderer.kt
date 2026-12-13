@@ -253,9 +253,10 @@ internal class FilmSetRenderer(
 
     private fun captureTable() {
         val local = tablePose()
-        val fallback = TableAnchor.calibrated(LensStageStore.state.value.miniatureScale)
+        val snapshot = LensStageStore.state.value
+        val fallback = TableAnchor.calibrated(snapshot.miniatureScale)
         LensStageStore.rememberTableAnchor(local?.let {
-            it.copy(position = fallback.position + it.position + V3(0f, .22f, -.08f))
+            it.copy(position = fallback.position + it.position + V3(0f, .22f, -snapshot.tableView.depth))
         } ?: fallback)
     }
 
@@ -322,7 +323,7 @@ internal class FilmSetRenderer(
             root.enabled = false
             root.pose.setPosition(Vector3(0f, STAGE_EYE_HEIGHT, 0f))
         } else {
-            world.pose.setPosition(Vector3(0f, -.22f, .08f))
+            world.pose.setPosition(Vector3(0f, -.22f, state.tableView.depth))
             world.pose.setEulerAngles(EulerAngles(15f, -9f, 0f))
         }
         deckTop = Entity().also { stageSet.addChild(it); it.setName("LensStage finished deck") }
@@ -987,6 +988,7 @@ internal class FilmSetRenderer(
             old.focal == state.focal && old.aspectScope == state.aspectScope &&
             old.viewfinderVisible == state.viewfinderVisible && old.style == state.style &&
             old.mrPipVisible == state.mrPipVisible && old.space == state.space &&
+            old.tableView == state.tableView && old.recenterSeq == state.recenterSeq &&
             (studio || old.board === state.board && old.anchorShotId == state.anchorShotId &&
                 old.recalledShotId == state.recalledShotId && old.axisGuideVisible == state.axisGuideVisible &&
                 old.activeMotionPlayback?.shotId == state.activeMotionPlayback?.shotId) &&
@@ -1021,6 +1023,10 @@ internal class FilmSetRenderer(
             frame.scale
         } else {
             val scale = state.miniatureScale
+            if (old?.tableView != state.tableView || old.recenterSeq != state.recenterSeq) {
+                world.pose.setPosition(Vector3(0f, -.22f, state.tableView.depth))
+                world.pose.setEulerAngles(EulerAngles(15f, -9f, 0f))
+            }
             syncDeck(state.miniatureDeck)
             if (lastScale != scale) world.pose.setScaleVector(Vector3(scale))
             scale
@@ -1095,7 +1101,7 @@ internal class FilmSetRenderer(
         if (old == null || old.props !== state.props || old.adjustment !== state.adjustment ||
             old.fullSet != state.fullSet || old.construction?.generation != state.construction?.generation
         ) syncActorContacts(state)
-        if (previous?.selected != state.selected || previous?.props !== state.props) {
+        if (previous?.selected != state.selected || previous?.props !== state.props || lastScale != scale) {
             syncSelectionGuide(state)
         }
         if (old == null || old.props !== state.props || old.style != state.style || old.fullSet != state.fullSet ||
