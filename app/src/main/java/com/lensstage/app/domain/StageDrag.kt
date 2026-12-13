@@ -5,6 +5,23 @@ import kotlin.math.sqrt
 
 internal const val TABLE_DRAG_RESPONSE = .84f
 
+enum class TablePick { ALL, CAST, SELECTED }
+
+internal fun Prop.canPick(mode: TablePick, selectedId: Int): Boolean =
+    buildRole != BuildRole.SHELL && when (mode) {
+        TablePick.ALL -> true
+        TablePick.CAST -> actorAsset != null || lamp != null
+        TablePick.SELECTED -> id == selectedId
+    }
+
+// Apply gain to the displacement from the initial grip, not to the error each
+// frame. Scaling the latter merely delays the motion instead of reducing travel.
+internal fun tableRayDelta(start: V3, point: V3, current: V3, fine: Boolean): V3 {
+    val gain = if (fine) .25f else 1f
+    val offset = start + (point + start * -1f) * gain + current * -1f
+    return if (abs(offset.x) < .002f && abs(offset.z) < .002f) V3() else offset * TABLE_DRAG_RESPONSE
+}
+
 /** Keep the selection acquired by this gesture stable even if its hit crosses another object. */
 internal class PropGestureTarget {
     var id: Int? = null

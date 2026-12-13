@@ -113,6 +113,7 @@ internal class FilmSetRenderer(
     private var selectionRing: Entity? = null
     private var selectionDropLine: Entity? = null
     private var selectionCenterDot: Entity? = null
+    private val selectionEdges = mutableListOf<Entity>()
 
     private var miniCamRoot: Entity? = null
     private var miniCamStem: Entity? = null
@@ -531,6 +532,9 @@ internal class FilmSetRenderer(
         selectionRing = ring
         selectionDropLine = dropLine
         selectionCenterDot = dot
+        if (!studio) repeat(12) {
+            selectionEdges += guideBox(rootEntity, V3(), V3(.01f,.01f,.01f), shotHighlightMaterial)
+        }
     }
 
     private fun buildMiniCamera(state: SetState) {
@@ -668,6 +672,24 @@ internal class FilmSetRenderer(
             }
         }
         selectionCenterDot?.enabled = elevated
+        if (!studio && selectionEdges.isNotEmpty()) {
+            val box = propBounds(prop)
+            val center = box.center + V3(-prop.position.x, 0f, -prop.position.z)
+            val extent = (box.max + box.min * -1f) * .5f + V3(.025f,.025f,.025f)
+            val width = (.0014f / state.miniatureScale).coerceIn(.008f,.035f)
+            var index = 0
+            fun edge(offset: V3, size: V3) {
+                selectionEdges[index++].pose.apply {
+                    setPosition((center + offset).vector())
+                    setScaleVector(size.vector())
+                }
+            }
+            for (a in listOf(-1f, 1f)) for (b in listOf(-1f, 1f)) {
+                edge(V3(0f, a*extent.y, b*extent.z), V3(2*extent.x, width, width))
+                edge(V3(a*extent.x, 0f, b*extent.z), V3(width, 2*extent.y, width))
+                edge(V3(a*extent.x, b*extent.y, 0f), V3(width, width, 2*extent.z))
+            }
+        }
     }
 
     private fun panoramicDome(radius: Float): MeshResource {
@@ -968,7 +990,7 @@ internal class FilmSetRenderer(
             (studio || old.board === state.board && old.anchorShotId == state.anchorShotId &&
                 old.recalledShotId == state.recalledShotId && old.axisGuideVisible == state.axisGuideVisible &&
                 old.activeMotionPlayback?.shotId == state.activeMotionPlayback?.shotId) &&
-            old.fullSet == state.fullSet && old.selected == state.selected &&
+            old.fullSet == state.fullSet && old.selected == state.selected && old.tablePick == state.tablePick &&
             old.construction == state.construction && old.adjustment == state.adjustment
         ) return
 
@@ -1034,7 +1056,7 @@ internal class FilmSetRenderer(
                     releasePropMeshes(prop.id)
                     lampGuides.remove(prop.id)?.let { destroyLampGuide(it) }
                 }
-                val node = objects.getOrPut(prop.id) { instantiate(prop) }
+                val node = objects.getOrPut(prop.id) { instantiate(prop, state) }
                 if (modelChanged || oldProp != prop) {
                     node.pose.setPosition(prop.position.vector())
                     node.pose.setEulerAngles(prop.rotation.angles())
@@ -1056,6 +1078,16 @@ internal class FilmSetRenderer(
             }
             for ((id, light) in lights) if (id !in shadowLights && light.castsShadowEnabled) light.castsShadowEnabled = false
             for (id in shadowLights) lights.getValue(id).let { if (!it.castsShadowEnabled) it.castsShadowEnabled = true }
+        }
+        if (!studio && old != null && (old.activePick != state.activePick ||
+                state.activePick == TablePick.SELECTED && old.selected != state.selected)) {
+            // Update only affected collision leaves. Keep mesh resources and the actor's pose.
+            for (prop in state.props) {
+                val enabled = prop.canPick(state.activePick, state.selected)
+                if (enabled != prop.canPick(old.activePick, old.selected)) {
+                    objects[prop.id]?.let { setPickable(it, enabled) }
+                }
+            }
         }
         if (lastScale != scale && previous?.props === state.props) refreshLightScale(state, scale)
         syncConstruction(state, scale)
@@ -1480,7 +1512,22 @@ internal class FilmSetRenderer(
         }
     }
 
-    private fun instantiate(prop: Prop): Entity {
+    private fun setPickable(entity: Entity, enabled: Boolean) {
+        if (entity.getName().startsWith("prop-") && entity.components.get<ModelComponent>() != null) {
+            if (enabled && entity.components.get<InteractableComponent>() == null) {
+                entity.createCollisionShapes(false)
+                entity.components.set(InteractableComponent())
+                entity.components.set(HoverEffectComponent())
+            } else if (!enabled && entity.components.get<InteractableComponent>() != null) {
+                entity.components.remove(HoverEffectComponent::class.java)
+                entity.components.remove(InteractableComponent::class.java)
+                entity.components.remove(CollisionComponent::class.java)
+            }
+        }
+        entity.getChildren().forEach { setPickable(it, enabled) }
+    }
+
+    private fun instantiate(prop: Prop, state: SetState): Entity {
         propModels[prop.id] = prop.model
         val node = Entity()
         stageSet.addChild(node)
@@ -1530,14 +1577,14 @@ internal class FilmSetRenderer(
                 entity.components.set(DynamicShadowComponent(true, true))
                 if (prop.buildRole != BuildRole.SHELL) {
                     entity.setName(name)
-                    entity.createCollisionShapes(false)
-                    entity.components.set(InteractableComponent())
-                    entity.components.set(HoverEffectComponent())
                 }
             }
             entity.getChildren().forEach(::prepare)
         }
         prepare(model)
+        if (prop.canPick(if (studio) TablePick.ALL else state.activePick, state.selected)) {
+            setPickable(model, true)
+        }
         if (prop.lamp != null) {
             val lamp = SpotLightComponent(
                 color = Color4.WHITE, intensity = 1f, attenuationRadius = SPOT_RANGE,

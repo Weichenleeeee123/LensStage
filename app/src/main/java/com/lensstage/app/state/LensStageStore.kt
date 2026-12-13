@@ -76,7 +76,14 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val activeMotionPlayback: MotionPlayback? = null,
                     val trialQuota: TrialQuota? = null,
                     internal val openSettingsSeq: Long = 0L,
+                    internal val tablePick: TablePick = TablePick.ALL,
+                    internal val fineDrag: Boolean = false,
                     internal val stageOrigin: StageOrigin? = null) {
+    internal val activePick get() = when {
+        tablePick == TablePick.SELECTED && (subject == null || subject?.buildRole == BuildRole.SHELL) -> TablePick.ALL
+        tablePick == TablePick.CAST && props.none { it.actorAsset != null || it.lamp != null } -> TablePick.ALL
+        else -> tablePick
+    }
     val hasScene: Boolean get() = props.any { it.lamp == null }
     internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
     private val actionAxisReference by lazy {
@@ -735,7 +742,8 @@ object LensStageStore {
         } else s
         val next = s.numberBlueprint(props)
         val camera = setup ?: CameraPreset.WIDE.setup(next)
-        base.copy(props = next, selected = (next.firstOrNull { it.buildRole == BuildRole.HERO } ?: next.firstOrNull())?.id ?: NO_SELECTION,
+        base.copy(props = next, tablePick = TablePick.ALL, fineDrag = false,
+            selected = (next.firstOrNull { it.buildRole == BuildRole.HERO } ?: next.firstOrNull())?.id ?: NO_SELECTION,
             script = script, style = style ?: s.style, fullSet = true,
             camera = camera.camera, focal = camera.focal, shot = null, adjustment = null, activeMotionPlayback = null,
             pendingStartKeyframe = null, anchorShotId = null, anchorManuallyCleared = false, sceneRevision = s.sceneRevision + 1)
@@ -804,6 +812,9 @@ object LensStageStore {
         require(mm in cinemaFocals)
         draftChange { it.copy(focal = mm) }
     }
+
+    fun setTablePick(mode: TablePick) = mutable.update { it.copy(tablePick = mode) }
+    fun toggleFineDrag() = mutable.update { it.copy(fineDrag = !it.fineDrag) }
 
     fun select(id: Int) = draftChange { s ->
         if (s.selected != id && (id == NO_SELECTION || s.props.any { it.id == id })) s.copy(selected = id) else s

@@ -24,6 +24,7 @@ import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.StageTravelClock
 import com.lensstage.app.domain.STAGE_TRAVEL_NANOS
 import com.lensstage.app.domain.TABLE_DRAG_RESPONSE
+import com.lensstage.app.domain.tableRayDelta
 import com.lensstage.app.domain.stageTravelProgress
 import com.lensstage.app.domain.V3
 import com.lensstage.app.domain.gestureYawDelta
@@ -397,6 +398,7 @@ fun HomeStage(studio: Boolean) {
         var start = V3()
         var lastPosition = V3()
         var cameraTarget = false
+        var fine = false
         var cameraRayPoint: V3? = null
         var hitLimit = false
         var inputMode: String? = null
@@ -426,6 +428,7 @@ fun HomeStage(studio: Boolean) {
                 val id = name?.removePrefix("prop-")?.toIntOrNull()
                 val snapshot = store.state.value
                 val prop = snapshot.props.firstOrNull { it.id == id }
+                fine = !studio && snapshot.fineDrag && prop != null
                 if (name == "cam-mini") {
                     cameraTarget = true
                     start = mrTableCameraPosition(snapshot.camera.position)
@@ -475,10 +478,7 @@ fun HomeStage(studio: Boolean) {
                         (point + (cameraRayPoint ?: start) * -1f).also { cameraRayPoint = point }
                     } else point + checkNotNull(prop).position * -1f
                     if (cameraTarget) motion.push(offset)
-                    else {
-                        if (!studio && abs(offset.x) < .002f && abs(offset.z) < .002f) return@dragSample
-                        if (studio) offset else offset * TABLE_DRAG_RESPONSE
-                    }
+                    else if (studio) offset else tableRayDelta(start, point, checkNotNull(prop).position, fine)
                 } else {
                     val input = dragInput ?: return@dragSample
                     val wasPlanar = input.planar
@@ -488,7 +488,7 @@ fun HomeStage(studio: Boolean) {
                     if (pixels == null) return@dragSample
                     inputMode = if (input.planar) "planar" else "spatial"
                     val local = scene.stageDelta(Vector3(meters(pixels.x), meters(pixels.y), meters(pixels.z)))
-                    if (studio) local else motion.push(local)
+                    if (studio) local else motion.push(if (fine) local * .25f else local)
                 }
                 if (cameraTarget) {
                     if (delta != V3()) store.dragMrCamera(delta)

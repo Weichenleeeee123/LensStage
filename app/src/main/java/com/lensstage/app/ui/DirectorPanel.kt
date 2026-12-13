@@ -403,6 +403,31 @@ private fun StageTuning(state: SetState) {
                     } else clearArmed = true
                 }
             }
+            val targets = state.props.filter { it.buildRole != BuildRole.SHELL }
+            if (targets.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Control("全部物件", chosen = state.activePick == TablePick.ALL, fontSize = 15.sp) {
+                        store.setTablePick(TablePick.ALL)
+                    }
+                    Control("只选人和灯", chosen = state.activePick == TablePick.CAST, fontSize = 15.sp,
+                        enabled = targets.any { it.actorAsset != null || it.lamp != null }) {
+                        store.setTablePick(TablePick.CAST)
+                    }
+                    Control("只抓选中", chosen = state.activePick == TablePick.SELECTED, fontSize = 15.sp,
+                        enabled = targets.any { it.id == state.selected }) { store.setTablePick(TablePick.SELECTED) }
+                    Control("精细拖动 ¼", chosen = state.fineDrag, fontSize = 15.sp) { store.toggleFineDrag() }
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    targets.sortedBy { if (it.actorAsset != null) 0 else if (it.lamp != null) 1 else 2 }.forEach { item ->
+                        Control("${item.label.take(12)} #${item.id}", chosen = item.id == state.selected, fontSize = 15.sp) {
+                            store.select(item.id)
+                            if (state.activePick == TablePick.CAST && !item.canPick(TablePick.CAST, state.selected))
+                                store.setTablePick(TablePick.SELECTED)
+                        }
+                    }
+                }
+            }
             if (catalogOpen) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Catalog.entries.forEach { item ->
@@ -455,8 +480,10 @@ private fun StageTuning(state: SetState) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     fun selectRelative(step: Int) {
-                        val index = state.props.indexOfFirst { it.id == prop.id }
-                        store.select(state.props[Math.floorMod(index + step, state.props.size)].id)
+                        val items = state.props.filter { it.buildRole != BuildRole.SHELL }
+                        if (items.isEmpty()) return
+                        val index = items.indexOfFirst { it.id == prop.id }
+                        store.select(items[Math.floorMod(index + step, items.size)].id)
                     }
                     Control("‹", enabled = state.props.size > 1) { selectRelative(-1) }
                     Text(prop.label, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Mint,
@@ -467,6 +494,19 @@ private fun StageTuning(state: SetState) {
                     }
                 }
                 key(prop.id) {
+                    if (prop.buildRole != BuildRole.SHELL) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            val stride = if (state.fineDrag) .01f else .05f
+                            Text(if (state.fineDrag) "微移 1 cm" else "微移 5 cm", color = GlassMuted, fontSize = 15.sp)
+                            for ((label, delta) in listOf("左" to V3(x=-stride), "右" to V3(x=stride),
+                                "前" to V3(z=-stride), "后" to V3(z=stride))) {
+                                Control(label, fontSize = 15.sp, modifier = Modifier.weight(1f)) {
+                                    store.dragProp(prop.id, delta)
+                                }
+                            }
+                        }
+                    }
                     prop.actorAsset?.let { ActorControls(prop, it) }
                     PropSliders(prop, state.props)
                 }
