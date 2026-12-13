@@ -4,7 +4,7 @@ import android.app.Application
 import com.pico.spatial.ui.foundation.dsl.launch
 import com.lensstage.app.mainApp
 
-class SpatialApplication : Application() {
+open class SpatialApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         com.lensstage.app.state.LensStageStore.restoreMediaConnection(this)

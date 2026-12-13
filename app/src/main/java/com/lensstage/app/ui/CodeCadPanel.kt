@@ -285,6 +285,10 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
     }
     Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val quota = state.trialQuota
+        val usbSession by store.headsetSession.collectAsState()
+        if (usbSession && store.config.mediaProvider == MediaProvider.VERTEX_PROXY) {
+            Text("真机测试 · 个人服务按量计费 · 重启后需重连", color = GlassMuted, fontSize = 15.sp)
+        }
         if (advanced && store.config.mediaProvider == MediaProvider.TRIAL && quota?.enabled == true) {
             Control("免费体验 · 造景 ${quota.llmRemaining} · 剧照 ${quota.imageRemaining}",
                 fontSize = 14.sp, accentText = GlassMuted, tier = ControlTier.GHOST) { store.requestOpenSettings() }

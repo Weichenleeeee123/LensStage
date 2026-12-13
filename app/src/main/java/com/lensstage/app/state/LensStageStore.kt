@@ -309,6 +309,16 @@ object LensStageStore {
     @Volatile
     var config = initialConfig
         private set
+    private val usbActive = MutableStateFlow(false)
+    internal val headsetSession = usbActive.asStateFlow()
+
+    internal fun connectHeadsetSession(value: AiSettings) {
+        require(BuildConfig.DEBUG && BuildConfig.APPLICATION_ID == "com.lensstage.app.device")
+        require(value.mediaProvider == MediaProvider.VERTEX_PROXY && value.mediaReady && value.llmKey.isNotBlank())
+        configure(value)
+        usbActive.value = true
+    }
+
     fun configure(value: AiSettings) {
         val previous = config
         config = value
@@ -399,6 +409,11 @@ object LensStageStore {
     }
 
     internal fun saveConnection(context: Context, value: AiSettings) {
+        if (usbActive.value) {
+            // Never persist temporary test keys, even if the user edits another preference.
+            configure(value)
+            return
+        }
         val resolvedTrialBase = value.trialBase.ifBlank { config.trialBase.ifBlank { DEFAULT_TRIAL_BASE } }
         val resolvedClientId = value.trialClientId.ifBlank {
             config.trialClientId.ifBlank { TrialClientIdentity.getOrCreate(context) }

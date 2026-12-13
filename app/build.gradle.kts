@@ -15,6 +15,9 @@ val debugMediaEnvFields = mapOf(
     "VERTEX_PROXY_ACCESS_TOKEN" to "DEFAULT_VERTEX_PROXY_ACCESS_TOKEN",
 )
 
+val headsetTest = providers.gradleProperty("headsetTest").orNull == "true"
+val localDebugKeys = providers.gradleProperty("embedLocalDebugKeys").orNull == "true"
+
 android {
     namespace = "com.lensstage.app"
     compileSdk = 35
@@ -33,8 +36,18 @@ android {
         debugMediaEnvFields.values.forEach { buildConfigField("String", it, "\"\"") }
     }
 
+    if (headsetTest) sourceSets.getByName("debug") {
+        manifest.srcFile("src/headsetTest/AndroidManifest.xml")
+        java.srcDir("src/headsetTest/java")
+        res.srcDir("src/headsetTest/res")
+    }
     buildTypes {
         debug {
+            if (headsetTest) {
+                applicationIdSuffix = ".device"
+                versionNameSuffix = "-test.2"
+            }
+            if (headsetTest || !localDebugKeys) return@debug
             val envFile = rootProject.layout.projectDirectory.file(".env")
             val env = mutableMapOf<String, String>()
             providers.fileContents(envFile).asText.orElse("").get().lineSequence().forEach { line ->
