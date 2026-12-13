@@ -6,12 +6,42 @@ import com.lensstage.app.domain.Shot
 import com.lensstage.app.domain.V3
 import com.lensstage.app.platform.FramingPose
 import com.lensstage.app.platform.StudioAxes
+import com.lensstage.app.platform.ButtonEdge
 import com.lensstage.app.platform.StudioHudFollow
 import com.lensstage.app.state.LensStageStore
 import org.junit.Assert.*
 import org.junit.Test
 
 class Wave4VrFramingTest {
+    @Test fun controllerFallbackKeepsMissingAxesAndDoesNotDoubleReport() {
+        val pico = StudioAxes(leftY = -.6f, vertical = 1f)
+        val android = StudioAxes(leftY = -1f, rightX = .7f)
+        val combined = pico.withFallback(android)
+        assertEquals(-.6f, combined.leftY, 0f)
+        assertEquals(.7f, combined.rightX, 0f)
+        assertEquals(1f, combined.translation().y, 0f)
+        assertEquals(-1f, StudioAxes(leftY = Float.NaN).withFallback(android).leftY, 0f)
+        val edge = ButtonEdge()
+        assertEquals(listOf(false,true,false,false,true), listOf(false,true,true,false,true).map(edge::press))
+    }
+
+    @Test fun forwardUsesLiveHeadYawWithoutTiltingOrRotatingRoom() {
+        val store = LensStageStore
+        store.resetCamera()
+        store.stage(true)
+        try {
+            store.markStudioReady(true)
+            val start = checkNotNull(store.state.value.stageOrigin)
+            store.applyTrackedFraming(Camera(V3(start.x,1.4f,start.z),90f,60f))
+            store.walkStudio(0f,0f,1f,0f,0f)
+            val end = checkNotNull(store.liveStudioOrigin(store.state.value))
+            assertEquals(start.x-1f,end.x,.001f)
+            assertEquals(start.z,end.z,.001f)
+            assertEquals(start.y,end.y,.001f)
+            assertEquals(start.yaw,end.yaw,.001f)
+        } finally { store.stage(false); store.resetCamera() }
+    }
+
     @Test fun stickDeadzoneAndDirections() {
         assertEquals(V3(), StudioAxes(.14f, -.13f, .07f, -.14f, 0f).translation())
         assertEquals(V3(), StudioAxes(rightX = .14f, rightY = -.14f).look())

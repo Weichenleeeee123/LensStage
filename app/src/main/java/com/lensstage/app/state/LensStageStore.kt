@@ -916,7 +916,9 @@ object LensStageStore {
         if (snapshot.space != Space.STUDIO || snapshot.progress != 1f) return
         val frame = liveFrame(snapshot) ?: StudioFrame(snapshot)
         val origin = frame.origin ?: return
-        val next = origin.walk(right, forward, turn, up)
+        // The room origin has its own yaw. Walking follows the wearer's current horizontal gaze.
+        val heading = if (snapshot.framingMode == FramingMode.FOLLOW) frame.camera.yaw else origin.yaw
+        val next = origin.walk(right, forward, turn, up, heading)
         studioFrame = if (snapshot.framingMode != FramingMode.FOLLOW) frame.copy(origin = next) else {
             val move = V3(next.x - origin.x, next.y - origin.y, next.z - origin.z)
             val optical = frame.camera.copy(position = frame.camera.position + move, yaw = frame.camera.yaw + turn)

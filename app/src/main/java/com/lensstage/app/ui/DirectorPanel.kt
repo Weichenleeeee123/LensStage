@@ -592,13 +592,14 @@ private fun PropSliders(prop: Prop, props: List<Prop>) {
 @Composable
 private fun FramingRow(mode: FramingMode, editable: Boolean, hint: String?) {
     val axisWarning by LensStageStore.studioAxisWarning.collectAsState()
-    // Keep the shutter row still when the grip changes or the camera crosses the axis.
+    // Keep the shutter row still when changing cameras or crossing the axis.
     Row(
         Modifier.fillMaxWidth().height(44.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        StatusPill(mode.framingLabel, fontSize = 17.sp)
+        StatusPill(if (mode == FramingMode.LOCKED) "定格 · 镜头不跟随" else mode.framingLabel,
+            accent = if (mode == FramingMode.LOCKED) GlassAmber else GlassMint, fontSize = 17.sp)
         if (mode == FramingMode.LOCKED) {
             Control("恢复跟身", enabled = editable, fontSize = 17.sp, horizontalPadding = 9.dp) {
                 LensStageStore.followBody()
@@ -874,7 +875,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         val selected = subject
-        FramingRow(controls.framingMode, editable, hint)
+        FramingRow(controls.framingMode, studioReady, hint)
         if (blockingStart != null) {
             Row(Modifier.fillMaxWidth().glassCard().padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -898,12 +899,12 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         }
 
         if (walkPad && studioReady) {
-            StudioWalkPad(editable)
+            StudioWalkPad(!busy && !revealVisible)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically) {
             Control("造景", enabled = studioReady, fontSize = 17.sp, onClick = { onReturn(false) })
-            Control("走位", chosen = walkPad, enabled = editable, fontSize = 17.sp, tier = ControlTier.GHOST) {
+            Control("走位", chosen = walkPad, enabled = studioReady, fontSize = 17.sp, tier = ControlTier.GHOST) {
                 walkPad = !walkPad
             }
             Control(if (blockingStart == null) "拍" else "拍结束画面", enabled = readyToCapture,
@@ -1066,6 +1067,10 @@ private fun HoldMoveControl(
     val latestEnabled by rememberUpdatedState(enabled)
     val scope = rememberCoroutineScope()
     val haptic = LocalHandControllerHaptic.current
+    fun step() {
+        LensStageStore.walkStudio(right * .25f, up * .20f, forward * .25f, turn * 15f, 0f)
+        LensStageStore.commitStudioWalk()
+    }
     Box(
         Modifier.height(40.dp).clip(RoundedCornerShape(10.dp))
             .alpha(if (enabled) 1f else .42f).background(Tile)
@@ -1073,21 +1078,24 @@ private fun HoldMoveControl(
             .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = enabled)
             .semantics {
                 if (latestEnabled) onClick(label = label) {
-                    LensStageStore.walkStudio(right * .25f, up * .20f, forward * .25f, turn * 15f, 0f)
-                    LensStageStore.commitStudioWalk()
+                    step()
                     true
                 }
             }
-            .pointerInput(right, up, forward, turn) {
+            .pointerInput(enabled, right, up, forward, turn) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (!latestEnabled) return@awaitEachGesture
                     down.consume()
                     runCatching { haptic.feedback(HapticPress, HandController.Right) }
-                    var moved = false
+                    var repeating = false
                     val job = scope.launch {
+                        delay(230L)
+                        if (!latestEnabled) return@launch
+                        repeating = true
+                        step()
                         var prev = withFrameNanos { it }
-                        while (isActive) {
+                        while (isActive && latestEnabled) {
                             val now = withFrameNanos { it }
                             val dt = ((now - prev) * 1e-9f).coerceIn(0f, .05f)
                             prev = now
@@ -1095,17 +1103,17 @@ private fun HoldMoveControl(
                                 LensStageStore.walkStudio(
                                     right * 1.5f * dt, up * 1.3f * dt, forward * 1.5f * dt, turn * 75f * dt, 0f
                                 )
-                                moved = true
                             }
                         }
                     }
-                    val released = waitForUpOrCancellation()
-                    released?.consume()
-                    job.cancel()
-                    if (released != null && (released.uptimeMillis - down.uptimeMillis < 120L || !moved)) {
-                        LensStageStore.walkStudio(right * .25f, up * .20f, forward * .25f, turn * 15f, 0f)
+                    try {
+                        val released = waitForUpOrCancellation()
+                        released?.consume()
+                        if (released != null && !repeating && latestEnabled) step()
+                    } finally {
+                        job.cancel()
+                        if (repeating) LensStageStore.commitStudioWalk()
                     }
-                    LensStageStore.commitStudioWalk()
                 }
             }
             .padding(horizontal = 9.dp),

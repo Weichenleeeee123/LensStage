@@ -3,6 +3,8 @@ package com.lensstage.app.platform
 import android.view.KeyEvent
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.util.Log
+import com.lensstage.app.BuildConfig
 import com.lensstage.app.domain.Shot
 import com.lensstage.app.domain.V3
 import com.lensstage.app.state.LensStageStore
@@ -20,10 +22,27 @@ internal data class StudioAxes(
 
     fun isMoving() = translation() != V3() || look() != V3()
 
+    // Some firmware sends only the right stick through Android. Never discard the
+    // other controller, or add two reports of the same physical movement.
+    fun withFallback(other: StudioAxes): StudioAxes {
+        fun axis(primary: Float, backup: Float) = if (deadzone(primary) != 0f) primary else backup
+        return StudioAxes(axis(leftX, other.leftX), axis(leftY, other.leftY),
+            axis(rightX, other.rightX), axis(rightY, other.rightY), axis(vertical, other.vertical))
+    }
+
     private fun deadzone(value: Float): Float {
         if (!value.isFinite() || abs(value) <= .14f) return 0f
         val clamped = value.coerceIn(-1f, 1f)
         return (clamped - .14f * kotlin.math.sign(clamped)) / .86f
+    }
+}
+
+internal class ButtonEdge {
+    private var down = false
+    @Synchronized fun press(pressed: Boolean): Boolean {
+        val fire = pressed && !down
+        down = pressed
+        return fire
     }
 }
 
@@ -32,6 +51,9 @@ internal object StudioKeys {
     private var sticks = StudioAxes()
     @Volatile private var spatialSticks = StudioAxes()
     private val shutterPressed = AtomicBoolean()
+    private val cameraButton = ButtonEdge()
+    private var lastTrace = 0L
+    private var lastMoving = false
     private val axes = mapOf(
         KeyEvent.KEYCODE_W to floatArrayOf(0f,0f,1f), KeyEvent.KEYCODE_S to floatArrayOf(0f,0f,-1f),
         KeyEvent.KEYCODE_A to floatArrayOf(-1f,0f,0f), KeyEvent.KEYCODE_D to floatArrayOf(1f,0f,0f),
@@ -43,10 +65,12 @@ internal object StudioKeys {
         held.clear()
         sticks = StudioAxes()
         spatialSticks = StudioAxes()
+        cameraButton.press(false)
         shutterPressed.set(false)
     }
-    fun setSpatialInput(axes: StudioAxes) {
+    fun setSpatialInput(axes: StudioAxes, shutter: Boolean = false) {
         spatialSticks = axes
+        if (cameraButton.press(shutter)) queueShutter()
     }
     fun queueShutter() = shutterPressed.set(true)
     fun consumeShutterPress() = shutterPressed.getAndSet(false)
@@ -61,7 +85,7 @@ internal object StudioKeys {
     }
     fun handle(event: KeyEvent): Boolean {
         val key = event.keyCode
-        if (key == KeyEvent.KEYCODE_SPACE) {
+        if (key == KeyEvent.KEYCODE_SPACE || key == KeyEvent.KEYCODE_BUTTON_A) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) queueShutter()
             return true
         }
@@ -82,7 +106,8 @@ internal object StudioKeys {
         return false
     }
     fun advance(dt: Float): Boolean {
-        val input = if (sticks.isMoving()) sticks else spatialSticks
+        val spatial = spatialSticks
+        val input = spatial.withFallback(sticks)
         val translation = input.translation()
         var (x, y, z) = translation
         for (key in held) {
@@ -95,6 +120,12 @@ internal object StudioKeys {
         val distance = 1.6f * step
         val look = input.look()
         val moving = x != 0f || y != 0f || z != 0f || look != V3()
+        if (BuildConfig.DEBUG && (lastMoving != moving || moving && System.nanoTime() - lastTrace >= 300_000_000L)) {
+            lastTrace = System.nanoTime()
+            lastMoving = moving
+            Log.d("LensStageInput", "pico=$spatial android=$sticks xyz=($x,$y,$z) yaw=${look.y} " +
+                "mode=${LensStageStore.state.value.framingMode} position=${LensStageStore.liveCamera().position}")
+        }
         if (moving) {
             LensStageStore.walkStudio(x.coerceIn(-1f, 1f) * distance, y.coerceIn(-1f, 1f) * distance,
                 z.coerceIn(-1f, 1f) * distance, look.y * 95f * step, look.x * 75f * step)

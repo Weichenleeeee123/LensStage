@@ -59,7 +59,7 @@ internal class FramingTracking {
                     left.thumbstickValue.x, -left.thumbstickValue.y,
                     right.thumbstickValue.x, -right.thumbstickValue.y,
                     leftVertical,
-                ))
+                ), right.aButtonPressed)
             }
         }
         val started = runCatching {

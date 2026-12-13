@@ -9,6 +9,6 @@ internal val FramingMode.framingLabel: String
     }
 
 internal fun FramingMode.framingHint(): String = when (this) {
-    FramingMode.FOLLOW -> "转头取景，左摇杆移动，左柄 Y/X 或右摇杆上下升降"
+    FramingMode.FOLLOW -> "左摇杆走位，右摇杆转向和升降，右手 A 键拍摄"
     FramingMode.LOCKED -> "机位已定格，点「恢复跟身」继续跟头取景"
 }
