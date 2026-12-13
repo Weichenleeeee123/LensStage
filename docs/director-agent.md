@@ -9,6 +9,25 @@
 
 如已配置官方直连 DeepSeek 的 LLM Key 和兼容的模型 ID，可在选中自建模型后点「联网复核白模」。本次会把含所选物标记的全场四视图发给 deepseek-flash，可能计费。核对建议后点「载入改模建议」，按需编辑再「确认改模」。生成场景本身也需要在线模型或剩余体验额度，复核是可选操作。
 
+## 真机交互与测试账号
+
+- 沙盘底栏可切换标准、近看、全览。「归位」将沙盘内容恢复到默认比例，并重新打开相邻面板。若主窗口整体偏移，仍需在系统中重定位。造景完成后再归位，避免丢失面板内的临时输入。
+- 在「高级 → 微调片场」按名称选物，再用「只抓选中」避开遮挡。选中框只在沙盘显示。打开「精细拖动」后移动幅度为四分之一，微移每次 1 cm，关闭后每次 5 cm。
+- 跟身模式下左摇杆按视线方向前后左右移动。右摇杆左右转向、上下升降，左手柄 Y/X 分别升降。右手柄 A 键或「拍」触发快门。点「高级」可左右切换监视器。预设机位会定格，想让走位带动取景器，请先点「恢复跟身」。
+- 无手柄时打开「走位」。轻点一次平移 25 cm、升降 20 cm 或旋转 15°，长按连续移动。录制运镜期间也能操作。
+
+独立测试包使用 `com.lensstage.app.device`，与商店版分开。只在已授权真机上运行。开发者可在仓库根目录执行以下 PowerShell 命令，`$serial` 为目标设备序列号。不要卸载已有应用。
+
+```powershell
+.\gradlew.bat -PheadsetTest=true :app:assembleDebug
+adb -s $serial install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s $serial shell am start -n com.lensstage.app.device/com.lensstage.app.platform.LaunchActivity
+python -B tools/headset_session.py $serial
+adb -s $serial logcat -s LensStageInput:D LensStageSession:I
+```
+
+连接后使用本机 .env 的 DeepSeek 与 Vertex 代理账号，按服务商规则计费。只在当前进程有效。应用重启后可再次运行连接脚本。独立测试包和 Release 都不注入本地密钥。普通 Debug 也默认关闭注入，只有显式设置 `-PembedLocalDebugKeys=true` 才沿用之前的本地嵌入方式，含密钥的旧包请勿分发。
+
 ## 六段实现
 
 | 环节 | 实际行为与边界 |
