@@ -54,9 +54,11 @@ internal class FramingTracking {
                 val left = data.left
                 val right = data.right
                 // PICO thumbsticks report positive Y up. Android joystick events report positive Y down.
+                val leftVertical = (if (left.yButtonPressed) 1f else 0f) - (if (left.xButtonPressed) 1f else 0f)
                 StudioKeys.setSpatialInput(StudioAxes(
                     left.thumbstickValue.x, -left.thumbstickValue.y,
                     right.thumbstickValue.x, -right.thumbstickValue.y,
+                    leftVertical,
                 ))
             }
         }

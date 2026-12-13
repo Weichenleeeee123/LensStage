@@ -62,6 +62,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
@@ -754,6 +755,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     var busy by remember { mutableStateOf(false) }
     var lastCapture by remember { mutableLongStateOf(0L) }
     var more by remember { mutableStateOf(false) }
+    var walkPad by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var voiceBusy by remember { mutableStateOf(false) }
     val voice = rememberVoiceInputController { spoken ->
@@ -867,7 +869,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     }
 
     Column(
-        Modifier.width(if (more) 920.dp else 540.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
+        Modifier.width(if (more) 920.dp else if (walkPad) 680.dp else 590.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -895,9 +897,15 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
                 audioLevel = voiceState.audioLevel.takeIf { voiceState.status == VoiceStatus.LISTENING })
         }
 
+        if (walkPad && studioReady) {
+            StudioWalkPad(editable)
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically) {
             Control("造景", enabled = studioReady, fontSize = 17.sp, onClick = { onReturn(false) })
+            Control("走位", chosen = walkPad, enabled = editable, fontSize = 17.sp, tier = ControlTier.GHOST) {
+                walkPad = !walkPad
+            }
             Control(if (blockingStart == null) "拍" else "拍结束画面", enabled = readyToCapture,
                 fontSize = 24.sp, minHeight = 52.dp, horizontalPadding = 29.dp,
                 hapticType = HapticStrong, accentFill = GlassCrimson, accentText = Paper, tier = ControlTier.PRIMARY,
@@ -1025,6 +1033,85 @@ private fun StudioDrawer(
                 modifier = Modifier.fillMaxWidth().height(44.dp).spatialHoverEffect(SpatialHoverStyle.Highlight)
             )
         }
+    }
+}
+
+@Composable
+private fun StudioWalkPad(enabled: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().glassCard(12.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HoldMoveControl("←左", enabled, right = -1f)
+        HoldMoveControl("↑前", enabled, forward = 1f)
+        HoldMoveControl("↓后", enabled, forward = -1f)
+        HoldMoveControl("→右", enabled, right = 1f)
+        HoldMoveControl("⤒升", enabled, up = 1f)
+        HoldMoveControl("⤓降", enabled, up = -1f)
+        HoldMoveControl("↺左转", enabled, turn = 1f)
+        HoldMoveControl("↻右转", enabled, turn = -1f)
+    }
+}
+
+@Composable
+private fun HoldMoveControl(
+    label: String,
+    enabled: Boolean,
+    right: Float = 0f,
+    up: Float = 0f,
+    forward: Float = 0f,
+    turn: Float = 0f,
+) {
+    val latestEnabled by rememberUpdatedState(enabled)
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHandControllerHaptic.current
+    Box(
+        Modifier.height(40.dp).clip(RoundedCornerShape(10.dp))
+            .alpha(if (enabled) 1f else .42f).background(Tile)
+            .border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp))
+            .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = enabled)
+            .semantics {
+                if (latestEnabled) onClick(label = label) {
+                    LensStageStore.walkStudio(right * .25f, up * .20f, forward * .25f, turn * 15f, 0f)
+                    LensStageStore.commitStudioWalk()
+                    true
+                }
+            }
+            .pointerInput(right, up, forward, turn) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!latestEnabled) return@awaitEachGesture
+                    down.consume()
+                    runCatching { haptic.feedback(HapticPress, HandController.Right) }
+                    var moved = false
+                    val job = scope.launch {
+                        var prev = withFrameNanos { it }
+                        while (isActive) {
+                            val now = withFrameNanos { it }
+                            val dt = ((now - prev) * 1e-9f).coerceIn(0f, .05f)
+                            prev = now
+                            if (dt > 0f) {
+                                LensStageStore.walkStudio(
+                                    right * 1.5f * dt, up * 1.3f * dt, forward * 1.5f * dt, turn * 75f * dt, 0f
+                                )
+                                moved = true
+                            }
+                        }
+                    }
+                    val released = waitForUpOrCancellation()
+                    released?.consume()
+                    job.cancel()
+                    if (released != null && (released.uptimeMillis - down.uptimeMillis < 120L || !moved)) {
+                        LensStageStore.walkStudio(right * .25f, up * .20f, forward * .25f, turn * 15f, 0f)
+                    }
+                    LensStageStore.commitStudioWalk()
+                }
+            }
+            .padding(horizontal = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = Paper, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

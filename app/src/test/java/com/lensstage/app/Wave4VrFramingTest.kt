@@ -13,14 +13,17 @@ import org.junit.Test
 
 class Wave4VrFramingTest {
     @Test fun stickDeadzoneAndDirections() {
-        assertEquals(V3(), StudioAxes(.14f, -.13f, .07f, -.14f).translation())
+        assertEquals(V3(), StudioAxes(.14f, -.13f, .07f, -.14f, 0f).translation())
         assertEquals(V3(), StudioAxes(rightX = .14f, rightY = -.14f).look())
-        val axes = StudioAxes(.57f, -1f, 1f, -.57f)
+        val axes = StudioAxes(.57f, -1f, 1f, -.57f, 1f)
         assertEquals(.5f, axes.translation().x, .0001f)
         assertEquals(1f, axes.translation().z, .0001f)
-        assertEquals(0f, axes.translation().y, .0001f)
+        assertEquals(1f, axes.translation().y, .0001f)
         assertEquals(-1f, axes.look().y, .0001f)
-        assertEquals(.5f, axes.look().x, .0001f)
+        assertEquals(0f, axes.look().x, .0001f)
+        val rightStickUp = StudioAxes(rightY = -1f)
+        assertEquals(1f, rightStickUp.translation().y, .0001f)
+        assertEquals(0f, rightStickUp.look().x, .0001f)
     }
 
     @Test fun headsetFollowAndLockedKeepTheSetAnchored() {
@@ -130,5 +133,27 @@ class Wave4VrFramingTest {
             store.stage(false)
         }
         assertEquals(FramingMode.LOCKED, store.state.value.framingMode)
+    }
+
+    @Test fun verticalWalkMovesStageOriginAndKeepsHeadPitchSynced() {
+        val store = LensStageStore
+        store.resetCamera()
+        store.stage(true)
+        try {
+            store.markStudioReady(true)
+            val startCam = store.state.value.camera
+            store.walkStudio(0f, .5f, 0f, 0f, 20f)
+            val liveOrigin = checkNotNull(store.liveStudioOrigin(store.state.value))
+            assertEquals(.5f, liveOrigin.y, .0001f)
+            assertEquals(startCam.position.y + .5f, store.liveCamera().position.y, .0001f)
+            assertEquals(startCam.pitch, store.liveCamera().pitch, .0001f)
+            store.commitStudioWalk()
+            assertEquals(.5f, checkNotNull(store.state.value.stageOrigin).y, .0001f)
+            assertEquals(0f, store.state.value.seatedPitch, 0f)
+            assertEquals(startCam.pitch, store.state.value.camera.pitch, .0001f)
+        } finally {
+            store.stage(false)
+            store.resetCamera()
+        }
     }
 }

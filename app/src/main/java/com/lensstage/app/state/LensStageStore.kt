@@ -906,10 +906,7 @@ object LensStageStore {
             return snapshot.camera
         }
         val frame = liveFrame(snapshot) ?: StudioFrame(snapshot)
-        val camera = head?.let { pose ->
-            pose.copy(position = pose.position + V3(y = frame.seatedHeight),
-                pitch = (pose.pitch + frame.seatedPitch).coerceIn(-89.9f, 89.9f))
-        } ?: frame.camera
+        val camera = head ?: frame.camera
         if (!camera.differsFrom(frame.camera, .002f, .12f)) return frame.camera
         studioFrame = frame.copy(camera = camera)
         return camera
@@ -919,14 +916,11 @@ object LensStageStore {
         if (snapshot.space != Space.STUDIO || snapshot.progress != 1f) return
         val frame = liveFrame(snapshot) ?: StudioFrame(snapshot)
         val origin = frame.origin ?: return
-        val next = origin.walk(right, forward, turn)
+        val next = origin.walk(right, forward, turn, up)
         studioFrame = if (snapshot.framingMode != FramingMode.FOLLOW) frame.copy(origin = next) else {
-            val height = (frame.seatedHeight + up).coerceIn(-1.1f, 2f)
-            val tilt = (frame.seatedPitch + pitch).coerceIn(-80f, 80f)
-            val move = V3(next.x - origin.x, height - frame.seatedHeight, next.z - origin.z)
-            val optical = frame.camera.copy(position = frame.camera.position + move, yaw = frame.camera.yaw + turn,
-                pitch = (frame.camera.pitch + tilt - frame.seatedPitch).coerceIn(-80f, 80f))
-            frame.copy(origin = next, camera = optical.bounded(180f), seatedHeight = height, seatedPitch = tilt)
+            val move = V3(next.x - origin.x, next.y - origin.y, next.z - origin.z)
+            val optical = frame.camera.copy(position = frame.camera.position + move, yaw = frame.camera.yaw + turn)
+            frame.copy(origin = next, camera = optical.bounded(180f), seatedHeight = 0f, seatedPitch = 0f)
         }
     }
     fun move(right: Float, up: Float, forward: Float) = draftChange {

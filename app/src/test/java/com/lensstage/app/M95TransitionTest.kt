@@ -37,6 +37,8 @@ class M95TransitionTest {
         assertEquals(1f, end.scale, 0f)
         assertEquals(studioDeck, end.deck)
         assertEquals(1f, end.skyAlpha, 0f)
+        val elevated = stageTransitionFrame(1f, anchor, StageOrigin(1f, 2f, 0f, y = .8f), openingDeck)
+        assertEquals(-STAGE_EYE_HEIGHT - .8f, elevated.worldPosition.y, 1e-5f)
         for ((edge, near) in listOf(start to at(.001f), end to at(.999f))) {
             assertEquals(edge.worldPosition.x, near.worldPosition.x, 1e-5f)
             assertEquals(edge.worldPosition.y, near.worldPosition.y, 1e-5f)

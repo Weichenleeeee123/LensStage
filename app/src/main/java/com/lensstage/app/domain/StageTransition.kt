@@ -41,14 +41,14 @@ internal data class StageTransitionFrame(
 )
 
 /** The physical floor stays at y = 0. Only explicit joystick travel moves the stage origin. */
-data class StageOrigin(val x: Float, val z: Float, val yaw: Float) {
-    fun walk(right: Float, forward: Float, turn: Float): StageOrigin {
-        val position = Camera(V3(x, STAGE_EYE_HEIGHT, z), yaw).translate(right, 0f, forward).bounded().position
-        return StageOrigin(position.x, position.z, MotionTranslator.wrapAngle(yaw + turn))
+data class StageOrigin(val x: Float, val z: Float, val yaw: Float, val y: Float = 0f) {
+    fun walk(right: Float, forward: Float, turn: Float, up: Float = 0f): StageOrigin {
+        val position = Camera(V3(x, STAGE_EYE_HEIGHT + y, z), yaw).translate(right, up, forward).bounded().position
+        return StageOrigin(position.x, position.z, MotionTranslator.wrapAngle(yaw + turn), position.y - STAGE_EYE_HEIGHT)
     }
 
     companion object {
-        fun at(camera: Camera) = StageOrigin(camera.position.x, camera.position.z, camera.yaw)
+        fun at(camera: Camera) = StageOrigin(camera.position.x, camera.position.z, camera.yaw, 0f)
     }
 }
 
@@ -74,7 +74,7 @@ internal fun stageTransitionFrame(
     progress: Float, anchor: TableAnchor, origin: StageOrigin, miniatureDeck: SetSurface,
 ): StageTransitionFrame {
     val start = V3(anchor.position.x, anchor.position.y - STAGE_EYE_HEIGHT, anchor.position.z)
-    val finish = V3(-origin.x, -STAGE_EYE_HEIGHT, -origin.z)
+    val finish = V3(-origin.x, -STAGE_EYE_HEIGHT - origin.y, -origin.z)
     if (progress <= 0f) {
         return StageTransitionFrame(0f, start, anchor.rotation, anchor.scale, miniatureDeck, 0f)
     }

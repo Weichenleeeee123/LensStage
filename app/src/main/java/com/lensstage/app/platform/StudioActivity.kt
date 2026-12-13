@@ -13,9 +13,10 @@ import kotlin.math.abs
 internal data class StudioAxes(
     val leftX: Float = 0f, val leftY: Float = 0f,
     val rightX: Float = 0f, val rightY: Float = 0f,
+    val vertical: Float = 0f,
 ) {
-    fun translation() = V3(deadzone(leftX), 0f, deadzone(-leftY))
-    fun look() = V3(deadzone(-rightY), deadzone(-rightX))
+    fun translation() = V3(deadzone(leftX), (deadzone(vertical) + deadzone(-rightY)).coerceIn(-1f, 1f), deadzone(-leftY))
+    fun look() = V3(0f, deadzone(-rightX))
 
     fun isMoving() = translation() != V3() || look() != V3()
 
