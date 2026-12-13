@@ -160,7 +160,7 @@ internal fun tableScale(props: List<Prop>, deck: SetSurface): Float {
     val deckRadius = horizontalRadius(Bounds3(deck.center + half * -1f, deck.center + half))
     val objectRadius = props.asSequence().filter { it.lamp == null }.map { horizontalRadius(propBounds(it)) }
         .maxOrNull() ?: 0f
-    return (.34f / max(deckRadius, objectRadius)).coerceIn(.025f, .135f)
+    return (.54f / max(deckRadius, objectRadius)).coerceIn(.038f, .21f)
 }
 
 private fun horizontalRadius(bounds: Bounds3): Float {

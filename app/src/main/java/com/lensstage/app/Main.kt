@@ -15,15 +15,15 @@ fun boardId(slot: Int) = "StoryboardPanel$slot"
 fun mainApp(scope: SpatialAppScope) = with(scope) {
     DefaultWindowContainer { PicoTheme { HomeStage(studio = false) } }
     WindowContainer(id = DESK_ID, form = Form.Planar,
-        defaultSize = WindowContainerSize(width = 740.dp, height = 560.dp),
+        defaultSize = WindowContainerSize(width = 860.dp, height = 660.dp),
         enableMaterialBackground = true,
-        placement = { containers.firstOrNull { it.id == TABLE_ID }?.let { Placement.left(it, 12.dp) } ?: Placement.none() }
+        placement = { containers.firstOrNull { it.id == TABLE_ID }?.let { Placement.left(it, 16.dp) } ?: Placement.none() }
     ) { PicoTheme { DirectorPanel() } }
     Stage(id = STUDIO_ID) { PicoTheme { HomeStage(studio = true) } }
     WindowContainer(
         id = boardId(0), form = Form.Planar,
-        defaultSize = WindowContainerSize(width = 860.dp, height = 580.dp),
+        defaultSize = WindowContainerSize(width = 960.dp, height = 660.dp),
         enableMaterialBackground = false,
-        placement = { containers.firstOrNull { it.id == TABLE_ID }?.let { Placement.right(it, 205.dp) } ?: Placement.none() }
+        placement = { containers.firstOrNull { it.id == TABLE_ID }?.let { Placement.right(it, 24.dp) } ?: Placement.none() }
     ) { PicoTheme { StoryboardPanel(slot = null, inStudio = false) } }
 }

@@ -254,7 +254,7 @@ internal class FilmSetRenderer(
         val local = tablePose()
         val fallback = TableAnchor.calibrated(LensStageStore.state.value.miniatureScale)
         LensStageStore.rememberTableAnchor(local?.let {
-            it.copy(position = fallback.position + it.position + V3(0f, .14f, 0f))
+            it.copy(position = fallback.position + it.position + V3(0f, .22f, -.08f))
         } ?: fallback)
     }
 
@@ -321,7 +321,7 @@ internal class FilmSetRenderer(
             root.enabled = false
             root.pose.setPosition(Vector3(0f, STAGE_EYE_HEIGHT, 0f))
         } else {
-            world.pose.setPosition(Vector3(0f, -.14f, 0f))
+            world.pose.setPosition(Vector3(0f, -.22f, .08f))
             world.pose.setEulerAngles(EulerAngles(15f, -9f, 0f))
         }
         deckTop = Entity().also { stageSet.addChild(it); it.setName("LensStage finished deck") }
@@ -1528,7 +1528,7 @@ internal class FilmSetRenderer(
                     }
                 }
                 entity.components.set(DynamicShadowComponent(true, true))
-                if (!studio || prop.buildRole != BuildRole.SHELL) {
+                if (prop.buildRole != BuildRole.SHELL) {
                     entity.setName(name)
                     entity.createCollisionShapes(false)
                     entity.components.set(InteractableComponent())

@@ -114,8 +114,8 @@ internal class Viewfinder(
         Log.i("LensStageViewfinder", "Capture mode=MANUAL tabletop=$tabletop msaa2x=$msaaEnabled shadows=$tabletop")
 
         val group = child(root, "Cinema monitor group",
-            if (tabletop) Vector3(.145f, .144f, .10f) else Vector3(MONITOR_OFFSET_X, 1.58f, -1.74f))
-        if (tabletop) group.components.get<TransformComponent>()!!.setScaleVector(Vector3(.42f / SCREEN_W))
+            if (tabletop) Vector3(.24f, .23f, .18f) else Vector3(MONITOR_OFFSET_X, 1.58f, -1.74f))
+        if (tabletop) group.components.get<TransformComponent>()!!.setScaleVector(Vector3(.58f / SCREEN_W))
         group.enabled = false
         screenGroup = group
 

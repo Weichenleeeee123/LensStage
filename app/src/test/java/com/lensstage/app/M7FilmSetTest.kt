@@ -30,8 +30,8 @@ class M7FilmSetTest {
             assertTrue(parts.sumOf { it.indices.size / 3 } in 1..CodeCadEngine.MAX_TRIANGLES)
             val deck = tableDeck(scene.props, true)
             val scale = tableScale(scene.props, deck)
-            assertTrue(scale in .025f..openingScale)
-            assertTrue(deck.size.x * scale <= .7f && deck.size.z * scale <= .7f)
+            assertTrue(scale in .038f..openingScale)
+            assertTrue(deck.size.x * scale <= 1.12f && deck.size.z * scale <= 1.12f)
             val backs = deck.center.z - deck.size.z / 2f
             val front = deck.center.z + deck.size.z / 2f
             for (prop in scene.props.filter { it.lamp == null }) {

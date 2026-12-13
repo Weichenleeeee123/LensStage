@@ -620,6 +620,15 @@ fun HomeStage(studio: Boolean) {
                         }
                     }
                 }
+                Control("归位", tier = ControlTier.GHOST, fontSize = 15.sp) {
+                    navigator.closeWindowContainer(DESK_ID, tag = "controls")
+                    navigator.openWindowContainer(DESK_ID, tag = "controls")
+                    val wallId = boardId(0)
+                    if (navigator.minimizeWindowContainer(wallId, tag = "wall")) {
+                        navigator.closeWindowContainer(wallId, tag = "wall")
+                        navigator.openWindowContainer(wallId, tag = "wall")
+                    }
+                }
                 if (state.hasScene) DropIn()
             }
         }
@@ -657,7 +666,7 @@ fun HomeStage(studio: Boolean) {
         }
         val bar = checkNotNull(attachments.entity("director"))
         bar.components.get<TransformComponent>()?.apply {
-            setPosition(if (studio) Vector3(0f, 1.65f + STUDIO_BAR_HEIGHT, STUDIO_BAR_DEPTH) else Vector3(0f,-.257f,.268f))
+            setPosition(if (studio) Vector3(0f, 1.65f + STUDIO_BAR_HEIGHT, STUDIO_BAR_DEPTH) else Vector3(0f, -.39f, .42f))
         }
         if (studio) {
             bar.enabled = false
