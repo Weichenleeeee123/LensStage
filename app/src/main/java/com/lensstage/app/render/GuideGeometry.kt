@@ -145,7 +145,8 @@ internal class GuideGeometry(private val assets: AssetManager) {
 
         return buildList {
             val cube = get("geometry/box.glb")
-            studioSurfaces.forEach { add(Draw(cube, transform(it.center, s = it.size), it.shade, false)) }
+            // The studio has a continuous ground plane at y=0 outside the miniature deck.
+            add(Draw(cube, transform(V3(0f, -.07f, 0f), s = V3(130f, .14f, 130f)), studioDeck.shade, false))
             fun primitive(spec: Primitive, parent: FloatArray) {
                 val m = times(parent, transform(spec.position, spec.rotation, spec.size))
                 if (spec.shape != Solid.GROUP) {
@@ -154,6 +155,7 @@ internal class GuideGeometry(private val assets: AssetManager) {
                 spec.children.forEach { primitive(it, m) }
             }
             for (p in props) {
+                if (p.lamp != null) continue
                 val m = transform(p.position, p.rotation, V3(p.scale, p.scale, p.scale))
                 when (val model = p.model) {
                     is Model.Stock -> add(Draw(get("models/${model.asset.name.lowercase()}.glb"), m, .82f, true))

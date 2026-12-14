@@ -59,7 +59,7 @@ class M9PolishTest {
         val asphalt = roughness(Style.NEON)
         val dry = roughness(Style.SUN)
         assertEquals(512 * 512, wet.size)
-        assertTrue(wet.min() in .15f.. .24f && wet.max() in .58f.. .73f)
+        assertTrue(wet.min() in .38f.. .46f && wet.max() in .58f.. .73f)
         assertTrue(asphalt.min() in .21f.. .40f && asphalt.max() in .62f.. .75f)
         assertTrue(dry.min() >= .65f && dry.max() <= .89f && dry.min() > wet.min())
         val panorama = StudioTextures.sky(Style.SUN)

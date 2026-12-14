@@ -85,6 +85,12 @@ internal fun surfaceFinish(r: Float, g: Float, b: Float): SurfaceFinish {
 
 internal data class StudioFill(val rgb: V3, val lux: Float)
 
+internal fun fillAngles(style: Style) =
+    if (style == Style.SUN) V3(-25f, -64f, 0f) else V3(-42f, -48f, 0f)
+
+internal const val HAZE_START = .105f
+internal const val HAZE_END = .48f
+
 internal fun studioFill(style: Style): StudioFill = studioAtmosphere(style).fill
 
 internal fun realtimeShadowLights(props: List<Prop>): Set<Int> = props.asSequence()
@@ -169,7 +175,7 @@ internal object StudioTextures {
 
     data class FloorPixels(val color: IntArray, val roughness: IntArray)
 
-    fun groundHaze(radius: Float): Float = smooth(.135f, .63f, radius) * .98f
+    fun groundHaze(radius: Float): Float = smooth(HAZE_START, HAZE_END, radius) * .98f
 
     fun beamFalloff(distance: Float): Float =
         smooth(0f, .14f, distance) * (1f - smooth(.36f, 1f, distance))
@@ -210,8 +216,8 @@ internal object StudioTextures {
                 color[i] = rgb(base.x + level + tint, base.y + level, base.z + level + wet * 5f - tint * .35f)
                 val mineral = noise(u, v, 24, 20, 43)
                 val finish = when (style) {
-                    Style.RAIN -> mix(.58f + .14f * mineral, .16f + .08f * mineral, wet)
-                    Style.NEON -> mix(.58f + .16f * mineral, .22f + .08f * mineral, wet)
+                    Style.RAIN -> mix(.58f + .14f * mineral, .39f + .09f * mineral, wet)
+                    Style.NEON -> mix(.58f + .16f * mineral, .35f + .10f * mineral, wet)
                     Style.SUN -> .66f + .22f * mineral
                 }
                 val gray = finish * 255f

@@ -810,7 +810,7 @@ internal class FilmSetRenderer(
     }
 
     private fun horizonVeil(): MeshResource {
-        val radius = 34f
+        val radius = 28f
         val points = ArrayList<Vector3>()
         val uv = ArrayList<Vector2>()
         val indices = ArrayList<Int>()
@@ -822,8 +822,8 @@ internal class FilmSetRenderer(
             val next = (i + 2) % (2 * SKY_MERIDIANS)
             points += Vector3(x, -.1f, z)
             points += Vector3(x, 8f, z)
-            uv += Vector2(.82f, .5f)
-            uv += Vector2(.55f, .5f)
+            uv += Vector2(.74f, .5f)
+            uv += Vector2(.53f, .5f)
             indices.addAll(listOf(i, next, i + 1, next, next + 1, i + 1))
         }
         return own(MeshResource.createWithMeshModel(
@@ -1006,8 +1006,7 @@ internal class FilmSetRenderer(
             val fill = if (state.hasScene) studioFill(state.style) else StudioFill(V3(1f, .96f, .90f), 550f)
             fillEntity.pose.setEulerAngles(when {
                 !state.hasScene -> EulerAngles(-90f, 0f, 0f)
-                state.style == Style.SUN -> EulerAngles(-25f, -64f, 0f)
-                else -> EulerAngles(-42f, -48f, 0f)
+                else -> fillAngles(state.style).angles()
             })
             fillLight.color = Color4(fill.rgb.x, fill.rgb.y, fill.rgb.z, 1f)
             fillLight.intensity = fill.lux
@@ -1387,7 +1386,9 @@ internal class FilmSetRenderer(
             else -> 0.29f
         }
         val guideRoot = Entity()
-        if (studio) stageSet.addChild(guideRoot) else stageGuides.addChild(guideRoot)
+        stageGuides.addChild(guideRoot)
+        // The disc is an editing handle. The volumetric beam and light remain independent.
+        if (studio) guideRoot.enabled = false
 
         val discMat = UnlitMaterial.create().apply { setApplyToneMapping(false) }.also { it.toGlobal() }
         val disc = Entity()
@@ -1593,6 +1594,7 @@ internal class FilmSetRenderer(
             entity.getChildren().forEach(::prepare)
         }
         prepare(model)
+        if (studio && prop.lamp != null) model.enabled = false
         if (prop.canPick(if (studio) TablePick.ALL else state.activePick, state.selected)) {
             setPickable(model, true)
         }

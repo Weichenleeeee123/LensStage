@@ -2,6 +2,8 @@ package com.lensstage.app.render
 
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.opengl.GLUtils
 import android.graphics.Color
 import android.opengl.EGL14.*
 import android.opengl.EGLConfig
@@ -20,7 +22,7 @@ private const val SHADOW = 1024
 private const val BATCH = 4
 
 /** This context lives exclusively on the shutter worker. Its Pbuffer is independent of the SDK. */
-internal class GuideRenderer(assets: AssetManager) {
+internal class GuideRenderer(private val assets: AssetManager) {
     private val display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
     private val geometry = GuideGeometry(assets)
     private val pixels = ByteBuffer.allocateDirect(WIDTH*HEIGHT*4).order(ByteOrder.nativeOrder())
@@ -35,6 +37,9 @@ internal class GuideRenderer(assets: AssetManager) {
     private val framebuffer: Int
     private val color: Program
     private val depth: Program
+    private val sky: Program
+    private val maps = IntArray(2)
+    private var loadedStyle: Style? = null
 
     init {
         val v = IntArray(1)
@@ -48,6 +53,8 @@ internal class GuideRenderer(assets: AssetManager) {
         check(eglMakeCurrent(display,pbuffer,pbuffer,context))
         depth = Program(DEPTH_VERTEX,DEPTH_FRAGMENT)
         color = Program(VERTEX,FRAGMENT)
+        sky = Program(SKY_VERTEX, SKY_FRAGMENT)
+        glGenTextures(2, maps, 0)
         glGenFramebuffers(1,v,0)
         framebuffer = v[0]
         glEnable(GL_DEPTH_TEST)
@@ -95,16 +102,64 @@ internal class GuideRenderer(assets: AssetManager) {
         source = props
     }
 
-    fun png(state: SetState): ByteArray {
+    private fun texture(index: Int, image: Bitmap) {
+        try {
+            glActiveTexture(GL_TEXTURE1 + index)
+            glBindTexture(GL_TEXTURE_2D, maps[index])
+            GLUtils.texImage2D(GL_TEXTURE_2D, 0, image, 0)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, if (index == 0) GL_CLAMP_TO_EDGE else GL_REPEAT)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+            glGenerateMipmap(GL_TEXTURE_2D)
+        } finally {
+            image.recycle()
+            glActiveTexture(GL_TEXTURE0)
+        }
+    }
+
+    private suspend fun prepareMaps(style: Style) {
+        if (style == loadedStyle) return
+        // Await before touching GL. The shared worker can run another exposure during suspension.
+        val floor = studioFloorCache.floor(style).await()
+        val pano = runCatching { assets.open("sky/${style.folder}.jpg").use { BitmapFactory.decodeStream(it) } }
+            .getOrNull() ?: Bitmap.createBitmap(StudioTextures.sky(style), StudioTextures.SKY_WIDTH,
+                StudioTextures.SKY_HEIGHT, Bitmap.Config.ARGB_8888)
+        texture(0, pano)
+        texture(1, Bitmap.createBitmap(floor.color, StudioTextures.FLOOR_SIZE, StudioTextures.FLOOR_SIZE,
+            Bitmap.Config.ARGB_8888))
+        loadedStyle = style
+    }
+
+    suspend fun png(state: SetState): ByteArray {
+        prepareMaps(state.style)
         // The archived mesh and light settings are the final scene; growth is confined to ECS transforms.
         if (source !== state.props) rebuild(state.props)
         val c = state.camera
         val view = inverse(transform(c.position,V3(c.pitch,c.yaw,c.roll)))
         val vp = times(projection(verticalFov(state.focal),16f/9, CAMERA_NEAR, CAMERA_FAR),view)
         glViewport(0,0,WIDTH,HEIGHT)
-        glClearColor(.025f,.03f,.04f,1f)
-        glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+        glClear(GL_DEPTH_BUFFER_BIT)
+        val atmosphere = studioAtmosphere(state.style)
+        val horizon = atmosphere.horizon
+        glDisable(GL_DEPTH_TEST)
+        glUseProgram(sky.id)
+        glUniform1i(sky.loc("panorama"), 1)
+        glUniform3f(sky.loc("horizon"), horizon.x, horizon.y, horizon.z)
+        sky.mat("worldFromClip", inverse(vp))
+        glUniform3f(sky.loc("eye"), c.position.x, c.position.y, c.position.z)
+        glBindVertexArray(0)
+        glDrawArrays(GL_TRIANGLES, 0, 3)
+        glEnable(GL_DEPTH_TEST)
         glUseProgram(color.id)
+        glUniform1i(color.loc("stone"), 2)
+        glUniform3f(color.loc("horizon"), horizon.x, horizon.y, horizon.z)
+        glUniform2f(color.loc("fadeRange"), HAZE_START, HAZE_END)
+        val rgbFill = atmosphere.fill.rgb
+        glUniform3f(color.loc("fillColor"), rgbFill.x, rgbFill.y, rgbFill.z)
+        glUniform1f(color.loc("fillLux"), atmosphere.fill.lux)
+        val key = transform(V3(), fillAngles(state.style))
+        glUniform3f(color.loc("fillDirection"), key[8], key[9], key[10])
         color.mat("vp",vp)
         glActiveTexture(GL_TEXTURE0)
         glBindTexture(GL_TEXTURE_2D_ARRAY,shadowTexture)
@@ -130,12 +185,8 @@ internal class GuideRenderer(assets: AssetManager) {
                 color.mat("model",it.model)
                 glUniform1f(color.loc("shade"),it.shade)
                 glUniform1i(color.loc("studioSurface"),if(it.casts) 0 else 1)
-                val cTint = it.color
-                if (cTint != null) {
-                    glUniform3f(color.loc("tint"), 0.65f + 0.35f * cTint.x, 0.65f + 0.35f * cTint.y, 0.65f + 0.35f * cTint.z)
-                } else {
-                    glUniform3f(color.loc("tint"), 1f, 1f, 1f)
-                }
+                val tint = setSurfaceMaterial(it.shade, it.color, it.emissive).tint
+                glUniform3f(color.loc("tint"), tint.x, tint.y, tint.z)
                 glUniform1f(color.loc("emissive"), it.emissive)
                 it.mesh.draw()
             }
@@ -179,6 +230,29 @@ internal class GuideRenderer(assets: AssetManager) {
     }
 
     private companion object {
+        const val SKY_VERTEX = """#version 300 es
+out vec2 clip;
+void main(){
+    clip = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    gl_Position = vec4(clip, 0., 1.);
+}"""
+        const val SKY_FRAGMENT = """#version 300 es
+precision highp float;
+in vec2 clip;
+uniform mat4 worldFromClip;
+uniform vec3 eye, horizon;
+uniform sampler2D panorama;
+out vec4 result;
+void main(){
+    vec4 p = worldFromClip * vec4(clip.x, -clip.y, 0., 1.);
+    vec3 ray = normalize(p.xyz / p.w - eye);
+    float b = dot(eye,ray);
+    vec3 d = normalize(eye + ray * (sqrt(max(0.,b*b+57.*57.-dot(eye,eye)))-b));
+    vec2 uv = vec2(atan(d.x,-d.z)/6.2831853, acos(clamp(d.y,-1.,1.))/3.14159265);
+    vec3 sky = texture(panorama, uv).rgb;
+    float veil = 1. - smoothstep(-.06, .22, ray.y);
+    result = vec4(mix(sky,horizon,veil),1.);
+}"""
         const val DEPTH_VERTEX = """#version 300 es
 layout(location=0) in vec3 position;
 uniform mat4 vpModel;
@@ -202,7 +276,10 @@ void main(){
 precision highp float;
 precision highp sampler2DArrayShadow;
 in vec3 point,norm;
-uniform float shade,emissive;
+uniform float shade,emissive,fillLux;
+uniform vec3 fillDirection, fillColor, horizon;
+uniform vec2 fadeRange;
+uniform sampler2D stone;
 uniform vec3 tint;
 uniform int count,first,studioSurface;
 uniform vec3 lightPos[4],axis[4];
@@ -213,9 +290,15 @@ uniform sampler2DArrayShadow shadowMap;
 out vec4 result;
 void main(){
     vec3 n = normalize(norm);
-    float fill=max(dot(n,normalize(vec3(-.31,.74,.60))),0.);
-    vec3 base=studioSurface==1 ? vec3(shade*shade*(.14+.22*fill)) :
-        shade*(.014+sqrt(fill)*vec3(.52,.54,.57))*tint;
+    float fill=max(dot(n,fillDirection),0.);
+    vec3 ambient = mix(vec3(1.),fillColor,.42) * (.55 + .16*fillLux/750. + .28*sqrt(fill));
+    vec3 base = tint * ambient;
+    float haze = 0.;
+    if(studioSurface==1) {
+        vec2 uv = point.xz * .25 + vec2(1.75,1.6875);
+        base = texture(stone,vec2(uv.x,-uv.y)).rgb * ambient;
+        haze = smoothstep(fadeRange.x,fadeRange.y,length(point.xz)/60.) * .98;
+    }
     vec3 direct=vec3(0.);
     for(int i=0;i<count;i++){
         vec3 delta=lightPos[i]-point;
@@ -231,7 +314,9 @@ void main(){
         direct += pow(gel[i].rgb,vec3(2.2))*gel[i].a*pow(cone,4.)*visibility*max(dot(n,dir),0.)/max(.1,dist*dist);
     }
     vec3 glow = (first==0 ? emissive * mix(vec3(0.88), tint, 0.5) * 0.85 : vec3(0.));
-    result=vec4((first==0 ? base : vec3(0.)) + shade*.92*sqrt(direct)*tint + glow,1.);
+    vec3 diffuse = (studioSurface==1 ? .18 : .38) * sqrt(direct)*tint;
+    vec3 lit = (first==0 ? mix(base+glow,horizon,haze) : vec3(0.)) + diffuse*(1.-haze);
+    result=vec4(lit,1.);
 }"""
     }
 }
