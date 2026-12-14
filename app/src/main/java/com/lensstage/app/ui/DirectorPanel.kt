@@ -829,7 +829,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
         onboarding = studioReady && !studioOnboardingShown
         if (onboarding) studioOnboardingShown = true
     }
-    val hint = if (onboarding && !revealVisible && !more && blockingStart == null && !controls.recording)
+    val hint = if (!walkPad && onboarding && !revealVisible && !more && blockingStart == null && !controls.recording)
         controls.framingMode.framingHint() else null
     LaunchedEffect(hint) {
         if (hint != null) {
@@ -916,7 +916,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     }
 
     Column(
-        Modifier.width(if (more) 920.dp else if (walkPad) 680.dp else 590.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
+        Modifier.width(if (more) 920.dp else if (walkPad) 760.dp else 590.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -951,6 +951,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
             verticalAlignment = Alignment.CenterVertically) {
             Control("造景", enabled = studioReady, fontSize = 17.sp, onClick = { onReturn(false) })
             Control("走位", chosen = walkPad, enabled = studioReady, fontSize = 17.sp, tier = ControlTier.GHOST) {
+                more = false
                 walkPad = !walkPad
             }
             Control(if (blockingStart == null) "拍" else "拍结束画面", enabled = readyToCapture,
@@ -962,6 +963,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
             Control(if (more) "高级 ▴" else "高级 ▾", chosen = more, enabled = studioReady,
                 fontSize = 17.sp, tier = ControlTier.GHOST) {
                 store.commitStudioFraming()
+                walkPad = false
                 more = !more
             }
         }
@@ -1087,87 +1089,35 @@ private fun StudioDrawer(
 
 @Composable
 private fun StudioWalkPad(enabled: Boolean) {
-    Row(
-        Modifier.fillMaxWidth().glassCard(12.dp).padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        HoldMoveControl("←左", enabled, right = -1f)
-        HoldMoveControl("↑前", enabled, forward = 1f)
-        HoldMoveControl("↓后", enabled, forward = -1f)
-        HoldMoveControl("→右", enabled, right = 1f)
-        HoldMoveControl("⤒升", enabled, up = 1f)
-        HoldMoveControl("⤓降", enabled, up = -1f)
-        HoldMoveControl("↺左转", enabled, turn = 1f)
-        HoldMoveControl("↻右转", enabled, turn = -1f)
+    // A discrete click survives gaze leaving the target. No repeat timer or held input.
+    var stride by rememberSaveable { mutableStateOf(WalkStride.NORMAL) }
+    var last by remember { mutableStateOf<WalkButton?>(null) }
+    LaunchedEffect(last) {
+        delay(450)
+        last = null
     }
-}
-
-@Composable
-private fun HoldMoveControl(
-    label: String,
-    enabled: Boolean,
-    right: Float = 0f,
-    up: Float = 0f,
-    forward: Float = 0f,
-    turn: Float = 0f,
-) {
-    val latestEnabled by rememberUpdatedState(enabled)
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHandControllerHaptic.current
-    fun step() {
-        LensStageStore.walkStudio(right * .25f, up * .20f, forward * .25f, turn * 15f, 0f)
-        LensStageStore.commitStudioWalk()
-    }
-    Box(
-        Modifier.height(40.dp).clip(RoundedCornerShape(10.dp))
-            .alpha(if (enabled) 1f else .42f).background(Tile)
-            .border(1.dp, GlassTileBorder, RoundedCornerShape(10.dp))
-            .spatialHoverEffect(SpatialHoverStyle.Highlight, enabled = enabled)
-            .semantics {
-                if (latestEnabled) onClick(label = label) {
-                    step()
-                    true
-                }
-            }
-            .pointerInput(enabled, right, up, forward, turn) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (!latestEnabled) return@awaitEachGesture
-                    down.consume()
-                    runCatching { haptic.feedback(HapticPress, HandController.Right) }
-                    var repeating = false
-                    val job = scope.launch {
-                        delay(230L)
-                        if (!latestEnabled) return@launch
-                        repeating = true
-                        step()
-                        var prev = withFrameNanos { it }
-                        while (isActive && latestEnabled) {
-                            val now = withFrameNanos { it }
-                            val dt = ((now - prev) * 1e-9f).coerceIn(0f, .05f)
-                            prev = now
-                            if (dt > 0f) {
-                                LensStageStore.walkStudio(
-                                    right * 1.5f * dt, up * 1.3f * dt, forward * 1.5f * dt, turn * 75f * dt, 0f
-                                )
-                            }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (line in WalkButton.entries.chunked(3)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                for (button in line) {
+                    val step = button.step(stride)
+                    Control(
+                        if (step == null) "步幅 · ${stride.label}" else button.title,
+                        enabled = enabled, chosen = last == button, fontSize = 22.sp,
+                        minHeight = 84.dp, modifier = Modifier.weight(1f),
+                        accentText = if (step == null) Mint else null,
+                    ) {
+                        if (step == null) {
+                            stride = stride.next()
+                        } else {
+                            LensStageStore.walkStudio(step.right, step.up, step.forward, step.turn, 0f)
+                            LensStageStore.commitStudioWalk()
+                            last = button
                         }
                     }
-                    try {
-                        val released = waitForUpOrCancellation()
-                        released?.consume()
-                        if (released != null && !repeating && latestEnabled) step()
-                    } finally {
-                        job.cancel()
-                        if (repeating) LensStageStore.commitStudioWalk()
-                    }
                 }
             }
-            .padding(horizontal = 9.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = Paper, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
     }
 }
 

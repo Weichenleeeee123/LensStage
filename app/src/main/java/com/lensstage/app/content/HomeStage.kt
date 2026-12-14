@@ -77,8 +77,8 @@ import kotlin.math.ln
 private val SpatialDragValue.untrackedPointer: Boolean
     get() = interactionKind == InteractionKind.Pointer && inputDevicePose == InputDevicePose.identity()
 
-private const val STUDIO_BAR_HEIGHT = -.45f
-private const val STUDIO_BAR_DEPTH = -1.40f
+private const val STUDIO_BAR_HEIGHT = -.35f
+private const val STUDIO_BAR_DEPTH = -1.18f
 
 @Composable
 fun HomeStage(studio: Boolean) {
