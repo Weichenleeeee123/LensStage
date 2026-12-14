@@ -15,6 +15,7 @@ import com.lensstage.app.DESK_ID
 import com.lensstage.app.TABLE_ID
 import com.lensstage.app.audio.SoundCue
 import com.lensstage.app.audio.StudioAudio
+import com.lensstage.app.domain.controlsInSight
 import com.lensstage.app.domain.FloorDragAnchor
 import com.lensstage.app.domain.FramingMode
 import com.lensstage.app.domain.GestureDeltaFilter
@@ -120,7 +121,7 @@ fun HomeStage(studio: Boolean) {
         studioHud = visible
         val snapshot = store.state.value
         barEntity?.enabled = visible
-        osdEntity?.enabled = visible && snapshot.viewfinderVisible
+        osdEntity?.enabled = visible && snapshot.monitorVisible && snapshot.recording
         storyboardEntity?.enabled = visible && snapshot.board.isNotEmpty()
         renderer?.showHud(visible, snapshot)
     }
@@ -160,6 +161,12 @@ fun HomeStage(studio: Boolean) {
             scene.faceStudioBeams(head)
             val headMount = head?.let(scene::deviceInStudio)
             val body = hud.advance(headMount, elapsed)
+            scene.placeOutline(head)
+            barEntity?.let { bar ->
+                val visible = studioHud && controlsInSight(!previous.viewfinderVisible && !previous.recording,
+                    headMount?.pitch, bar.selfEnabled)
+                if (bar.selfEnabled != visible) bar.enabled = visible
+            }
             val optics = if (previous.framingMode == FramingMode.FOLLOW) head?.let(scene::cameraInSet) else null
             val opticalCamera = store.applyTrackedFraming(optics)
             scene.frameStudioCamera(opticalCamera)
@@ -635,7 +642,7 @@ fun HomeStage(studio: Boolean) {
             }
         }
         AttachmentPanel("osd") {
-            if (studio && state.viewfinderVisible && state.recording) com.lensstage.app.ui.ViewfinderOsd()
+            if (studio && state.monitorVisible && state.recording) com.lensstage.app.ui.ViewfinderOsd()
         }
         if (studio) {
             AttachmentPanel("storyboard") {
@@ -680,7 +687,7 @@ fun HomeStage(studio: Boolean) {
     }, update = { _, _ ->
         renderer?.sync(displayed)
         renderer?.showHud(studioHud && !showReveal, displayed)
-        osdEntity?.enabled = studioHud && !showReveal && state.viewfinderVisible && state.recording
+        osdEntity?.enabled = studioHud && !showReveal && state.monitorVisible && state.recording
         storyboardEntity?.enabled = showReveal
     })
 

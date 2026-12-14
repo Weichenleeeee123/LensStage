@@ -694,7 +694,7 @@ internal fun ViewfinderOsd() {
 
 private data class StudioControls(
     val focal: Int, val scope: Boolean, val recording: Boolean,
-    val finder: Boolean, val style: Style, val shot: Shot?,
+    val finder: FinderMode, val style: Style, val shot: Shot?,
     val framingMode: FramingMode,
     val canUndo: Boolean, val developerCodeMode: Boolean, val autoRenderStill: Boolean, val shotCount: Int,
 )
@@ -785,7 +785,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     val controls by remember {
         derivedStateOf {
             val s = snapshot.value
-            StudioControls(s.focal, s.aspectScope, s.recording, s.viewfinderVisible, s.style, s.shot,
+            StudioControls(s.focal, s.aspectScope, s.recording, s.displayedFinder, s.style, s.shot,
                 s.framingMode, s.canUndo, s.developerCodeMode, s.autoRenderStill, s.board.size)
         }
     }
@@ -968,6 +968,18 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
             }
         }
         if (more) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                for (mode in FinderMode.entries) {
+                    Control(mode.label, chosen = controls.finder == mode, minHeight = 54.dp) {
+                        if (mode == FinderMode.IMMERSIVE && controls.framingMode == FramingMode.LOCKED)
+                            store.followBody()
+                        store.changeFinder(mode)
+                        more = false
+                    }
+                }
+                Text("纯净模式下低头唤回工具栏", color = GlassMuted, fontSize = 16.sp)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.glassCard(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1070,8 +1082,6 @@ private fun StudioDrawer(
             }
             Control("风格：${controls.style.label} ↻", enabled = editable, fontSize = 16.sp, horizontalPadding = 6.dp,
                 tier = ControlTier.GHOST) { store.style(Style.entries[(controls.style.ordinal + 1) % Style.entries.size]) }
-            Control("监视器", chosen = controls.finder, fontSize = 16.sp, horizontalPadding = 5.dp,
-                tier = ControlTier.GHOST) { store.toggleViewfinder() }
             Control("键鼠", chosen = padVisible || controls.developerCodeMode, fontSize = 16.sp, horizontalPadding = 5.dp,
                 tier = ControlTier.GHOST, enabled = !controls.developerCodeMode) {
                 store.commitStudioFraming()

@@ -1,6 +1,8 @@
 package com.lensstage.app.render
 
 import android.util.Log
+import com.lensstage.app.domain.finderBounds
+import com.lensstage.app.platform.TrackedDevice
 import com.lensstage.app.domain.Camera
 import com.lensstage.app.domain.CAMERA_FAR
 import com.lensstage.app.domain.CAMERA_NEAR
@@ -76,6 +78,10 @@ internal class Viewfinder(
     private lateinit var cameraYaw: Entity
     private lateinit var observer: Entity
     private var screenGroup: Entity? = null
+    private var outlineRig: Entity? = null
+    private val ticks = mutableListOf<Entity>()
+    private var outlineSpec: Pair<Int, Boolean>? = null
+    private var outlineWanted = false
     private var scopeGroup: Entity? = null
     private var flashPlane: Entity? = null
     private var flashMat: UnlitMaterial? = null
@@ -164,6 +170,23 @@ internal class Viewfinder(
             e.components.set(ModelComponent(unit, mat))
         }
 
+        if (!tabletop) {
+            val rig = child(root, "Optical framing marks", Vector3(0f))
+            rig.enabled = false
+            outlineRig = rig
+            val ink = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+                setDepthTest(false)
+                setDepthWrite(false)
+                setApplyToneMapping(false)
+                setBaseColor(Color4(.78f, .99f, .89f, .88f))
+            }
+            repeat(8) {
+                ticks += child(rig, "Frame corner $it", Vector3(0f)).apply {
+                    components.set(ModelComponent(unit, ink))
+                }
+            }
+        }
+
         // Matte dark-metal outer cinema monitor housing & bezel
         val bezelT = 0.022f
         bar(screen, "Monitor chassis", 0f, 0f, -0.004f, SCREEN_W + bezelT * 2f, SCREEN_H + bezelT * 2f, 0.006f, bezelMat)
@@ -221,6 +244,42 @@ internal class Viewfinder(
         flashMat = flash
         flashPlane = fPlane
         lens(24)
+    }
+
+    fun outline(visible: Boolean, mm: Int, scope: Boolean) {
+        val rig = outlineRig ?: return
+        outlineWanted = visible
+        if (!visible) {
+            if (rig.selfEnabled) rig.enabled = false
+            return
+        }
+        if (outlineSpec == (mm to scope)) return
+        outlineSpec = mm to scope
+        val bounds = finderBounds(mm, scope, 1.5f)
+        val length = bounds.halfWidth * .11f
+        for ((index, tick) in ticks.withIndex()) {
+            val sx = if (index and 2 == 0) -1 else 1
+            val sy = if (index and 4 == 0) -1 else 1
+            val w = if (index % 2 == 0) length else .0032f
+            val h = if (index % 2 == 0) .0032f else length
+            tick.components.get<TransformComponent>()!!.apply {
+                setPosition(Vector3(sx * (bounds.halfWidth - w/2), sy * (bounds.halfHeight - h/2), -bounds.depth))
+                setScaleVector(Vector3(w, h, .001f))
+            }
+        }
+    }
+
+    fun trackOutline(head: TrackedDevice?) {
+        val rig = outlineRig ?: return
+        if (!outlineWanted || head == null) {
+            if (rig.selfEnabled) rig.enabled = false
+            return
+        }
+        rig.components.get<TransformComponent>()!!.apply {
+            setPosition(head.position)
+            setQuaternion(head.rotation)
+        }
+        if (!rig.selfEnabled) rig.enabled = true
     }
 
     fun setVisible(visible: Boolean) {

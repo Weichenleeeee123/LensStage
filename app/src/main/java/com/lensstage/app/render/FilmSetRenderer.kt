@@ -211,6 +211,10 @@ internal class FilmSetRenderer(
         finder?.captureIfNeeded(android.os.SystemClock.elapsedRealtimeNanos())
     }
 
+    fun placeOutline(head: TrackedDevice?) {
+        finder?.trackOutline(head)
+    }
+
     fun setFlash(alpha: Float) {
         finder?.setFlash(alpha)
     }
@@ -273,7 +277,8 @@ internal class FilmSetRenderer(
     fun showHud(visible: Boolean, state: SetState) {
         if (!studio) return
         hudVisible = visible
-        finder?.setVisible(visible && state.viewfinderVisible)
+        finder?.setVisible(visible && state.monitorVisible)
+        finder?.outline(visible && state.displayedFinder == FinderMode.IMMERSIVE, state.focal, state.aspectScope)
     }
 
     fun showTravelFrame(state: SetState, progress: Float) {
@@ -986,7 +991,7 @@ internal class FilmSetRenderer(
         val old = previous
         if (old != null && old.props === state.props && old.camera == state.camera && old.stageOrigin == state.stageOrigin &&
             old.focal == state.focal && old.aspectScope == state.aspectScope &&
-            old.viewfinderVisible == state.viewfinderVisible && old.style == state.style &&
+            old.displayedFinder == state.displayedFinder && old.style == state.style &&
             old.mrPipVisible == state.mrPipVisible && old.space == state.space &&
             old.tableView == state.tableView && old.recenterSeq == state.recenterSeq &&
             (studio || old.board === state.board && old.anchorShotId == state.anchorShotId &&
@@ -1113,7 +1118,7 @@ internal class FilmSetRenderer(
     }
 
     private fun syncFinder(state: SetState) {
-        val visible = if (studio) hudVisible && state.viewfinderVisible else state.captureMrPip
+        val visible = if (studio) hudVisible && state.monitorVisible else state.captureMrPip
         if (!studio && visible && finder == null) {
             val monitor = Entity().also { root.addChild(it) }
             finder = Viewfinder(monitor, stageSet, tabletop = true).also { it.initialize() }

@@ -48,7 +48,7 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val board: List<Still> = emptyList(),
                     val recording: Boolean = false, val recordingElapsedMs: Long = 0L,
                     val recordingCount: Int = 0, val flashSeq: Long = 0L,
-                    val viewfinderVisible: Boolean = true, val aspectScope: Boolean = false,
+                    val finderMode: FinderMode = FinderMode.IMMERSIVE, val aspectScope: Boolean = false,
                     val onlineReady: Boolean = false, val fullSet: Boolean = true,
                     val buildGeneration: Int = 0, val construction: BuildPlayback? = null,
                     val buildSoundEnabled: Boolean = true, val adjustment: SceneAdjustment? = null,
@@ -88,6 +88,9 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
         else -> tablePick
     }
     val hasScene: Boolean get() = props.any { it.lamp == null }
+    val displayedFinder get() = finderMode.effective(framingMode)
+    val viewfinderVisible get() = displayedFinder != FinderMode.CLEAN
+    val monitorVisible get() = displayedFinder == FinderMode.MONITOR
     internal val captureMrPip: Boolean get() = mrPipVisible && hasScene && space == Space.TABLE
     private val actionAxisReference by lazy {
         val reference = anchorShotId?.let(::findShot) ?: board.firstOrNull()
@@ -823,7 +826,7 @@ object LensStageStore {
             it.copy(tableView = TableView.STANDARD, recenterSeq = it.recenterSeq + 1)
         } else it
     }
-    fun swapMonitor() = mutable.update { it.copy(monitorRight = !it.monitorRight, viewfinderVisible = true) }
+    fun swapMonitor() = mutable.update { it.copy(monitorRight = !it.monitorRight, finderMode = FinderMode.MONITOR) }
     fun toggleFineDrag() = mutable.update { it.copy(fineDrag = !it.fineDrag) }
 
     fun select(id: Int) = draftChange { s ->
@@ -1012,7 +1015,7 @@ object LensStageStore {
                 focal = shot.focal, aspectScope = shot.aspectScope, shot = null, framingMode = FramingMode.LOCKED,
                 recalledShotId = shot.id,
                 mrPipVisible = original.mrPipVisible || original.space == Space.TABLE && original.hasScene,
-                viewfinderVisible = original.viewfinderVisible || original.space == Space.STUDIO)
+                finderMode = if (original.space == Space.STUDIO && !original.viewfinderVisible) FinderMode.MONITOR else original.finderMode)
         }
     }
 
@@ -1062,7 +1065,8 @@ object LensStageStore {
     fun setRecording(active: Boolean, elapsedMs: Long = 0L, count: Int = 0) = mutable.update {
         it.copy(recording = active, recordingElapsedMs = elapsedMs, recordingCount = count)
     }
-    fun toggleViewfinder() = draftChange { it.copy(viewfinderVisible = !it.viewfinderVisible) }
+    fun toggleViewfinder() = setViewfinderVisible(!state.value.viewfinderVisible)
+    fun changeFinder(mode: FinderMode) = mutable.update { it.copy(finderMode = mode) }
     fun toggleMrPip() = mutable.update {
         if (it.hasScene && it.space == Space.TABLE) it.copy(mrPipVisible = !it.mrPipVisible) else it
     }
@@ -1071,7 +1075,7 @@ object LensStageStore {
     }
     internal fun hideMrPip() = mutable.update { it.copy(mrPipVisible = false) }
     fun toggleAxisGuide() = mutable.update { it.copy(axisGuideVisible = !it.axisGuideVisible) }
-    fun setViewfinderVisible(visible: Boolean) = mutable.update { it.copy(viewfinderVisible = visible) }
+    fun setViewfinderVisible(visible: Boolean) = changeFinder(if (visible) FinderMode.MONITOR else FinderMode.CLEAN)
     fun toggleAspectScope() = draftChange { it.copy(aspectScope = !it.aspectScope) }
     fun setAspectScope(scope: Boolean) = draftChange { it.copy(aspectScope = scope) }
     fun deleteSelected() = sceneChange { s ->
