@@ -34,7 +34,6 @@ import com.lensstage.app.domain.mrTableCameraPosition
 import com.lensstage.app.ui.HapticStep
 import com.lensstage.app.render.FilmSetRenderer
 import com.lensstage.app.render.MONITOR_OFFSET_X
-import com.lensstage.app.render.MONITOR_TOE_IN_YAW
 import com.lensstage.app.render.studioFloorCache
 import com.lensstage.app.platform.StudioKeys
 import com.lensstage.app.platform.FramingTracking
@@ -174,9 +173,13 @@ fun HomeStage(studio: Boolean) {
             if (!walking) store.commitStudioWalk()
             store.updateStudioAxisWarning()
             val side = if (previous.monitorRight) -1f else 1f
-            val mount = body.bodyOffset(side * MONITOR_OFFSET_X, -.04f, -1.62f, side * MONITOR_TOE_IN_YAW)
-            scene.placeMonitor(mount)
-            placeAttachment(osdEntity, body.bodyOffset(side * MONITOR_OFFSET_X, .21f, -1.61f, side * MONITOR_TOE_IN_YAW))
+            if (previous.monitorVisible) {
+                val x = side * (MONITOR_OFFSET_X - previous.monitorAcross * .10f)
+                val y = -.04f + previous.monitorLift * .10f
+                val toe = -Math.toDegrees(kotlin.math.atan2(x, 1.62f).toDouble()).toFloat()
+                scene.placeMonitor(body.bodyOffset(x, y, -1.62f, toe))
+                placeAttachment(osdEntity, body.bodyOffset(x, y + .25f, -1.61f, toe))
+            }
             placeAttachment(barEntity, body.bodyOffset(0f, STUDIO_BAR_HEIGHT, STUDIO_BAR_DEPTH))
             placeAttachment(storyboardEntity, body.bodyOffset(0f, -.02f, -1.19f))
             scene.captureFinder()

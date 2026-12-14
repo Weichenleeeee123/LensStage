@@ -47,7 +47,12 @@ internal class GuideRenderer(private val assets: AssetManager) {
         val cfg = arrayOfNulls<EGLConfig>(1)
         val attrs = intArrayOf(EGL_RENDERABLE_TYPE,0x40,EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,
             EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,24,EGL_NONE)
-        check(eglChooseConfig(display,attrs,0,cfg,0,1,v,0) && v[0]>0)
+        // Ask for hardware edge coverage on the shutter only. Some devices expose only
+        // single-sample pbuffers, which must still be usable.
+        val multisample = attrs.copyOf(attrs.size - 1) +
+            intArrayOf(EGL_SAMPLE_BUFFERS, 1, EGL_SAMPLES, 4, EGL_NONE)
+        fun choose(options: IntArray) = eglChooseConfig(display, options, 0, cfg, 0, 1, v, 0) && v[0] > 0
+        check(choose(multisample) || choose(attrs))
         val context = eglCreateContext(display,cfg[0],EGL_NO_CONTEXT,intArrayOf(EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE),0)
         val pbuffer = eglCreatePbufferSurface(display,cfg[0],intArrayOf(EGL_WIDTH,WIDTH,EGL_HEIGHT,HEIGHT,EGL_NONE),0)
         check(eglMakeCurrent(display,pbuffer,pbuffer,context))

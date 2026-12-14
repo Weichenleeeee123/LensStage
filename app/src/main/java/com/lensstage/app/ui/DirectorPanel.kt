@@ -985,7 +985,15 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean,
                         more = false
                     }
                 }
-                Text("纯净模式下低头唤回工具栏", color = GlassMuted, fontSize = 16.sp)
+                if (controls.finder == FinderMode.MONITOR) {
+                    val x = snapshot.value.monitorAcross
+                    val y = snapshot.value.monitorLift
+                    Control("向内", enabled = x > -2) { store.positionMonitor(x - 1, y) }
+                    Control("向外", enabled = x < 4) { store.positionMonitor(x + 1, y) }
+                    Control("上移", enabled = y < 3) { store.positionMonitor(x, y + 1) }
+                    Control("下移", enabled = y > -3) { store.positionMonitor(x, y - 1) }
+                    Control("复位") { store.positionMonitor(0, 0) }
+                } else Text("纯净模式下低头唤回工具栏", color = GlassMuted, fontSize = 16.sp)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically) {

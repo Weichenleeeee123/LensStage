@@ -81,6 +81,8 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     internal val tableView: TableView = TableView.STANDARD,
                     internal val recenterSeq: Long = 0,
                     internal val monitorRight: Boolean = false,
+                    internal val monitorAcross: Int = 0,
+                    internal val monitorLift: Int = 0,
                     internal val fineDrag: Boolean = false,
                     internal val stageOrigin: StageOrigin? = null) {
     internal val activePick get() = when {
@@ -831,6 +833,10 @@ object LensStageStore {
         if (it.space == Space.TABLE && tablePreview.value == null) {
             it.copy(tableView = TableView.STANDARD, tableAlignment = null, recenterSeq = it.recenterSeq + 1)
         } else it
+    }
+    fun positionMonitor(across: Int, lift: Int) = mutable.update {
+        it.copy(monitorAcross = across.coerceIn(-2, 4), monitorLift = lift.coerceIn(-3, 3),
+            finderMode = FinderMode.MONITOR)
     }
     fun swapMonitor() = mutable.update { it.copy(monitorRight = !it.monitorRight, finderMode = FinderMode.MONITOR) }
     fun toggleFineDrag() = mutable.update { it.copy(fineDrag = !it.fineDrag) }
