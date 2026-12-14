@@ -13,7 +13,7 @@ enum class Style(val folder: String,val label: String,val direction: String,val 
         "雨夜巷口，侦探穿过拱门，街灯下有人跪地等候。"),
     NEON("neon","暖霓虹","1990s Hong Kong film, green knit shirt and scarlet dress, slatted diner windows, warm neon.",
         "霓虹餐厅，一人回眸，另一人隔着百叶窗坐在长桌旁。"),
-    SUN("sun","暖阳手绘","Hand-painted pastoral cel animation. Auburn courier, blue scarf, orange satchel, honey sunlight.",
+    SUN("sun","落日暖阳","Golden-hour location photography. Auburn courier, blue scarf, orange satchel, honey sunlight.",
         "暖阳下，信使跑向山城拱门，旅人在阶梯旁伸手迎接。");
     fun asset(frame: String) = "styles/"+folder+"/"+frame+".jpg"
 }
@@ -43,7 +43,8 @@ fun filmPrompt(
     aspectScope: Boolean = false,
     customStylePrompt: String = "",
     shotActionPrompt: String = "",
-    hasContinuityAnchor: Boolean = false
+    hasContinuityAnchor: Boolean = false,
+    liveAction: Boolean = customStylePrompt.isBlank()
 ): String {
     val yaw = radians(camera.yaw)
     val tanHalfH = cameraFrustum(mm, depth = 1f).halfWidth
@@ -88,7 +89,7 @@ fun filmPrompt(
         mm, camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.pitch)
     return listOf(framingPrefix,
         "Image 1 is a blocking model. Use its geometry as a layout guide only. Rebuild the visible location at full scale.",
-        if (customStylePrompt.isBlank()) "Create a photorealistic live-action feature film frame with believable materials, surface wear, atmospheric depth and real adult performers with natural skin, hair and fabric. Replace all jointed mannequins and plaster surfaces. Never return a tinted render, figurines or a miniature." else
+        if (liveAction) "Create a photorealistic live-action feature film frame with believable materials, surface wear, atmospheric depth and real adult performers with natural skin, hair and fabric. Replace all jointed mannequins and plaster surfaces. Take only identity and wardrobe cues from image 2, even when the reference is illustrated. Never return a tinted render, figurines or a miniature." else
             "Realize performers and finished environments in the requested art direction, replacing the proxy geometry.",
         "Preserve visible actor count, screen positions, pose, silhouette, perspective and key light directions. Keep off-camera subjects out.",
         "Follow image 1 precisely for framing, blocking, occlusion and cast shadows. Image 2 fixes cast identity and wardrobe.",

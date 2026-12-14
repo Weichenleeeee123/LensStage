@@ -14,6 +14,23 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class GuideAtmosphereTest {
+    @Test fun presetShotsKeepVisibleEnvironment() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for (style in Style.entries) {
+            val plan = com.lensstage.app.ai.OfflineFilmSets.build(style)
+            val camera = requireNotNull(plan.camera)
+            val state = SetState(props = plan.props, style = style, camera = camera.camera, focal = camera.focal)
+            val guide = Shutter.shoot(context, state, SystemClock.elapsedRealtimeNanos())
+            android.util.Log.i("LensStagePreset", "${style.folder}=${guide.file.name}")
+            val image = requireNotNull(BitmapFactory.decodeFile(guide.file.path))
+            val colors = IntArray(image.width * image.height)
+            image.getPixels(colors, 0, image.width, 0, 0, image.width, image.height)
+            image.recycle()
+            val nearBlack = colors.count { (it and 255) < 14 && (it shr 8 and 255) < 14 && (it shr 16 and 255) < 14 }
+            assertTrue("Missing sky or ground in $style", nearBlack < colors.size / 8)
+        }
+    }
+
     @Test fun changingStyleRestoresSkyAndFloorAndInvisibleFixturesLeaveNoSilhouette() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         suspend fun pixels(state: SetState): IntArray {

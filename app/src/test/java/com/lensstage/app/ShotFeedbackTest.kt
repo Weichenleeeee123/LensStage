@@ -1,6 +1,8 @@
 package com.lensstage.app
 
 import com.lensstage.app.ui.shotStatus
+import com.lensstage.app.state.SetState
+import com.lensstage.app.state.exposurePrompt
 import com.lensstage.app.domain.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -16,6 +18,12 @@ class ShotFeedbackTest {
         val prompt = filmPrompt(emptyList(), Camera(), 35, Style.SUN, "")
         assertTrue(prompt.contains("photorealistic live-action"))
         assertTrue(prompt.contains("blocking model"))
+        assertFalse(prompt.contains("cel animation"))
+        for (style in Style.entries) {
+            val cast = SetState(builtInCastStyle = style).exposurePrompt(null)
+            assertTrue(cast.contains("photorealistic live-action"))
+            assertTrue(cast.contains(style.direction))
+        }
         assertFalse(filmPrompt(emptyList(), Camera(), 35, Style.SUN, "", customStylePrompt = "watercolor").contains("photorealistic live-action"))
     }
 }

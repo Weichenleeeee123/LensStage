@@ -542,4 +542,5 @@ internal fun SetState.exposurePrompt(continuity: String?, actionPrompt: String =
     },
     shotActionPrompt = actionPrompt,
     hasContinuityAnchor = continuity != null,
+    liveAction = customStylePrompt.isBlank(),
 )
