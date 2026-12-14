@@ -38,7 +38,7 @@ internal object OfflineFilmSets {
             Style.SUN -> Scene(
                 listOf(mesh("山城叠石台阶与护栏", HILL), mesh("拱门咖啡馆", CAFE, V3(2.9f, 0f, -2.3f))),
                 listOf(
-                    stock(0, Asset.REACH, V3(-.20f, .72f, 1.69f), 165f),
+                    stock(0, Asset.REACH, V3(-.20f, .72f, 1.695f), 174f),
                     stock(0, Asset.STANDOFF, V3(-.42f, 1.68f, -.96f), -25f),
                     stock(0, Asset.SEATED, V3(3.85f, 0f, 1.15f), -90f),
                     stock(0, Asset.TABLE, V3(3.05f, 0f, 1.15f), 90f)

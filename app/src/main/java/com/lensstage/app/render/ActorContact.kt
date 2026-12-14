@@ -91,3 +91,49 @@ internal fun footContact(
     if (foot.y - height > .012f * actor.scale || radius < .075f) return null
     return FootContact((height - foot.y + .005f) / actor.scale, radius)
 }
+
+/** Find a shared tread for all planted soles, never moving the mark more than 20 cm.
+ * Horizontal faces are derived from mesh triangles, including user-authored stairs. */
+internal fun settleActor(actor: Prop, props: List<Prop>, supports: Map<Int, List<ContactSurface>>): Prop {
+    val soles = actorSoles[actor.actorAsset] ?: return actor
+    if (actor.rotation.x != 0f || actor.rotation.z != 0f || actor.scale <= 0f) return actor
+    var best = actor
+    var cost = Float.POSITIVE_INFINITY
+    for (support in props) {
+        val faces = supports[support.id] ?: continue
+        if (support.rotation.x != 0f || support.rotation.z != 0f || support.scale <= 0f) continue
+        val local = soles.map {
+            (actor.position + it.yaw(actor.rotation.y) * actor.scale + support.position * -1f)
+                .yaw(-support.rotation.y) * (1f / support.scale)
+        }
+        val margin = .08f * actor.scale / support.scale
+        for (face in faces) {
+            val y = support.position.y + face.origin.y * support.scale
+            val dy = y - actor.position.y
+            if (y < 0f || abs(dy) > .30f) continue
+            fun correction(axis: V3): V3? {
+                val length = axis.length
+                val unit = axis * (1f / length)
+                var lo = Float.NEGATIVE_INFINITY
+                var hi = Float.POSITIVE_INFINITY
+                for (foot in local) {
+                    val d = (foot.x - face.origin.x) * unit.x + (foot.z - face.origin.z) * unit.z
+                    lo = maxOf(lo, margin - d)
+                    hi = minOf(hi, length - margin - d)
+                }
+                return if (lo > hi) null else unit * 0f.coerceIn(lo, hi)
+            }
+            val du = correction(face.u) ?: continue
+            val dv = correction(face.v) ?: continue
+            val delta = ((du + dv) * support.scale).yaw(support.rotation.y)
+            val score = delta.length + abs(dy) * .12f
+            if (delta.length > .20f || score >= cost) continue
+            val candidate = actor.copy(position = (actor.position + delta).copy(y = y))
+            if (!insideStageDeck(candidate)) continue
+            if (score == 0f) return actor
+            best = candidate
+            cost = score
+        }
+    }
+    return best
+}

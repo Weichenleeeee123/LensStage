@@ -475,6 +475,7 @@ fun HomeStage(studio: Boolean) {
                 }
                 target.id?.let { id ->
                     if (inputMode != null) {
+                        if (!fine && lastPosition != start) renderer?.settleActorAfterDrag(id, gesture)
                         finishGesture()
                         val snapshot = store.state.value
                         val position = snapshot.props.firstOrNull { it.id == id }?.position

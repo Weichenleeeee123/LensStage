@@ -40,4 +40,27 @@ class ActorContactTest {
         assertNull(contact(onSecond, stairs, V3(z = .49f)))
         assertNull(contact(onSecond, stairs, V3(z = .7f)))
     }
+
+    @Test fun bothPerformersHaveTwoSupportedFeetOnSunStairs() {
+        val props = com.lensstage.app.ai.OfflineFilmSets.build(Style.SUN).props
+        val stairs = props.first()
+        val cast = props.filter { it.actorAsset in listOf(Asset.REACH, Asset.STANDOFF) }
+        assertEquals(2, cast.size)
+        for (performer in cast) for (foot in actorSoles.getValue(performer.actorAsset!!)) {
+            val mark = contact(performer, stairs, foot)
+            assertNotNull("$performer at $foot", mark)
+            assertEquals(.005f, mark!!.lift, .001f)
+        }
+    }
+
+    @Test fun stepAdjustmentWorksWithRotatedGeneratedStairsAndSkipsHighSurfaces() {
+        val stairs = Prop(22, CodeCadEngine.compileToModel("steps", "stairs(3,1,4,4)").first, V3(), V3(y=90f))
+        val map = mapOf(stairs.id to (stairs.model as Model.CodeMesh).contactSurfaces())
+        val mark = stock(11, Asset.STANDOFF, V3(-1.1f, 0f, 0f), 90f)
+        val grounded = settleActor(mark, listOf(stairs), map)
+        assertEquals(.25f, grounded.position.y, .001f)
+        assertTrue(grounded.position.x < mark.position.x)
+        for (foot in actorSoles.getValue(Asset.STANDOFF)) assertNotNull(contact(grounded, stairs, foot))
+        assertEquals(mark, settleActor(mark, listOf(stairs.copy(position = V3(y=3f))), map))
+    }
 }

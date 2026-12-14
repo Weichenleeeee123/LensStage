@@ -1502,6 +1502,13 @@ internal class FilmSetRenderer(
         }
     }
 
+    fun settleActorAfterDrag(id: Int, gesture: Any?) {
+        val props = LensStageStore.state.value.props
+        val actor = props.firstOrNull { it.id == id && it.actorAsset != null } ?: return
+        val grounded = settleActor(actor, props, contactSurfaces)
+        if (grounded != actor) LensStageStore.edit(id, gesture) { if (it == actor) grounded else it }
+    }
+
     private fun syncActorContacts(state: SetState) {
         val moving = state.adjustment?.before.orEmpty()
         val movingFloor = moving.keys.any { it in contactSurfaces }
