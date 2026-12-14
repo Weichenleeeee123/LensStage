@@ -118,4 +118,37 @@ class Wave2StoryboardWorkbenchTest {
             assertEquals("$originalEn\nActor performance and action: $action", en)
         }
     }
+
+    @Test fun poseGuideFilesPersistRestoreAndMoveToTrashOnDelete() {
+        val dir = Files.createTempDirectory("lensstage-workbench-pose").toFile()
+        val poseStart = File(dir, "pose-shot.png").apply { writeText("pose") }
+        val endGuide = File(dir, "guide-end.png").apply { writeText("guide") }
+        val poseEnd = File(dir, "pose-end.png").apply { writeText("pose") }
+        val endCamera = Camera(V3(1f, 2f, 0f), 12f, -9f)
+        val samples = listOf(MotionSample(0L, Camera()), MotionSample(2_500L, endCamera))
+        val analysis = MotionTranslator.analyze(samples, 50, Style.RAIN, "雨夜", openingSet)
+        val motion = MotionClip(samples, analysis, endCamera, endGuide, endPoseFile = poseEnd)
+        val shot = frame(dir, "wave2-pose", 104).copy(poseFile = poseStart, motion = motion)
+
+        FilmProduction.save(shot)
+        val restored = FilmProduction.readShots(dir).single()
+        assertEquals(poseStart.absolutePath, restored.poseFile?.absolutePath)
+        assertEquals(poseEnd.absolutePath, restored.motion?.endPoseFile?.absolutePath)
+
+        val metaFile = File(dir, "${shot.id}.json")
+        val legacy = JSONObject(metaFile.readText())
+        legacy.remove("poseGuide")
+        legacy.getJSONObject("motion").remove("endPoseGuide")
+        metaFile.writeText(legacy.toString())
+        val legacyRestored = FilmProduction.readShots(dir).single()
+        assertNull(legacyRestored.poseFile)
+        assertNull(legacyRestored.motion?.endPoseFile)
+
+        FilmProduction.save(shot)
+        FilmProduction.deleteShotFiles(null, shot)
+        assertFalse(poseStart.exists())
+        assertFalse(poseEnd.exists())
+        assertTrue(File(dir, "trash/${shot.id}/${poseStart.name}").isFile)
+        assertTrue(File(dir, "trash/${shot.id}/${poseEnd.name}").isFile)
+    }
 }

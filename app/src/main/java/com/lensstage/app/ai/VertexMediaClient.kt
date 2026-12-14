@@ -12,7 +12,7 @@ internal fun interface VertexTransport {
 
 internal class VertexMediaException(message: String) : IllegalStateException(message)
 
-/** Gemini keeps both source images, and Veo returns the MP4 inline when no storage URI is supplied. */
+/** Gemini receives the blocking guide plus at most one auxiliary image (<=2 images total). */
 internal class VertexMediaClient(
     private val transport: VertexTransport = VertexTransport { url, token, body ->
         val bytes = AiHttp.request(
@@ -25,15 +25,20 @@ internal class VertexMediaClient(
     internal constructor(transport: VertexTransport) : this(transport, null)
 
     suspend fun image(
-        settings: VertexMediaSettings, prompt: String, guide: ByteArray, cast: ByteArray,
-        proxy: VertexProxySettings? = null, continuity: ByteArray? = null,
-        trialBase: String? = null, trialClientId: String? = null,
+        settings: VertexMediaSettings,
+        prompt: String,
+        guide: ByteArray,
+        auxiliary: ByteArray? = null,
+        proxy: VertexProxySettings? = null,
+        trialBase: String? = null,
+        trialClientId: String? = null,
     ): ByteArray {
         val parts = JSONArray()
-            .put(JSONObject().put("text", prompt.withContinuityReference(continuity != null)))
+            .put(JSONObject().put("text", prompt))
             .put(JSONObject().put("inlineData", blob(guide, "image/png", "data")))
-            .put(JSONObject().put("inlineData", blob(cast, mediaImageMime(cast), "data")))
-        if (continuity != null) parts.put(JSONObject().put("inlineData", blob(continuity, mediaImageMime(continuity), "data")))
+        if (auxiliary != null && auxiliary.isNotEmpty()) {
+            parts.put(JSONObject().put("inlineData", blob(auxiliary, mediaImageMime(auxiliary), "data")))
+        }
         val config = JSONObject()
             .put("responseModalities", JSONArray().put("TEXT").put("IMAGE"))
             .put("imageConfig", JSONObject().put("aspectRatio", "16:9"))

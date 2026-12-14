@@ -125,10 +125,13 @@ internal interface AiTransport {
     suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject
     suspend fun download(url: String): ByteArray
     suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray): JSONObject
-    suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray, continuity: ByteArray?): JSONObject {
-        require(continuity == null) { "This transport does not support continuity references" }
-        return edit(settings, prompt, guide, cast)
-    }
+    suspend fun editImage(
+        settings: AiSettings,
+        prompt: String,
+        guide: ByteArray,
+        auxiliary: ByteArray? = null,
+        auxiliaryLabel: String = "reference",
+    ): JSONObject = edit(settings, prompt, guide, auxiliary ?: ByteArray(0))
 }
 
 internal object ArkTransport : AiTransport {
@@ -154,26 +157,43 @@ internal object ArkTransport : AiTransport {
     }
 
     override suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray): JSONObject =
-        edit(settings, prompt, guide, cast, null)
+        editImage(settings, prompt, guide, cast.takeIf { it.isNotEmpty() }, "cast")
 
-    override suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray, continuity: ByteArray?): JSONObject {
+    override suspend fun editImage(
+        settings: AiSettings,
+        prompt: String,
+        guide: ByteArray,
+        auxiliary: ByteArray?,
+        auxiliaryLabel: String,
+    ): JSONObject {
         val boundary = "LensStage-" + java.util.UUID.randomUUID()
         return JSONObject(
             AiHttp.request(
                 URL(settings.base.trimEnd('/') + "/images/edits"), settings.key,
-                editPayload(boundary, settings.image, prompt, guide, cast, continuity),
+                editPayload(boundary, settings.image, prompt, guide, auxiliary, auxiliaryLabel),
                 "multipart/form-data; boundary=" + boundary
             ).toString(Charsets.UTF_8)
         )
     }
 
-    internal fun editPayload(boundary: String, model: String, prompt: String, guide: ByteArray, cast: ByteArray, continuity: ByteArray?): ByteArray {
+    internal fun editPayload(
+        boundary: String,
+        model: String,
+        prompt: String,
+        guide: ByteArray,
+        auxiliary: ByteArray? = null,
+        auxiliaryLabel: String = "reference",
+    ): ByteArray {
         val body = ByteArrayOutputStream()
         fun line(s: String) { body.write((s + "\r\n").toByteArray()) }
-        for ((key, value) in mapOf("model" to model, "prompt" to prompt.withContinuityReference(continuity != null), "size" to "auto", "n" to "1")) {
+        for ((key, value) in mapOf("model" to model, "prompt" to prompt, "size" to "auto", "n" to "1")) {
             line("--" + boundary); line("Content-Disposition: form-data; name=\"$key\""); line(""); line(value)
         }
-        for ((label, bytes) in listOfNotNull("guide" to guide, "cast" to cast, continuity?.let { "continuity" to it })) {
+        val parts = buildList {
+            add("guide" to guide)
+            if (auxiliary != null && auxiliary.isNotEmpty()) add(auxiliaryLabel to auxiliary)
+        }
+        for ((label, bytes) in parts) {
             val mime = if (label == "guide") "image/png" else mediaImageMime(bytes)
             val name = "$label.${mime.substringAfter('/')}"
             line("--" + boundary); line("Content-Disposition: form-data; name=\"image[]\"; filename=\"$name\"")

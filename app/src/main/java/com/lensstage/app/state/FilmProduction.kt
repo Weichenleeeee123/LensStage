@@ -50,11 +50,17 @@ internal object FilmProduction {
     internal fun captureFrame(snap: SetState, guide: Guide, number: Int, motion: MotionClip? = null): Still {
         val anchor = snap.continuityAnchorPath()
         val endSource = if (snap.autoRenderStill) END_GUIDE_SOURCE else "白模草稿"
-        return Still(guide.file.nameWithoutExtension.removePrefix("guide-"), number, snap.focal, snap.style, snap.script,
-            snap.camera, snap.exposurePrompt(anchor), guide.file, guide.millis,
+        val auxMode = resolveAuxMode(anchor, snap.castImagePath, guide.poseFile != null)
+        return Still(
+            guide.file.nameWithoutExtension.removePrefix("guide-"), number, snap.focal, snap.style, snap.script,
+            snap.camera, snap.exposurePrompt(anchor, blocking = guide.blocking, auxMode = auxMode),
+            guide.file, guide.millis,
             source = if (snap.autoRenderStill) "生成中" else DRAFT_SOURCE,
             motion = motion?.copy(endSource = endSource), aspectScope = snap.aspectScope,
-            castImagePath = snap.castImagePath, anchorImagePath = anchor, projectId = snap.currentProjectId ?: snap.draftBoardId)
+            castImagePath = snap.castImagePath, anchorImagePath = anchor,
+            projectId = snap.currentProjectId ?: snap.draftBoardId, poseFile = guide.poseFile,
+            blocking = guide.blocking,
+        )
     }
 
     fun expose(ctx: Context,snap: SetState,pressed: Long,onGuide: (String)->Unit) {
@@ -100,7 +106,10 @@ internal object FilmProduction {
         val settings = LensStageStore.config
         val boardSnapshot = LensStageStore.state.value.board
         val number = allocateShotNumber(boardSnapshot)
-        val clip = MotionClip(samples, analysis, endSnap.camera, endGuide.file)
+        val clip = MotionClip(
+            samples, analysis, endSnap.camera, endGuide.file,
+            endPoseFile = endGuide.poseFile, endBlocking = endGuide.blocking,
+        )
         val pending = captureFrame(startSnap, startGuide, number, clip)
         LensStageStore.publishExposure(pending, startSnap.sceneRevision)
         onReady("${analysis.summaryZh} (${samples.size}帧)")
@@ -134,8 +143,15 @@ internal object FilmProduction {
         val continuity = completedStart.generatedReferencePath()
         val endDirection = endSnap.copy(style = startSnap.style, castImagePath = startSnap.castImagePath,
             customStylePrompt = startSnap.customStylePrompt, aspectScope = startSnap.aspectScope, builtInCastStyle = startSnap.builtInCastStyle)
+        val endPoseExists = end.poseFile?.let { it.isFile && it.length() > 0L } == true
         val completedEnd = generate(
-            end.copy(prompt = endDirection.exposurePrompt(continuity, start.actionPrompt)),
+            end.copy(
+                prompt = endDirection.exposurePrompt(
+                    continuity, start.actionPrompt,
+                    blocking = end.blocking,
+                    auxMode = resolveAuxMode(continuity, startSnap.castImagePath, endPoseExists),
+                )
+            ),
             startSnap.castImagePath, continuity
         )
         return completedStart.copy(motion = start.motion?.copy(endImage = completedEnd.image, endSource = completedEnd.source))
@@ -168,8 +184,16 @@ internal object FilmProduction {
             val direction = snap.copy(camera = motion.endCamera, focal = original.focal,
                 style = original.style, script = original.script, aspectScope = original.aspectScope,
                 castImagePath = original.castImagePath)
-            val seed = original.copy(id = "${original.id}-end", camera = motion.endCamera, guide = motion.endGuide,
-                prompt = direction.exposurePrompt(anchor, original.actionPrompt))
+            val endPoseExists = motion.endPoseFile?.let { it.isFile && it.length() > 0L } == true
+            val seed = original.copy(
+                id = "${original.id}-end", camera = motion.endCamera, guide = motion.endGuide,
+                poseFile = motion.endPoseFile,
+                prompt = direction.exposurePrompt(
+                    anchor, original.actionPrompt,
+                    blocking = motion.endBlocking,
+                    auxMode = resolveAuxMode(anchor, original.castImagePath, endPoseExists),
+                ),
+            )
             val settings = LensStageStore.config
             try {
                 val result = ImageGeneratorClient().generate(ctx, settings, seed, original.castImagePath, anchor, snap.builtInCastStyle)
@@ -250,8 +274,12 @@ internal object FilmProduction {
         val settings = LensStageStore.config
         val frame = direction.copy(camera = shot.camera, focal = shot.focal, style = shot.style,
             script = shot.script, aspectScope = shot.aspectScope)
-        val seed = shot.copy(prompt = frame.exposurePrompt(anchor, shot.actionPrompt),
-            castImagePath = direction.castImagePath, anchorImagePath = anchor)
+        val poseExists = shot.poseFile?.let { it.isFile && it.length() > 0L } == true
+        val auxMode = resolveAuxMode(anchor, direction.castImagePath, poseExists)
+        val seed = shot.copy(
+            prompt = frame.exposurePrompt(anchor, shot.actionPrompt, blocking = shot.blocking, auxMode = auxMode),
+            castImagePath = direction.castImagePath, anchorImagePath = anchor,
+        )
         return client.generate(ctx, settings, seed, seed.castImagePath, anchor,
             direction.builtInCastStyle, "${seed.id}.${UUID.randomUUID()}").also { finishStills(ctx, it) }
     }
@@ -355,7 +383,8 @@ internal object FilmProduction {
             .put("videoPath", f.videoPath).put("videoSource", f.videoSource)
             .put("starred", f.starred).put("actionPrompt", f.actionPrompt)
             .put("renderedActionPrompt", f.renderedActionPrompt)
-            .put("castImagePath", f.castImagePath).put("anchorImagePath", f.anchorImagePath).put("projectId", f.projectId)
+            .put("castImagePath", f.castImagePath).put("anchorImagePath", f.anchorImagePath)
+            .put("projectId", f.projectId).put("poseGuide", f.poseFile?.name)
         f.motion?.let { m ->
             val a = m.analysis
             val ep = m.endCamera.position
@@ -391,6 +420,7 @@ internal object FilmProduction {
                 .put("endX", ep.x).put("endY", ep.y).put("endZ", ep.z)
                 .put("endYaw", m.endCamera.yaw).put("endPitch", m.endCamera.pitch)
                 .put("endRoll", m.endCamera.roll)
+                .put("endPoseGuide", m.endPoseFile?.name)
                 .put("samples", samplesJson)
                 .put("analysis", analysisJson)
             doc.put("motion", motionJson)
@@ -422,7 +452,10 @@ internal object FilmProduction {
         val dir = ctx?.let { File(it.filesDir, "storyboard") } ?: frame.guide.absoluteFile.parentFile
         val metadata = File(dir, "${frame.id}.json")
         val trash = File(File(dir, "trash"), frame.id)
-        val guideNames = listOfNotNull(frame.guide.name, frame.motion?.endGuide?.name)
+        val guideNames = listOfNotNull(
+            frame.guide.name, frame.poseFile?.name,
+            frame.motion?.endGuide?.name, frame.motion?.endPoseFile?.name,
+        )
         val stems = listOf("still-${frame.id}", "still-${frame.id}-end", "video-${frame.id}")
         val files = dir.listFiles { file ->
             file.isFile && (file == metadata || file.name == "${frame.id}.json.pending" ||
@@ -502,19 +535,21 @@ internal object FilmProduction {
                 promptEn = aj.getString("promptEn"),
                 deltaRollDegrees = aj.optDouble("deltaRollDegrees", 0.0).toFloat()
             )
-            MotionClip(samples, analysis, endCam, endGuide, endImg, m.optString("endSource", "离线示例"))
+            MotionClip(samples, analysis, endCam, endGuide, endImg, m.optString("endSource", "离线示例"),
+                endPoseFile = m.textOrNull("endPoseGuide")?.let { File(dir, it) }?.takeIf(File::isFile))
         }
         val vp = d.textOrNull("videoPath")?.takeIf { File(it).isFile }
         val vs = if (vp != null) d.textOrNull("videoSource") else null
         val source = d.optString("source", "白模可查看").let {
             if (it == "生成中") "生成中断 · 白模可查看" else it
         }
+        val poseGuide = d.textOrNull("poseGuide")?.let { File(dir, it) }?.takeIf(File::isFile)
         return Still(d.getString("id"), d.getInt("number"), d.getInt("mm"),
             Style.valueOf(d.getString("style")), d.getString("script"), c, d.getString("prompt"),
             guide, d.getDouble("millis"), still, source, motion, d.optBoolean("aspectScope"), vp, vs,
             d.optBoolean("starred"), d.textOrNull("actionPrompt").orEmpty(),
             d.textOrNull("castImagePath"), d.textOrNull("anchorImagePath"), d.textOrNull("projectId"),
-            d.optString("renderedActionPrompt").takeUnless { d.isNull("renderedActionPrompt") })
+            d.optString("renderedActionPrompt").takeUnless { d.isNull("renderedActionPrompt") }, poseGuide)
     }
 
     private fun JSONObject.textOrNull(key: String): String? =
@@ -534,20 +569,22 @@ internal fun SetState.continuityAnchorPath(): String? = anchorShotId?.let { id -
     (board + archivedShots).firstOrNull { it.id == id }?.generatedReferencePath()
 }
 
+internal fun resolveAuxMode(continuity: String?, castImagePath: String?, hasPoseFile: Boolean): AuxReferenceMode = when {
+    continuity != null -> AuxReferenceMode.CONTINUITY
+    castImagePath?.let(::File)?.let { it.isFile && it.length() > 0L } == true -> AuxReferenceMode.CUSTOM_CAST
+    hasPoseFile -> AuxReferenceMode.POSE_MAP
+    else -> AuxReferenceMode.NONE
+}
+
 internal fun SetState.exposurePrompt(
     continuity: String?,
     actionPrompt: String = "",
     blocking: BlockingReport? = null,
     auxMode: AuxReferenceMode? = null,
 ): String {
-    val hasCastPhoto = castImagePath?.let(::File)?.isFile == true
+    val hasCastPhoto = castImagePath?.let(::File)?.let { it.isFile && it.length() > 0L } == true
     val resolvedBlocking = blocking ?: analyzeBlocking(props, camera, focal, aspectScope)
-    val resolvedAux = auxMode ?: when {
-        continuity != null -> AuxReferenceMode.CONTINUITY
-        hasCastPhoto -> AuxReferenceMode.CUSTOM_CAST
-        resolvedBlocking.actors.isNotEmpty() -> AuxReferenceMode.POSE_MAP
-        else -> AuxReferenceMode.NONE
-    }
+    val resolvedAux = auxMode ?: resolveAuxMode(continuity, castImagePath, resolvedBlocking.actors.isNotEmpty())
     return filmPrompt(
         props, camera, focal, style, script, aspectScope,
         customStylePrompt.ifBlank {

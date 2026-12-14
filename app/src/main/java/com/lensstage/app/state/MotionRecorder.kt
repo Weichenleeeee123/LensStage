@@ -27,7 +27,9 @@ internal object MotionRecorder {
         val store = LensStageStore
         val snap = store.commitStudioFraming()
         val guide = shootBlockingFrame(ctx, snap)
-        val keyframe = BlockingKeyframe(snap.camera, snap.focal, snap.aspectScope, snap.props, guide.file, guide.millis)
+        val keyframe = BlockingKeyframe(
+            snap.camera, snap.focal, snap.aspectScope, snap.props, guide.file, guide.millis, guide.poseFile, guide.blocking,
+        )
         return if (store.stageBlockingStart(keyframe, snap.currentProjectId)) {
             "已设起幅 A · 请移机位或调整人物站位后拍落幅 B"
         } else "起幅拍摄已取消"
@@ -42,8 +44,11 @@ internal object MotionRecorder {
         val endGuide = shootBlockingFrame(ctx, endSnap)
         val (samples, analysis) = keyframe.rehearse(end.camera, end.props, durationMs(end), end.style, end.script)
         if (!store.clearBlockingStart(keyframe)) return
-        FilmProduction.exposeMotion(ctx, startSnap, endSnap, Guide(keyframe.guideFile, keyframe.guideMillis),
-            endGuide, samples, analysis, onReady)
+        FilmProduction.exposeMotion(
+            ctx, startSnap, endSnap,
+            Guide(keyframe.guideFile, keyframe.guideMillis, keyframe.poseFile, keyframe.blocking),
+            endGuide, samples, analysis, onReady,
+        )
     }
 
     private suspend fun shootBlockingFrame(ctx: Context, snapshot: SetState): Guide {

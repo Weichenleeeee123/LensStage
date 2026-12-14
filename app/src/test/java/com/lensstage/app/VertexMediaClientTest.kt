@@ -49,6 +49,21 @@ class VertexMediaClientTest {
         assertArrayEquals(guide, client.image(vertex, "keep both references", guide, cast))
     }
 
+    @Test fun sendsSingleGuideImageToGeminiWhenNoAuxiliaryReferenceIsProvided() = runBlocking {
+        val client = VertexMediaClient(VertexTransport { url, token, body ->
+            assertEquals("https://us-central1-aiplatform.googleapis.com/v1/projects/lensstage-test" +
+                "/locations/us-central1/publishers/google/models/gemini-2.5-flash-image:generateContent", url)
+            assertEquals("test-oauth", token)
+            val parts = body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+            assertEquals(2, parts.length())
+            assertEquals("empty location", parts.getJSONObject(0).getString("text"))
+            assertEquals("image/png", parts.getJSONObject(1).getJSONObject("inlineData").getString("mimeType"))
+            assertEquals("iVBORw==", parts.getJSONObject(1).getJSONObject("inlineData").getString("data"))
+            JSONObject("""{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"iVBORw=="}}]}}]}""")
+        })
+        assertArrayEquals(guide, client.image(vertex, "empty location", guide))
+    }
+
     @Test fun veoPollsOperationAndSupportsBothWithAndWithoutLastFrame() = runBlocking {
         for (last in listOf(null, cast)) {
             var requests = 0

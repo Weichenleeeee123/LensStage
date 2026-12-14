@@ -123,6 +123,7 @@ data class MotionClip(
     val endImage: String? = null,
     val endSource: String = "生成中",
     val endPoseFile: File? = null,
+    val endBlocking: BlockingReport? = null,
 )
 
 /** Pure-Kotlin kinematics translator decomposing 6DoF camera poses in local camera space. */

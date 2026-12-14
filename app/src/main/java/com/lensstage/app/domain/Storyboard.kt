@@ -82,6 +82,7 @@ data class Still(
     val projectId: String? = null,
     val renderedActionPrompt: String? = null,
     val poseFile: File? = null,
+    val blocking: BlockingReport? = null,
 )
 
 internal fun Still.videoPrompts(props: List<Prop>): Pair<String, String> {
