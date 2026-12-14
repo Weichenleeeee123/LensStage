@@ -98,4 +98,42 @@ class MeshReviewTest {
         }
         assertNull(reviewRect(Bounds3(V3(z = 1f), V3(1f, 1f, 2f)), CameraSetup(Camera(V3()))))
     }
+
+    @Test fun scoredReviewAndRepairGatesPreventRegressions() = runBlocking {
+        val high = ScoredMeshReview(86f, 88, 82, "轮廓完整", "微调桌撑")
+        assertFalse(shouldTriggerAutoRepair(high))
+        val low = ScoredMeshReview(46.25f, 45, 35, "缺少前叉和排气管", "补足前叉和排气管")
+        assertTrue(shouldTriggerAutoRepair(low))
+
+        val improved = ScoredMeshReview(70.5f, 72, 58, "已补足前叉", "")
+        assertTrue(shouldAcceptRepair(low, improved))
+        assertFalse(shouldAcceptRepair(high, ScoredMeshReview(84f, 88, 78, "略有穿插", "")))
+        assertFalse(
+            shouldAcceptRepair(
+                ScoredMeshReview(77f, 78, 72, "表盘较薄", "加厚表框"),
+                ScoredMeshReview(67f, 58, 62, "视窗被遮", ""),
+            )
+        )
+
+        val transport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                assertEquals("deepseek-flash", body.getString("model"))
+                assertEquals("disabled", body.getJSONObject("thinking").getString("type"))
+                val ans = JSONObject()
+                    .put("code", sheet.imageCode)
+                    .put("intent", 82)
+                    .put("geometry", 78)
+                    .put("composition", 80)
+                    .put("readability", 84)
+                    .put("finding", "主体可读")
+                    .put("suggestion", "")
+                return JSONObject().put("choices", JSONArray().put(JSONObject().put("message", JSONObject().put("content", ans.toString()))))
+            }
+        }
+        val proSettings = AiSettings(llmKey = "llm-test", vision = "deepseek-v4-pro")
+        assertEquals("deepseek-flash", reviewProvider(proSettings))
+        val scored = MeshReviewClient(transport).evaluateScored(proSettings, sheet, "复古摩托车")
+        assertTrue(scored.score in 80f..82f)
+        assertFalse(shouldTriggerAutoRepair(scored))
+    }
 }

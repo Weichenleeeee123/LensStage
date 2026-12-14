@@ -124,16 +124,51 @@ $currentCode
     private fun appendRepair(messages: JSONArray, code: String, error: CodeCadException) {
         val detail = error.message.orEmpty()
         val guidance = when {
-            "截断" in detail || "EOF" in detail -> "已有代码过长。请从头写紧凑版本，保留关键轮廓和装配约束，控制在 90 行内；用 mirror/along/for 替代重复件，避免逐行列点。不要接着残缺语句续写。"
-            "loft" in detail -> "尖端、薄面、褶皱、非平行截面请直接换成共享边的 facet(a,b,c) 三角面拼接，勿再使用重合点或扭曲截面。如确实需要实心放样，沿 Z 轴时第一圈所有 z=0，第二圈所有 z=1，每圈按一致绕序排列。"
-            "悬空" in detail -> "对照出错部件的 X/Z 和支撑面范围，检查阵列两端是否落在底座内。居中阵列用 along 或 (i-(n-1)/2)*间距。检查底部 Y 能否碰到支撑面。"
+            "截断" in detail || "EOF" in detail -> "已有代码过长。请从头写紧凑版本，保留关键轮廓和装配约束，控制在 110 行内；用 mirror/along/for 替代重复件，避免逐行列点。不要接着残缺语句续写。"
+            "loft" in detail -> "尖端、薄面、褶皱、非平行截面请直接换成共享边的 facet(a,b,c) 三角面拼接或 dome()/extrude()，勿再使用重合点或扭曲截面。如确实需要实心放样，沿 Z 轴时第一圈所有 z=0，第二圈所有 z=1，每圈按一致绕序排列。"
+            "mirror" in detail -> "注意 mirror(\"x\"|\"z\") 始终以当前局部原点 0 为对称轴；若子物体在 cx != 0，须先 translate(cx,0,0) { mirror(\"x\") { ... } }。"
+            "悬空" in detail -> "对照出错部件的 X/Z 和支撑面范围，检查阵列与连接起点是否在支撑件内部（间距须 <= 0.04m）。注意 frustum/box/cylinder 以几何中心为原点，底面着地须在 y=h/2；居中阵列优先在 translate(cx,0,0) 内 mirror。请用 rod/taper_rod/beam 或调整坐标消除间隙。"
             "超出" in detail || "上限" in detail -> "保持数量和主轮廓，优先减少圆周分段和重复装饰。"
             else -> "按语法逐项核对参数数量及变换的嵌套顺序。"
         }
         messages.put(JSONObject().put("role", "assistant").put("content", code))
         messages.put(JSONObject().put("role", "user").put(
-            "content", "建模代码编译失败：${detail.take(600)}。$guidance 保留主体特征与比例，勿以悬浮规避检查。仅输出完整可执行建模代码。"
+            "content", "建模代码编译失败：${detail.take(600)}。$guidance 保留主体特征与比例，勿用 floating 逃避检查。仅输出完整可执行建模代码。"
         ))
+    }
+
+    internal suspend fun repairWithVisualFeedback(
+        config: AiSettings,
+        title: String,
+        code: String,
+        review: ScoredMeshReview,
+        budget: MeshBudget = MeshBudget()
+    ): CodeCadResult? = withContext(Dispatchers.Default) {
+        val llm = config.forLlm()
+        if (!llm.llmReady || review.suggestion.isBlank()) return@withContext null
+        val conversation = messages(
+            """当前模型名：$title
+导演复核反馈：
+- 发现问题：${review.finding}
+- 定向修复指令：${review.suggestion}
+
+当前可编译源码：
+```
+$code
+```
+仅按上述定向修复指令修改问题部位，保留已成立的主题、比例、材质与落地支撑关系，禁止引入悬空件（间距 <= 0.04m）或额外无关物件。输出修改后的完整可执行 DSL。""",
+            budget
+        )
+        try {
+            compileWithRepair(
+                llm, title, conversation, "在线视觉自修复", "在线视觉自修复",
+                repairs = 1, budget = budget
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun compileWithRepair(
@@ -145,10 +180,15 @@ $currentCode
         repairs: Int = 2,
         budget: MeshBudget = MeshBudget()
     ): CodeCadResult {
+        val isDeepSeek = config.base.contains("deepseek.com", ignoreCase = true)
         for (attempt in 0..repairs) {
             val choice = withTimeout(40_000L) {
-                val body = JSONObject().put("model", config.vision).put("messages", messages).put("max_tokens", 4096)
-                if (config.base.startsWith("https://api.deepseek.com")) body.put("temperature", .25)
+                val body = JSONObject().put("model", config.vision).put("messages", messages)
+                    .put("max_tokens", if (isDeepSeek) 6144 else 4096)
+                if (isDeepSeek) {
+                    body.put("temperature", .25)
+                    body.put("thinking", JSONObject().put("type", "disabled"))
+                }
                 val reply = transport.post(config, "chat/completions", body)
                 reply.getJSONArray("choices").getJSONObject(0)
             }
@@ -188,39 +228,65 @@ $currentCode
     }
 
     companion object {
-        internal const val SYSTEM_PROMPT = """你是 LensStage 参数化建模师。只输出可执行 DSL，不要解释。单位为米，Y 向上。
-以下为独立语法片段，仅示范语法，造型和题材由导演决定。宁可精炼构件，优先保证目标物体的数量、轮廓和接触关系。
-let r = 0.15
-let h = 1.5
-material(0.7,0.6,0.5)
-translate(0,h/2,0) { cylinder(r,r,h,16) }
-translate(0,h+0.04,0) { box(0.4,0.1,0.4) }
-for (i in 0..<4) {
-  let a = i*PI/2
-  translate(r*cos(a),h,r*sin(a)) { sphere(0.04,12) }
+        internal const val SYSTEM_PROMPT = """你是 LensStage 电影道具参数化建模师。只输出可执行 DSL，不要解释、注释外废话或 Markdown 说明。单位为米，+Y 向上，+X 向右，+Z 朝向镜头；局部原点固定在底面中心 y=0。
+
+## 空间装配铁律（写代码前必须逐项心算对齐）
+1. **共享基准坐标变量**：先用 `let` 声明关键高程、跨距与轴心（如 `let seatY = 0.45; let wheelR = 0.34; let topY = 0.76`），所有相邻部件引用同一组变量并咬合 `0.005..0.02` 米。禁止任意独立零件浮空（编译器会严格拦截间距 > 0.04m 的悬空件）。
+2. **禁止穿模刺穿**：腿/立柱用 `rod([x,0,z], [xTop, topY-0.01, zTop], r)`，终点必须停在台面/座板**内部或下沿**，严禁穿出座面上表面！
+3. **显式轴向不猜欧拉角**：
+   - `wheel(r, width, rim=0.22, spokes=8, axis="x", segs=28)`：中心在原点，总外半径正好是 `r`（落地中心请放 `y=r`）。`axis="z"` 轮轴沿 Z（轮立在 XY 平面，适合侧面拍车体沿 X 方向）；`axis="x"` 轮轴沿 X（轮立在 YZ 平面，适合车沿 Z 方向前进）。自带轮胎+金属圈+轮毂+辐条！
+   - `disc(r, thickness, axis="z", segs=24)` & `ring(majorR, minorR, axis="z", segs=28)`：`axis="z"` 正圆朝向 `+Z` 镜头（时钟表盘/正面仪表/飞轮侧放可选 `"x"` 或 `"z"`），`axis="y"` 水平躺平（底座/托盘）。表盘朝 +Z 时，12个刻度与时针分针均位于竖直 XY 平面（[x, y, 0]），切勿错写到水平 XZ 平面；
+   - `rod(start, end, r, segs=16, overlap=0)` & `taper_rod(start, end, rb, rt, segs=16, overlap=0)`：直接连接两个 `[x,y,z]` 端点生成圆柱或圆锥杆，做斜撑椅腿、车架、前叉、肋骨伞骨、传送皮带、手推车柄，零角度心算错误！
+   - `frustum(rb,rt,h,segs=24)`：圆台/变径柱，以几何中心为原点（上下各 h/2），置于 y = baseY + h/2 处才可与 baseY 贴合。
+   - `dome(r, h, segs=24, thickness=0.02)`：穹顶/伞盖，外缘在局部 `y=0`、顶点向上拱起至 `y=+h`。`thickness>0` 生成上下双面有厚度的中空壳（伞面、灯罩直接 `translate(0, poleTop, 0) { dome(...) }`，绝不要倒扣旋转！）。
+   - `lathe(profile, segs=24, open=false, thickness=0)`：2D `[r,y]` 绕 Y 轴旋转体。杯、碗、瓶、花盆、灯罩等中空器皿务必传 `open=true, thickness=0.008`（保留真实中空内壁，不封死顶盖）。
+   - `rounded_box(w, h, d, r=0.02)`：带倒角高光缘的方体（中心在原点），优先替代尖锐 `box` 做桌面、座垫、箱体、机壳。
+   - `wedge(w, h, d)`：直角楔形块（底在 `y=0`，背高 `h` 在 `z=-d/2`，斜坡降到 `z=+d/2`）。
+   - `arc_tube(center, r, startDeg, endDeg, tubeR, axis="z", segs=16)`：沿指定法轴圆弧扫掠管材（茶杯 D 型侧耳、C 形缝纫机臂、弯把、拱形靠背）。
+4. **对称镜像必须绕局部中心**：`mirror("x"|"z")` 始终以当前局部原点 `0` 为对称轴。若某子物件中心在 `cx != 0`（如桌旁的椅子在 `x = cx`），必须**先** `translate(cx, 0, 0) { mirror("x") { ... } }`，严禁在 `mirror("x")` 内部写 `cx + ...`（否则会在 `-cx` 对称处克隆出多余残件！）。
+5. **明度与材质分组**：即使做白模/灰模，也要按物理材料分组 `material(r,g,b)`（如木质暖棕 `0.58,0.40,0.24`、深铁灰 `0.18,0.20,0.23`、银钢 `0.74,0.77,0.80`、深黑橡胶 `0.14,0.15,0.17`、陶瓷米白 `0.88,0.85,0.80`），自发光 `material(r,g,b,emissive)` 仅用于真实灯泡/表盘光源。不要添加导演未要求的人物、房间墙体或多余底座！
+
+## 工艺示例（仅作结构范式，勿照抄参数）
+```
+// 范例1：木凳（圆角座面 + 渐缩斜腿精准落于座底内，绝不刺穿顶面）+ 桌面中空咖啡杯
+let seatY = 0.46; let seatT = 0.045; let legTop = seatY - seatT * 0.45
+material(0.58, 0.39, 0.24)
+translate(0, seatY, 0) { rounded_box(0.42, seatT, 0.40, 0.014) }
+material(0.42, 0.28, 0.17)
+mirror("x") { mirror("z") {
+  taper_rod([0.16, 0, 0.15], [0.13, legTop, 0.12], 0.018, 0.022, 12, 0.005)
+} }
+// 弧形靠背立柱与弯横档
+rod([-0.14, seatY, -0.14], [-0.14, seatY + 0.36, -0.17], 0.016, 12)
+rod([0.14, seatY, -0.14], [0.14, seatY + 0.36, -0.17], 0.016, 12)
+translate(0, seatY + 0.32, -0.17) { rounded_box(0.36, 0.11, 0.028, 0.01) }
+// 桌面中空陶瓷杯 + 侧耳把手（open=true 无实心盖）
+translate(0, seatY + seatT/2 - 0.002, 0.04) {
+  material(0.90, 0.87, 0.82)
+  lathe([[0, 0], [0.042, 0], [0.048, 0.10]], 20, open=true, thickness=0.007)
+  arc_tube([0.044, 0.052, 0], 0.028, -75, 75, 0.007, axis="z", segs=10)
 }
-上面是完整语法示范。所有几何实体都是叶子节点。使用前置独立 material 命令；变换块内直接写实体。避免定义函数、三元表达式、裸大括号和对象方法。sin/cos 使用弧度。每个 for 中显式给坐标，循环本身不会逐层抬升。避免无关的装饰。
-先用 let 定义尺寸、跨距、层高、挂点等布局参数，再用变量和表达式布局，禁止手算并散布魔法数字。控制在 90 行内，连续曲面用 lathe 或 loft，不要堆砌薄片。点列用 let pts=[] 再在循环内 pts=append(pts,[x,y,z])。
-从导演要求或参考图提取决定身份的轮廓、非对称特征与镂空。远景先保证剪影和主次比例，中景用前后错层、开口和厚度，近景再加可信接缝与有限重复件。不要自行添加建筑、底座、配景或无关装饰。
-白模仍要有主面、暗部结构、亮部焦点的明度分组，靠几何起伏和材质共同区分。发光只用于真实光源。避免共面重叠、薄如纸的承重件及脱离主体的细节。
-竖向叠层用 stack { ... } 自底向上装配。每条直接子语句是一层，同层多件用 for/radial 或 translate(0,0,0) { ... } 分组。非叠层结构按共享轴心或挂点定位，接合面略微咬入。
-stack(overlap = 0.02) 自动让下一层底部咬入上一层顶部。grounded { ... } 将一组部件共同落地。floating { ... } 仅用于有意悬浮的装饰。
-建筑原语底部 y=0：pillar(radius,height)，arch(width,height,depth,thickness)（height >= width / 2），stairs(width,height,depth,steps)，wall(width,height,depth,windowCols=0,door=false)，roof(sides,radius,height,flare=0.25,overhang=0.2)，gable_roof(width,height,depth,overhang=0.15)。
-需要自定开孔时用 panel(width,height,depth,openings)；板底 y=0，x、z 居中。openings 是 1..16 个互不接触的 [中心x,底y,宽,高] 贯穿孔，左右与顶部留边，门底可为 0。例 panel(5,3,.2,[[-1,0,1,2],[1,1,1.5,.9]])。
-box 和 cylinder 以几何中心为原点。lantern(radius,height,cordLen=0.15) 原点在顶部挂点，向下延伸。
-实体不能带后缀代码块。变换写在外层，如 translate(0,h/2,0) { cylinder(r,r,h,16) }。圆柱只用 (半径,高度) 或 (下半径,上半径,高度,段数) 四参，禁止三参。圆柱轴为 Y。
-torus 默认在水平 XZ 平面，法线朝 Y。竖直正面环用 rotate(90,0,0)，竖直侧环用 rotate(0,0,90)，仅绕 Y 转仍是水平环。extrude 将 XY 轮廓沿 Z 挤出，水平底板需外套 rotate(90,0,0)。
-变换：translate(x,y,z)，rotate(rx,ry,rz)（度），scale(s) 或 scale(sx,sy,sz)，mirror("x" 或 "z")，radial(count,radius) 内可用 idx。
-点用 [x,y,z]。along(count,start,end) { ... } 沿两点间直线等距复制整组，含两端，不旋转，count 为 2..64 整数，idx 从 0 开始。beam(start,end,width,depth,overlap=0) 用矩形截面实梁连接两点，宽沿水平方向，厚垂直于梁轴和宽度，两端各延伸 overlap，总长 ≤ 24。阵列和连接共用端点变量，圆截面用 tube。
-装配时复用锚点，如 let hub=[0,2,0]，let pin=offset(hub,1,0,0)。at(pin) { ... } 将整组原点移到 pin；at(pin,pivot=[0,.5,0],rotation=[0,0,30]) 让子组绕自身 pivot 旋转后将该点对齐 pin，支持嵌套。hang(pin,.3) { box(.4,.2,.3) } 从 pin 加长 .3 的竖直吊索，自动对齐子组顶部，保持竖直，不继承父组旋转。
-对竖直轮架：明确轮心 hub、半径 R。轮圈用 at(hub,rotation=[90,0,0]) { torus(R,.065,36) }，轮轴也绕 X 转 90 度。支撑杆 beam 从地面连到同一个 hub。令 a=2*PI*i/n，定义 pin=offset(hub,R*cos(a),R*sin(a),0)，同一 pin 既是轮辐终点也是挂点，吊件用 hang(pin,落差) { ... }。轮心高度必须大于半径+落差+吊件高度。不要再用 stack 排列这些共轴构件。
-path(count,points,closed=false,follow=false) { ... } 在三维折线上按弧长等距装配，可用 idx；points 与 tube 共用，2..256 点。开放含两端，闭合不重复首位；count 为 2..64 整数，闭合至少 3。follow=true 时局部 +Z 顺切线，否则维持朝向。
-异形实体用 loft([截面1,截面2,...]) 放样封口。2..32 圈平行截面单向推进，每圈 3..64 个三维点，顶点数、起点和绕序对应，不重复首点。沿 Z 推进时同一圈所有 z 必须相等，下一圈 z 严格增大，禁止共用顶点。沿 Y 同理。如 loft([[[-1,0,0],[1,0,0],[0,1,0]],[[-.6,0,2],[.6,0,2],[0,.7,2]]])。
-折纸、布面、翼面和尖角优先用 facet(a,b,c,thickness=0.006)，三个不共线的三维点构成有厚度的三角片。两片沿共用边折叠如 facet(a,b,c); facet(c,b,d)。放射状蒙皮用 for 逐片连接中心与相邻边缘点。此类形体不要用 loft。
-材质：material(r,g,b) 或 material(r,g,b,emissive)，范围 0..1。旧造型：box(w,h,d)，cylinder(r,h) 或 cylinder(rb,rt,h,segs)，cone(r,h,segs)，sphere(r,segs)，torus(R,r,segs)，extrude([[x,y],...],depth)，lathe([[r,y],...],segs)，tube([[x,y,z],...],r,segs)。
-支持 for (i in 0..<n) { ... }、if/else、只读数组索引 heights[i]（从 0 开始）和 sin/cos/abs/sqrt/min/max/rad/PI。居中排列优先 along(n,[-span/2,0,0],[span/2,0,0])，其中 span 是首尾中心间距，须从底座宽度扣除单件宽度和两端留边。脚本编译后检查是否有悬空碎片。
-只使用上述语法。示意挂接计算：中心位于 y=0、高 h 的部件上沿为 h/2，厚 t 的上接件中心应在 h/2+t/2-咬合量。
-"""
+```
+```
+// 范例2：带轮架与向上拱起穹顶伞盖的多轴向组合
+let r = 0.30; let yAx = r
+material(0.16, 0.17, 0.19)
+translate(0, yAx, 0) { wheel(r, 0.10, rim=0.22, spokes=8, axis="z") }
+material(0.32, 0.35, 0.38)
+rod([0, yAx, -0.055], [0.05, 0.72, -0.04], 0.018)
+rod([0, yAx, 0.055], [0.05, 0.72, 0.04], 0.018)
+taper_rod([0.05, 0.72, 0], [0.05, 1.05, 0], 0.022, 0.016)
+translate(0.05, 1.05, 0) {
+  material(0.75, 0.25, 0.20)
+  dome(0.65, 0.22, 16, thickness=0.015)
+}
+```
+
+## 完整其余语法（完全兼容）
+- 控制与变量：`let x = ...`，点坐标 `let pt = [x, y, z]` 可直接用 `pt.x / pt.y / pt.z` 或 `pt[0]` 读取，`for (i in 0..<n) { ... }` / `for (i in 0..n) { ... }`，`if (...) { ... } else { ... }`，数组与只读索引 `arr[i]`，`append(arr, item)`，`sin/cos/tan/abs/sqrt/min/max/clamp/rad/deg/PI`（sin/cos 用弧度，rotate 用角度）。控制在 140 行内，避免魔法数字，用变量复用坐标！
+- 基础原语：`box(w,h,d)`，`cylinder(r,h,segs=24)`，`frustum(rb,rt,h,segs=24)`（圆台/变径柱，也可用四参 `cylinder(rb,rt,h,segs)`），`cone(r,h,segs)`，`sphere(r,segs)`，`torus(R,r,segs)`，`extrude([[x,y],...], depth)`（XY 平面挤出 Z），`tube([[x,y,z],...], r, segs)`，`beam(start, end, w, d, overlap=0)`，`loft([ring1, ring2, ...])`（支持尖端收口截面与斜截面），`facet(a, b, c, thickness=0.006)`，`pillar/arch/stairs/wall/panel/roof/gable_roof/lantern`。
+- 变换与装配：`translate(x,y,z)`，`rotate(rx,ry,rz)`，`scale(s)`，`mirror("x"|"z")`，`radial(count,radius)`，`along(count,start,end)`，`stack(overlap=0.02)`，`grounded`，`floating`（禁止用 floating 逃避悬空检查），`at(point, pivot, rotation)`，`hang(point, drop)`，`path(count, points, closed=false, follow=false)`，`offset(pt, dx, dy, dz)`。
+- 所有几何实体都是叶子节点（不能带 `{ ... }` 块），`material(...)` 可独立前置或作代码块。"""
 
         internal val PAVILION = """// 八角台基、朱柱与双层攒尖飞檐
 let n = 8; let radius = 1.25; let base = 0.26; let column = 1.62; let beam = 0.14; let join = 0.02
