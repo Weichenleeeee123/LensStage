@@ -8,6 +8,7 @@ import com.lensstage.app.render.Shutter
 import com.lensstage.app.state.SetState
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +20,8 @@ class M10EmptyShutterTest {
         val state = SetState()
         val guide = Shutter.shoot(context, state, SystemClock.elapsedRealtimeNanos())
         assertTrue(guide.file.isFile)
+        assertNull(guide.poseFile)
+        assertTrue(guide.blocking?.actors?.isEmpty() == true)
         val image = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(guide.file.path, image)
         assertEquals(1024, image.outWidth)

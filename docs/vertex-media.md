@@ -12,7 +12,7 @@
 
 Google Cloud CLI 已登录时，可在 Windows 用 `gcloud auth print-access-token | Set-Clipboard`，然后把令牌粘贴到设置并保存。应用会记住服务商、项目、区域与模型。从设置页输入的令牌只留在当前进程，退出应用或令牌过期后需要重新填写。凭证走项目级 Vertex AI OAuth，应用无需服务账号私钥。[Google Cloud REST 认证](https://cloud.google.com/docs/authentication/rest)
 
-Gemini 同时接收白模和角色参考图。Veo 支持单首帧和首尾帧，输出 6 秒、720p、16:9 的无声 MP4，无需配置 Cloud Storage。所选服务不可用时，快门仍可查看白模和离线示例，分镜板可播放本地动态预演。[Gemini 生图](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/image-generation) · [Veo 3.1](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/veo/3-1-generate)
+Gemini 固定接收最多 2 张参考图：含演员机位默认传入「含人偶白模 + 同机位深度遮挡 2D 姿态骨架」（G 组方案），无演员空景自动退化为仅传「白模」（C 组方案）；当指定分镜连续性锚点或自定义人物照时，则以互斥方式替换第 2 张参考图（自定义人物照会先经中性灰边缩框处理，绝不并发超过 2 张输入图）。Veo 支持单首帧和首尾帧，输出 6 秒、720p、16:9 的无声 MP4，无需配置 Cloud Storage。所选服务不可用时，快门仍可查看白模和离线示例，分镜板可播放本地动态预演。[Gemini 生图](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/image-generation) · [Veo 3.1](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/veo/3-1-generate)
 
 ## 本机 Debug 构建使用 .env
 
