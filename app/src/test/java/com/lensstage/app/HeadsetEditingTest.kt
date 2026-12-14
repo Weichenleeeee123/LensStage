@@ -43,4 +43,21 @@ class HeadsetEditingTest {
             assertEquals(start.y,position.y,.0001f)
         }
     }
+
+    @Test fun levelTableKeepsItsUndersideInPlaceWhileZooming() {
+        val initial = SetState()
+        val mount = TableAlignment()
+        assertEquals(-46, mount.shift(-50).baseCm)
+        assertEquals(0, mount.shift(60).baseCm)
+        assertEquals(15f, initial.tableTilt, 0f)
+        for (view in TableView.entries) for (full in listOf(true, false)) {
+            val flat = initial.copy(tableAlignment = mount, tableView = view, fullSet = full)
+            val deck = flat.miniatureDeck
+            val base = flat.tableSurfaceY + (deck.center.y - deck.size.y / 2) * flat.miniatureScale
+            assertEquals(-.36f, base, .00001f)
+            assertEquals(0f, flat.tableTilt, 0f)
+            assertEquals(initial.camera, flat.camera)
+            assertEquals(.01f, flat.copy(tableAlignment = mount.shift(1)).tableSurfaceY - flat.tableSurfaceY, .00001f)
+        }
+    }
 }

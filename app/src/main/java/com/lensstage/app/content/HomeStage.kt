@@ -16,6 +16,7 @@ import com.lensstage.app.TABLE_ID
 import com.lensstage.app.audio.SoundCue
 import com.lensstage.app.audio.StudioAudio
 import com.lensstage.app.domain.controlsInSight
+import com.lensstage.app.domain.TableAlignment
 import com.lensstage.app.domain.FloorDragAnchor
 import com.lensstage.app.domain.FramingMode
 import com.lensstage.app.domain.GestureDeltaFilter
@@ -282,6 +283,7 @@ fun HomeStage(studio: Boolean) {
             target.setFlash(0f)
         }
     }
+    var aligning by remember { mutableStateOf(false) }
     var handledRecenter by remember { mutableLongStateOf(state.recenterSeq) }
     LaunchedEffect(state.recenterSeq) {
         if (studio || state.space != Space.TABLE || state.recenterSeq == handledRecenter) return@LaunchedEffect
@@ -616,6 +618,22 @@ fun HomeStage(studio: Boolean) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val level = state.tableAlignment
+                if (aligning && level != null && preview == null) {
+                    Control("倾斜展示", tier = ControlTier.GHOST) {
+                        store.alignTable(null)
+                        aligning = false
+                    }
+                    for (cm in listOf(-5, -1, 1, 5)) {
+                        val moved = level.shift(cm)
+                        val direction = if (cm > 0) "升" else "降"
+                        Control("$direction ${abs(cm)} cm", enabled = moved != level, minHeight = 56.dp) {
+                            store.alignTable(moved)
+                        }
+                    }
+                    Control("完成", tier = ControlTier.PRIMARY) { aligning = false }
+                    return@Row
+                }
                 Control("造景", tier = ControlTier.GHOST) {
                     if (!navigator.restoreWindowContainer(DESK_ID, tag = "controls")) {
                         navigator.openWindowContainer(DESK_ID, tag = "controls")
@@ -634,6 +652,11 @@ fun HomeStage(studio: Boolean) {
                 }
                 Control("沙盘 · ${state.tableView.label}", enabled = preview == null, fontSize = 15.sp) {
                     store.cycleTableView()
+                }
+                Control(if (level == null) "贴桌" else "调桌高", chosen = level != null,
+                    enabled = preview == null, fontSize = 15.sp) {
+                    store.alignTable(level ?: TableAlignment())
+                    aligning = true
                 }
                 Control("归位", enabled = preview == null && handledRecenter == state.recenterSeq,
                     tier = ControlTier.GHOST, fontSize = 15.sp) {

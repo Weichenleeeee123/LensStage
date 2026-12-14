@@ -77,6 +77,7 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
                     val trialQuota: TrialQuota? = null,
                     internal val openSettingsSeq: Long = 0L,
                     internal val tablePick: TablePick = TablePick.ALL,
+                    internal val tableAlignment: TableAlignment? = null,
                     internal val tableView: TableView = TableView.STANDARD,
                     internal val recenterSeq: Long = 0,
                     internal val monitorRight: Boolean = false,
@@ -108,6 +109,8 @@ data class SetState(val props: List<Prop> = emptyList(), val selected: Int = NO_
 
     val subject: Prop? get() = props.firstOrNull { it.id == selected }
     val miniatureDeck by lazy { tableDeck(props, fullSet) }
+    internal val tableSurfaceY get() = tableAlignment?.surfaceY(miniatureDeck, miniatureScale) ?: -.22f
+    internal val tableTilt get() = if (tableAlignment == null) 15f else 0f
     val miniatureScale by lazy { tableScale(props, miniatureDeck) * tableView.zoom }
 }
 
@@ -820,10 +823,13 @@ object LensStageStore {
     }
 
     fun setTablePick(mode: TablePick) = mutable.update { it.copy(tablePick = mode) }
+    internal fun alignTable(alignment: TableAlignment?) = mutable.update {
+        if (it.space == Space.TABLE && tablePreview.value == null) it.copy(tableAlignment = alignment) else it
+    }
     fun cycleTableView() = mutable.update { it.copy(tableView = it.tableView.next()) }
     fun recenterTable() = mutable.update {
         if (it.space == Space.TABLE && tablePreview.value == null) {
-            it.copy(tableView = TableView.STANDARD, recenterSeq = it.recenterSeq + 1)
+            it.copy(tableView = TableView.STANDARD, tableAlignment = null, recenterSeq = it.recenterSeq + 1)
         } else it
     }
     fun swapMonitor() = mutable.update { it.copy(monitorRight = !it.monitorRight, finderMode = FinderMode.MONITOR) }

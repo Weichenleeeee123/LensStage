@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.tan
 
 private const val TABLE_LAMP_GUIDE_LENGTH = 2.95f
@@ -328,8 +329,8 @@ internal class FilmSetRenderer(
             root.enabled = false
             root.pose.setPosition(Vector3(0f, STAGE_EYE_HEIGHT, 0f))
         } else {
-            world.pose.setPosition(Vector3(0f, -.22f, state.tableView.depth))
-            world.pose.setEulerAngles(EulerAngles(15f, -9f, 0f))
+            world.pose.setPosition(Vector3(0f, state.tableSurfaceY, state.tableView.depth))
+            world.pose.setEulerAngles(EulerAngles(state.tableTilt, -9f, 0f))
         }
         deckTop = Entity().also { stageSet.addChild(it); it.setName("LensStage finished deck") }
         deckTopMesh = own(MeshResource.createWithMeshModel(
@@ -424,6 +425,36 @@ internal class FilmSetRenderer(
         tMark(-0.60f, 0.02f, 34f, crimsonTape)
         tMark(0.66f, 0.38f, -44f, amberTape)
         tMark(0.00f, 1.15f, 0f, amberTape)
+    }
+
+    private var deskContact: Entity? = null
+    private fun syncDeskContact(state: SetState) {
+        if (state.tableAlignment == null) {
+            deskContact?.enabled = false
+            return
+        }
+        val shadow = deskContact ?: Entity().also { base ->
+            stageGuides.addChild(base)
+            base.pose.setEulerAngles(EulerAngles(-90f, 0f, 0f))
+            val size = 64
+            val mask = IntArray(size * size) { i ->
+                val distance = maxOf(abs(i % size - 31.5f), abs(i / size - 31.5f))
+                (84f * ((31.5f - distance) / 4f).coerceIn(0f, 1f)).toInt() shl 24
+            }
+            val tex = texture(mask, size, size, "table contact")
+            val mat = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+                setDepthWrite(false)
+                setApplyToneMapping(false)
+                setBaseColor(Color4.WHITE)
+                setBaseColorTextureParameter(MaterialTextureParameter(tex, trilinearSampler()))
+            }
+            base.components.set(ModelComponent(contactMesh, mat))
+            deskContact = base
+        }
+        val deck = state.miniatureDeck
+        shadow.enabled = true
+        shadow.pose.setPosition(Vector3(deck.center.x, deck.center.y - deck.size.y * .5f, deck.center.z))
+        shadow.pose.setScaleVector(Vector3(deck.size.x * 1.10f, deck.size.z * 1.10f, 1f))
     }
 
     private fun syncDeck(deck: SetSurface) {
@@ -993,7 +1024,7 @@ internal class FilmSetRenderer(
             old.focal == state.focal && old.aspectScope == state.aspectScope &&
             old.displayedFinder == state.displayedFinder && old.style == state.style &&
             old.mrPipVisible == state.mrPipVisible && old.space == state.space &&
-            old.tableView == state.tableView && old.recenterSeq == state.recenterSeq &&
+            old.tableView == state.tableView && old.tableAlignment == state.tableAlignment && old.recenterSeq == state.recenterSeq &&
             (studio || old.board === state.board && old.anchorShotId == state.anchorShotId &&
                 old.recalledShotId == state.recalledShotId && old.axisGuideVisible == state.axisGuideVisible &&
                 old.activeMotionPlayback?.shotId == state.activeMotionPlayback?.shotId) &&
@@ -1027,10 +1058,12 @@ internal class FilmSetRenderer(
             frame.scale
         } else {
             val scale = state.miniatureScale
-            if (old?.tableView != state.tableView || old.recenterSeq != state.recenterSeq) {
-                world.pose.setPosition(Vector3(0f, -.22f, state.tableView.depth))
-                world.pose.setEulerAngles(EulerAngles(15f, -9f, 0f))
+            if (old?.tableView != state.tableView || old.recenterSeq != state.recenterSeq ||
+                old.tableAlignment != state.tableAlignment || old.tableSurfaceY != state.tableSurfaceY) {
+                world.pose.setPosition(Vector3(0f, state.tableSurfaceY, state.tableView.depth))
+                world.pose.setEulerAngles(EulerAngles(state.tableTilt, -9f, 0f))
             }
+            syncDeskContact(state)
             syncDeck(state.miniatureDeck)
             if (lastScale != scale) world.pose.setScaleVector(Vector3(scale))
             scale

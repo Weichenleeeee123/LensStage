@@ -162,6 +162,14 @@ enum class TableView(val label: String, val zoom: Float, val depth: Float) {
     fun next() = entries[(ordinal + 1) % entries.size]
 }
 
+/** Local height of the physical underside in the 98 cm tall MR window. */
+data class TableAlignment(val baseCm: Int = -36) {
+    init { require(baseCm in -46..0) }
+    fun shift(cm: Int) = copy(baseCm = (baseCm + cm).coerceIn(-46, 0))
+    fun surfaceY(deck: SetSurface, scale: Float) =
+        baseCm * .01f - (deck.center.y - deck.size.y * .5f) * scale
+}
+
 internal fun tableScale(props: List<Prop>, deck: SetSurface): Float {
     val half = deck.size * .5f
     val deckRadius = horizontalRadius(Bounds3(deck.center + half * -1f, deck.center + half))
