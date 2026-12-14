@@ -398,98 +398,170 @@ internal object MeshPrimitives {
         return result
     }
 
-    /** Revolves a 2D (r, y) profile 360 degrees around +Y axis with smooth outward normals. */
-    fun lathe(profile2D: List<Pair<Float, Float>>, segments: Int = 24): RawGeometry {
+    /** Revolves a 2D (r, y) profile 360 degrees around +Y axis with crease normal splitting and optional hollow walls. */
+    fun lathe(
+        profile2D: List<Pair<Float, Float>>,
+        segments: Int = 24,
+        open: Boolean = false,
+        thickness: Float = 0f
+    ): RawGeometry {
         if (profile2D.size < 2) throw CodeCadException("lathe 截面至少需要 2 个点")
-        val prof = profile2D.map { it.first.coerceAtLeast(0f) to it.second }
+        val cleaned = mutableListOf<Pair<Float, Float>>()
+        for (pt in profile2D) {
+            val p = pt.first.coerceAtLeast(0f) to pt.second
+            if (cleaned.isEmpty() ||
+                abs(cleaned.last().first - p.first) + abs(cleaned.last().second - p.second) > 1e-5f
+            ) {
+                cleaned += p
+            }
+        }
+        if (cleaned.size < 2) throw CodeCadException("lathe 截面至少需要 2 个不重合点")
         val segs = segments.coerceIn(6, 64)
+
+        val upwardSum = (0 until cleaned.lastIndex).sumOf { i ->
+            val dy = cleaned[i + 1].second - cleaned[i].second
+            if (dy > 1e-5f) 1L else if (dy < -1e-5f) -1L else 0L
+        }
+        val prof = if (upwardSum < 0L) cleaned.reversed() else cleaned
+
+        fun segNormal(a: Pair<Float, Float>, bPt: Pair<Float, Float>): Pair<Float, Float> {
+            val dr = bPt.first - a.first
+            val dy = bPt.second - a.second
+            val len = sqrt(dr * dr + dy * dy).coerceAtLeast(1e-6f)
+            return (dy / len) to (-dr / len)
+        }
+
+        val segNormals = Array(prof.size - 1) { i -> segNormal(prof[i], prof[i + 1]) }
         val b = Builder()
 
-        // Ensure side normals point outward from the Y axis
-        val segNormals = Array(prof.size - 1) { i ->
-            val dr = prof[i + 1].first - prof[i].first
-            val dy = prof[i + 1].second - prof[i].second
-            val len = sqrt(dr * dr + dy * dy).coerceAtLeast(1e-6f)
-            // If profile advances upward (+dy), outward normal has +nr = +dy, ny = -dr
-            (dy / len) to (-dr / len)
-        }
-        val upwardCount = (0 until prof.size - 1).sumOf { i ->
-            if (prof[i + 1].second >= prof[i].second) 1L else -1L
-        }
-        val sign = if (upwardCount >= 0L) 1f else -1f
-
-        val profNormals = Array(prof.size) { i ->
-            val nr: Float
-            val ny: Float
-            when (i) {
-                0 -> {
-                    nr = segNormals[0].first * sign
-                    ny = segNormals[0].second * sign
+        fun emitRevolutionWall(
+            pts: List<Pair<Float, Float>>,
+            normals2D: Array<Pair<Float, Float>>,
+            invertSide: Boolean
+        ) {
+            for (i in 0 until pts.lastIndex) {
+                val nCur = normals2D[i]
+                fun blendedNormal(idx: Int): Pair<Float, Float> {
+                    val otherIdx = if (idx == i) i - 1 else i + 1
+                    val neighbor = normals2D.getOrNull(otherIdx) ?: return nCur
+                    val d = nCur.first * neighbor.first + nCur.second * neighbor.second
+                    if (d < 0.72f) return nCur
+                    val nx = (nCur.first + neighbor.first) * 0.5f
+                    val ny = (nCur.second + neighbor.second) * 0.5f
+                    val nl = sqrt(nx * nx + ny * ny).coerceAtLeast(1e-5f)
+                    return (nx / nl) to (ny / nl)
                 }
-                prof.lastIndex -> {
-                    nr = segNormals.last().first * sign
-                    ny = segNormals.last().second * sign
+                val (r0, y0) = pts[i]
+                val (r1, y1) = pts[i + 1]
+                val (nr0, ny0) = blendedNormal(i).let { if (invertSide) -it.first to -it.second else it }
+                val (nr1, ny1) = blendedNormal(i + 1).let { if (invertSide) -it.first to -it.second else it }
+                val ring0 = IntArray(segs + 1) { s ->
+                    val u = (2.0 * PI * s / segs).toFloat()
+                    val cu = cos(u); val su = -sin(u)
+                    b.vertex(r0 * cu, y0, r0 * su, nr0 * cu, ny0, nr0 * su)
                 }
-                else -> {
-                    nr = (segNormals[i - 1].first + segNormals[i].first) * 0.5f * sign
-                    ny = (segNormals[i - 1].second + segNormals[i].second) * 0.5f * sign
+                val ring1 = IntArray(segs + 1) { s ->
+                    val u = (2.0 * PI * s / segs).toFloat()
+                    val cu = cos(u); val su = -sin(u)
+                    b.vertex(r1 * cu, y1, r1 * su, nr1 * cu, ny1, nr1 * su)
+                }
+                for (s in 0 until segs) {
+                    when {
+                        r0 <= 1e-4f && r1 <= 1e-4f -> Unit
+                        r0 <= 1e-4f -> {
+                            if (invertSide) b.tri(ring0[s], ring1[s], ring1[s + 1])
+                            else b.tri(ring0[s], ring1[s + 1], ring1[s])
+                        }
+                        r1 <= 1e-4f -> {
+                            if (invertSide) b.tri(ring0[s], ring1[s], ring0[s + 1])
+                            else b.tri(ring0[s], ring0[s + 1], ring1[s])
+                        }
+                        invertSide -> b.quad(ring0[s], ring1[s], ring1[s + 1], ring0[s + 1])
+                        else -> b.quad(ring0[s], ring0[s + 1], ring1[s + 1], ring1[s])
+                    }
                 }
             }
-            val len = sqrt(nr * nr + ny * ny)
-            if (len < 1e-5f) 1f to 0f else (nr / len) to (ny / len)
         }
 
-        val rings = Array(prof.size) { pIdx ->
-            val (r, y) = prof[pIdx]
-            val (nr, ny) = profNormals[pIdx]
-            IntArray(segs + 1) { sIdx ->
-                val u = (2.0 * PI * sIdx / segs).toFloat()
+        fun emitDiscCap(r: Float, y: Float, ny: Float) {
+            if (r <= 1e-4f) return
+            val center = b.vertex(0f, y, 0f, 0f, ny, 0f)
+            val rim = IntArray(segs + 1) { s ->
+                val u = (2.0 * PI * s / segs).toFloat()
+                b.vertex(r * cos(u), y, -r * sin(u), 0f, ny, 0f)
+            }
+            for (s in 0 until segs) {
+                if (ny > 0f) b.tri(center, rim[s], rim[s + 1])
+                else b.tri(center, rim[s + 1], rim[s])
+            }
+        }
+
+        fun emitRimBridge(outerPt: Pair<Float, Float>, innerPt: Pair<Float, Float>, isTop: Boolean) {
+            val dr = innerPt.first - outerPt.first
+            val dy = innerPt.second - outerPt.second
+            val l = sqrt(dr * dr + dy * dy).coerceAtLeast(1e-6f)
+            var nr = if (isTop) -dy / l else dy / l
+            var ny = if (isTop) dr / l else -dr / l
+            if (isTop && ny < 0f && abs(dr) > abs(dy)) { nr = -nr; ny = -ny }
+            if (!isTop && ny > 0f && abs(dr) > abs(dy)) { nr = -nr; ny = -ny }
+            val rOut = IntArray(segs + 1) { s ->
+                val u = (2.0 * PI * s / segs).toFloat()
                 val cu = cos(u); val su = -sin(u)
-                b.vertex(r * cu, y, r * su, nr * cu, ny, nr * su)
+                b.vertex(outerPt.first * cu, outerPt.second, outerPt.first * su, nr * cu, ny, nr * su)
+            }
+            val rIn = IntArray(segs + 1) { s ->
+                val u = (2.0 * PI * s / segs).toFloat()
+                val cu = cos(u); val su = -sin(u)
+                b.vertex(innerPt.first * cu, innerPt.second, innerPt.first * su, nr * cu, ny, nr * su)
+            }
+            for (s in 0 until segs) {
+                val p0 = rOut[s]; val p1 = rOut[s + 1]; val p2 = rIn[s + 1]; val p3 = rIn[s]
+                if (isTop) b.quad(p0, p1, p2, p3) else b.quad(p0, p3, p2, p1)
             }
         }
 
-        for (pIdx in 0 until prof.lastIndex) {
-            for (sIdx in 0 until segs) {
-                val a = rings[pIdx][sIdx]
-                val bIdx = rings[pIdx][sIdx + 1]
-                val c = rings[pIdx + 1][sIdx + 1]
-                val d = rings[pIdx + 1][sIdx]
-                if (sign >= 0f) {
-                    b.quad(a, bIdx, c, d)
-                } else {
-                    b.quad(a, d, c, bIdx)
+        if (!open && thickness <= 0f) {
+            emitRevolutionWall(prof, segNormals, invertSide = false)
+            emitDiscCap(prof.first().first, prof.first().second, -1f)
+            emitDiscCap(prof.last().first, prof.last().second, 1f)
+            return b.build()
+        }
+
+        val maxR = prof.maxOf { it.first }.coerceAtLeast(0.02f)
+        val t = (if (thickness > 0f) thickness else maxR * 0.14f).coerceIn(0.004f, maxR * 0.45f)
+        val inner = ArrayList<Pair<Float, Float>>(prof.size)
+        for (i in prof.indices) {
+            val (r, y) = prof[i]
+            val nIn = when (i) {
+                0 -> -segNormals[0].first to -segNormals[0].second
+                prof.lastIndex -> -segNormals.last().first to -segNormals.last().second
+                else -> {
+                    val ax = -(segNormals[i - 1].first + segNormals[i].first)
+                    val ay = -(segNormals[i - 1].second + segNormals[i].second)
+                    val al = sqrt(ax * ax + ay * ay)
+                    if (al < 1e-4f) (-segNormals[i].first to -segNormals[i].second)
+                    else {
+                        val ux = ax / al; val uy = ay / al
+                        val cosHalf = (ux * (-segNormals[i].first) + uy * (-segNormals[i].second)).coerceAtLeast(0.45f)
+                        (ux / cosHalf) to (uy / cosHalf)
+                    }
                 }
             }
-        }
-
-        // Auto-cap open bottom/top rims where r > 0
-        val bottom = prof.first()
-        if (bottom.first > 1e-4f) {
-            val nyCap = if (sign >= 0f) -1f else 1f
-            val center = b.vertex(0f, bottom.second, 0f, 0f, nyCap, 0f)
-            val rim = IntArray(segs + 1) { sIdx ->
-                val u = (2.0 * PI * sIdx / segs).toFloat()
-                b.vertex(bottom.first * cos(u), bottom.second, -bottom.first * sin(u), 0f, nyCap, 0f)
-            }
-            for (sIdx in 0 until segs) {
-                if (nyCap < 0f) b.tri(center, rim[sIdx + 1], rim[sIdx])
-                else b.tri(center, rim[sIdx], rim[sIdx + 1])
+            if (r <= 1e-4f) {
+                inner += 0f to (y + nIn.second * t)
+            } else if (i == 0 || i == prof.lastIndex) {
+                val inwardSign = if (nIn.first < 0f) -1f else 1f
+                val rIn = (r + inwardSign * t).coerceAtLeast(0.002f)
+                inner += rIn to y
+            } else {
+                inner += (r + nIn.first * t).coerceAtLeast(0.002f) to (y + nIn.second * t)
             }
         }
-        val top = prof.last()
-        if (top.first > 1e-4f) {
-            val nyCap = if (sign >= 0f) 1f else -1f
-            val center = b.vertex(0f, top.second, 0f, 0f, nyCap, 0f)
-            val rim = IntArray(segs + 1) { sIdx ->
-                val u = (2.0 * PI * sIdx / segs).toFloat()
-                b.vertex(top.first * cos(u), top.second, -top.first * sin(u), 0f, nyCap, 0f)
-            }
-            for (sIdx in 0 until segs) {
-                if (nyCap > 0f) b.tri(center, rim[sIdx], rim[sIdx + 1])
-                else b.tri(center, rim[sIdx + 1], rim[sIdx])
-            }
-        }
+        val innerSegNormals = Array(inner.size - 1) { i -> segNormal(inner[i], inner[i + 1]) }
+        emitRevolutionWall(prof, segNormals, invertSide = false)
+        emitRevolutionWall(inner, innerSegNormals, invertSide = true)
+        if (prof.first().first > 1e-4f) emitRimBridge(prof.first(), inner.first(), isTop = false)
+        if (prof.last().first > 1e-4f) emitRimBridge(prof.last(), inner.last(), isTop = true)
         return b.build()
     }
 
@@ -600,20 +672,155 @@ internal object MeshPrimitives {
         return b.build()
     }
 
+    @JvmName("placedGeo")
+    fun placed(geo: RawGeometry, transform: Mat4): RawGeometry = geo.placed(transform)
+
     private fun RawGeometry.placed(transform: Mat4): RawGeometry {
         val positions = positions.copyOf()
         val normals = normals.copyOf()
+        val nMat = transform.inverseTranspose3x3()
+        val flip = transform.det3x3() < 0f
         for (i in positions.indices step 3) {
-            val (x, y, z) = V3(positions[i], positions[i + 1], positions[i + 2])
+            val x = positions[i]; val y = positions[i + 1]; val z = positions[i + 2]
             positions[i] = transform.transformX(x, y, z)
             positions[i + 1] = transform.transformY(x, y, z)
             positions[i + 2] = transform.transformZ(x, y, z)
-            val (nx, ny, nz) = V3(normals[i], normals[i + 1], normals[i + 2])
-            normals[i] = transform.transformX(nx, ny, nz) - transform.m[12]
-            normals[i + 1] = transform.transformY(nx, ny, nz) - transform.m[13]
-            normals[i + 2] = transform.transformZ(nx, ny, nz) - transform.m[14]
+            val nx = normals[i]; val ny = normals[i + 1]; val nz = normals[i + 2]
+            val tnx = nMat[0] * nx + nMat[1] * ny + nMat[2] * nz
+            val tny = nMat[3] * nx + nMat[4] * ny + nMat[5] * nz
+            val tnz = nMat[6] * nx + nMat[7] * ny + nMat[8] * nz
+            val nl = sqrt(tnx * tnx + tny * tny + tnz * tnz).coerceAtLeast(1e-6f)
+            normals[i] = tnx / nl; normals[i + 1] = tny / nl; normals[i + 2] = tnz / nl
         }
-        return RawGeometry(positions, normals, indices)
+        val idx = indices.copyOf()
+        if (flip) {
+            for (i in idx.indices step 3) {
+                val tmp = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = tmp
+            }
+        }
+        return RawGeometry(positions, normals, idx)
+    }
+
+    fun axisTransform(axis: String): Mat4 = when (axis.lowercase()) {
+        "y" -> Mat4.identity()
+        "z" -> Mat4.rotateEulerDeg(90f, 0f, 0f)
+        "x" -> Mat4.rotateEulerDeg(0f, 0f, -90f)
+        else -> error("Invalid axis '$axis'")
+    }
+
+    fun taperRod(start: V3, end: V3, rb: Float, rt: Float, segs: Int, overlap: Float): RawGeometry {
+        val d = end + start * -1f
+        val length = sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+        val cyl = cylinder(rb, rt, length + 2f * overlap, segs)
+        val frame = AssemblyFrames.facing((start + end) * .5f, d) * Mat4.rotateEulerDeg(90f, 0f, 0f)
+        return cyl.placed(frame)
+    }
+
+    fun disc(r: Float, thickness: Float, axis: String, segs: Int): RawGeometry =
+        cylinder(r, r, thickness, segs).placed(axisTransform(axis))
+
+    fun ring(majorR: Float, minorR: Float, axis: String, segs: Int): RawGeometry =
+        torus(majorR, minorR, segs).placed(axisTransform(axis))
+
+    fun roundedBox(w: Float, h: Float, d: Float, radius: Float): RawGeometry {
+        val maxB = minOf(w, h, d) * 0.35f
+        val b = radius.coerceIn(minOf(0.001f, maxB), maxB)
+        val ox = w * 0.5f; val oy = h * 0.5f; val oz = d * 0.5f
+        val ix = (ox - b).coerceAtLeast(0f)
+        val iy = (oy - b).coerceAtLeast(0f)
+        val iz = (oz - b).coerceAtLeast(0f)
+        val mesh = Builder()
+        fun sub(a: V3, q: V3) = V3(a.x - q.x, a.y - q.y, a.z - q.z)
+        fun cross(a: V3, q: V3) = V3(a.y * q.z - a.z * q.y, a.z * q.x - a.x * q.z, a.x * q.y - a.y * q.x)
+        fun dot(a: V3, q: V3) = a.x * q.x + a.y * q.y + a.z * q.z
+
+        fun addTri(a: V3, bPt: V3, c: V3, outwardHint: V3) {
+            var n = cross(sub(bPt, a), sub(c, a))
+            val nl = sqrt(dot(n, n))
+            if (nl < 1e-8f) return
+            n = n * (1f / nl)
+            val flip = dot(n, outwardHint) < 0f
+            if (flip) n = n * -1f
+            val i0 = mesh.vertex(a.x, a.y, a.z, n.x, n.y, n.z)
+            val i1 = mesh.vertex(bPt.x, bPt.y, bPt.z, n.x, n.y, n.z)
+            val i2 = mesh.vertex(c.x, c.y, c.z, n.x, n.y, n.z)
+            if (flip) mesh.tri(i0, i2, i1) else mesh.tri(i0, i1, i2)
+        }
+
+        fun addQuad(p0: V3, p1: V3, p2: V3, p3: V3) {
+            val center = (p0 + p1 + p2 + p3) * 0.25f
+            var n = cross(sub(p1, p0), sub(p2, p0))
+            val nl = sqrt(dot(n, n))
+            if (nl < 1e-8f) return
+            n = n * (1f / nl)
+            val flip = dot(n, center) < 0f
+            if (flip) n = n * -1f
+            val i0 = mesh.vertex(p0.x, p0.y, p0.z, n.x, n.y, n.z)
+            val i1 = mesh.vertex(p1.x, p1.y, p1.z, n.x, n.y, n.z)
+            val i2 = mesh.vertex(p2.x, p2.y, p2.z, n.x, n.y, n.z)
+            val i3 = mesh.vertex(p3.x, p3.y, p3.z, n.x, n.y, n.z)
+            if (flip) mesh.quad(i0, i3, i2, i1) else mesh.quad(i0, i1, i2, i3)
+        }
+
+        for (sx in listOf(-1f, 1f)) {
+            addQuad(V3(sx * ox, -iy, -iz), V3(sx * ox, -iy, iz), V3(sx * ox, iy, iz), V3(sx * ox, iy, -iz))
+        }
+        for (sy in listOf(-1f, 1f)) {
+            addQuad(V3(-ix, sy * oy, -iz), V3(ix, sy * oy, -iz), V3(ix, sy * oy, iz), V3(-ix, sy * oy, iz))
+        }
+        for (sz in listOf(-1f, 1f)) {
+            addQuad(V3(-ix, -iy, sz * oz), V3(ix, -iy, sz * oz), V3(ix, iy, sz * oz), V3(-ix, iy, sz * oz))
+        }
+        for (sy in listOf(-1f, 1f)) for (sz in listOf(-1f, 1f)) {
+            addQuad(V3(-ix, sy * oy, sz * iz), V3(ix, sy * oy, sz * iz), V3(ix, sy * iy, sz * oz), V3(-ix, sy * iy, sz * oz))
+        }
+        for (sx in listOf(-1f, 1f)) for (sz in listOf(-1f, 1f)) {
+            addQuad(V3(sx * ox, -iy, sz * iz), V3(sx * ox, iy, sz * iz), V3(sx * ix, iy, sz * oz), V3(sx * ix, -iy, sz * oz))
+        }
+        for (sx in listOf(-1f, 1f)) for (sy in listOf(-1f, 1f)) {
+            addQuad(V3(sx * ox, sy * iy, -iz), V3(sx * ox, sy * iy, iz), V3(sx * ix, sy * oy, iz), V3(sx * ix, sy * oy, -iz))
+        }
+        for (sx in listOf(-1f, 1f)) for (sy in listOf(-1f, 1f)) for (sz in listOf(-1f, 1f)) {
+            val px = V3(sx * ox, sy * iy, sz * iz)
+            val py = V3(sx * ix, sy * oy, sz * iz)
+            val pz = V3(sx * ix, sy * iy, sz * oz)
+            addTri(px, py, pz, (px + py + pz) * (1f / 3f))
+        }
+        return mesh.build()
+    }
+
+    fun wedge(w: Float, h: Float, d: Float): RawGeometry =
+        extrude(listOf(-d * 0.5f to 0f, d * 0.5f to 0f, -d * 0.5f to h), w)
+            .placed(Mat4.rotateEulerDeg(0f, -90f, 0f))
+
+    fun arcTube(center: V3, r: Float, startDeg: Float, endDeg: Float, tubeR: Float, axis: String, segs: Int): RawGeometry {
+        val steps = (kotlin.math.ceil(abs(endDeg - startDeg) / 12f).toInt()).coerceIn(6, 48)
+        val pts = List(steps + 1) { i ->
+            val deg = startDeg + (endDeg - startDeg) * (i.toFloat() / steps)
+            val rad = Math.toRadians(deg.toDouble()).toFloat()
+            val c = r * cos(rad); val s = r * sin(rad)
+            when (axis.lowercase()) {
+                "z" -> V3(center.x + c, center.y + s, center.z)
+                "x" -> V3(center.x, center.y + c, center.z + s)
+                "y" -> V3(center.x + c, center.y, center.z + s)
+                else -> error("Invalid axis '$axis'")
+            }
+        }
+        return tube(pts, tubeR, segs)
+    }
+
+    fun dome(r: Float, h: Float, segs: Int, thickness: Float): RawGeometry {
+        val cols = segs.coerceIn(8, 64)
+        val lat = (cols / 2).coerceIn(6, 20)
+        val outer = (0..lat).map { k ->
+            val phi = (PI * 0.5 * k / lat).toFloat()
+            (r * cos(phi)) to (h * sin(phi))
+        }
+        return if (thickness > 0f) {
+            lathe(outer, cols, open = true, thickness = thickness.coerceIn(0.004f, minOf(r, h) * 0.45f))
+        } else {
+            lathe(outer, cols, open = false, thickness = 0f)
+        }
     }
 
     private fun combine(parts: List<RawGeometry>): RawGeometry {
