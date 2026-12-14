@@ -534,13 +534,30 @@ internal fun SetState.continuityAnchorPath(): String? = anchorShotId?.let { id -
     (board + archivedShots).firstOrNull { it.id == id }?.generatedReferencePath()
 }
 
-internal fun SetState.exposurePrompt(continuity: String?, actionPrompt: String = ""): String = filmPrompt(
-    props, camera, focal, style, script, aspectScope,
-    customStylePrompt.ifBlank {
-        if (castImagePath?.let(::File)?.isFile == true) "Match the cast reference for appearance and wardrobe; take visual direction from the scene description."
-        else builtInCastStyle?.direction.orEmpty()
-    },
-    shotActionPrompt = actionPrompt,
-    hasContinuityAnchor = continuity != null,
-    liveAction = customStylePrompt.isBlank(),
-)
+internal fun SetState.exposurePrompt(
+    continuity: String?,
+    actionPrompt: String = "",
+    blocking: BlockingReport? = null,
+    auxMode: AuxReferenceMode? = null,
+): String {
+    val hasCastPhoto = castImagePath?.let(::File)?.isFile == true
+    val resolvedBlocking = blocking ?: analyzeBlocking(props, camera, focal, aspectScope)
+    val resolvedAux = auxMode ?: when {
+        continuity != null -> AuxReferenceMode.CONTINUITY
+        hasCastPhoto -> AuxReferenceMode.CUSTOM_CAST
+        resolvedBlocking.actors.isNotEmpty() -> AuxReferenceMode.POSE_MAP
+        else -> AuxReferenceMode.NONE
+    }
+    return filmPrompt(
+        props, camera, focal, style, script, aspectScope,
+        customStylePrompt.ifBlank {
+            if (hasCastPhoto) "Match the cast reference for appearance and wardrobe; take visual direction from the scene description."
+            else builtInCastStyle?.direction.orEmpty()
+        },
+        shotActionPrompt = actionPrompt,
+        hasContinuityAnchor = continuity != null,
+        liveAction = customStylePrompt.isBlank(),
+        blocking = resolvedBlocking,
+        auxMode = resolvedAux,
+    )
+}

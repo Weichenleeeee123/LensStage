@@ -33,6 +33,8 @@ data class BlockingKeyframe(
     val props: List<Prop>,
     val guideFile: File,
     val guideMillis: Double,
+    val poseFile: File? = null,
+    internal val blocking: BlockingReport? = null,
 ) {
     internal fun rehearse(
         endCamera: Camera, endProps: List<Prop>, durationMs: Long, style: Style, script: String,
@@ -119,7 +121,8 @@ data class MotionClip(
     val endCamera: Camera,
     val endGuide: File,
     val endImage: String? = null,
-    val endSource: String = "生成中"
+    val endSource: String = "生成中",
+    val endPoseFile: File? = null,
 )
 
 /** Pure-Kotlin kinematics translator decomposing 6DoF camera poses in local camera space. */

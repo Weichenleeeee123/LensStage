@@ -111,7 +111,7 @@ class Wave6FinalPolishTest {
             stock(4, Asset.REACH, V3(0f, 0f, -.08f)).copy(actorName = "TooClose"),
         )
         val prompt = filmPrompt(props, Camera(V3(), 0f, 0f), 85, Style.RAIN, "")
-        assertTrue(prompt.contains("Actor blocking: InFrame"))
+        assertTrue(prompt.contains("A: InFrame · 伸探"))
         for (name in listOf("BehindCamera", "OutsideFrame", "TooClose")) assertFalse(prompt.contains(name))
     }
 

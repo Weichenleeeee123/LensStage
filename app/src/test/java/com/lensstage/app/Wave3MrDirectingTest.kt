@@ -99,7 +99,7 @@ class Wave3MrDirectingTest {
             assertEquals("侦探 林 · 跪望", posed.label)
             assertEquals("对峙", original.label)
             assertEquals("对峙", original.copy(actorName = " ").label)
-            assertTrue(filmPrompt(listOf(posed), Camera(), 24, Style.RAIN, "").contains("Actor blocking: 侦探 林 · 跪望"))
+            assertTrue(filmPrompt(listOf(posed), Camera(), 24, Style.RAIN, "").contains("A: 侦探 林 · 跪望"))
             assertThrows(IllegalArgumentException::class.java) { store.changeActorPose(original.id, Asset.TABLE) }
             store.undo()
             changes--

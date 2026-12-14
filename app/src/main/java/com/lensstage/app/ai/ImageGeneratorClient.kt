@@ -2,9 +2,11 @@ package com.lensstage.app.ai
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import com.lensstage.app.domain.AuxReferenceMode
 import com.lensstage.app.domain.CONTINUITY_DIRECTION
 import com.lensstage.app.domain.Still
 import com.lensstage.app.domain.Style
+import com.lensstage.app.domain.withAuxiliaryReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -98,8 +100,5 @@ internal class ImageGeneratorClient(
     }
 }
 
-internal fun String.withContinuityReference(present: Boolean) = when {
-    present && !contains(CONTINUITY_DIRECTION) -> "$this $CONTINUITY_DIRECTION".trim()
-    !present && contains(CONTINUITY_DIRECTION) -> replace(" $CONTINUITY_DIRECTION", "").replace(CONTINUITY_DIRECTION, "").trim()
-    else -> this
-}
+internal fun String.withContinuityReference(present: Boolean) =
+    withAuxiliaryReference(if (present) AuxReferenceMode.CONTINUITY else AuxReferenceMode.NONE)

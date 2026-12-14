@@ -12,7 +12,7 @@ private const val DEFAULT_RENDER_HEIGHT = 576
 private const val MIN_ACTOR_DEPTH_METERS = 0.1f
 private const val MIN_VISIBLE_PIXELS = 30
 
-internal data class ProjectedJoint(
+data class ProjectedJoint(
     val name: String,
     val x: Float,
     val y: Float,
@@ -20,7 +20,7 @@ internal data class ProjectedJoint(
     val visible: Boolean = true,
 )
 
-internal data class ActorSkeleton2D(
+data class ActorSkeleton2D(
     val actorId: Int,
     val propId: Int,
     val asset: Asset,
@@ -30,14 +30,14 @@ internal data class ActorSkeleton2D(
     val figureIndex: Int = 0,
 )
 
-internal data class ScreenBounds(
+data class ScreenBounds(
     val minX: Float,
     val maxX: Float,
     val minY: Float,
     val maxY: Float,
 )
 
-internal data class ActorBlocking(
+data class ActorBlocking(
     val slot: String,
     val propId: Int,
     val asset: Asset,
@@ -52,7 +52,7 @@ internal data class ActorBlocking(
     val occludedTorso: Boolean = false,
 )
 
-internal data class BlockingReport(
+data class BlockingReport(
     val actors: List<ActorBlocking>,
     val skeletons: List<ActorSkeleton2D>,
 )
