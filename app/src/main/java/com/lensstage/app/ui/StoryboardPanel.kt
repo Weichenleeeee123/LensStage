@@ -23,11 +23,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -86,11 +84,11 @@ internal fun BoxScope.ScopeMatte() {
 }
 
 @Composable
-internal fun BoxScope.BoardStill(bitmap: Bitmap, aspectScope: Boolean, alpha: Float = 1f, tint: ColorFilter? = null) {
+internal fun BoxScope.BoardStill(bitmap: Bitmap, aspectScope: Boolean, description: String = "分镜预览") {
     // Native widescreen frames occupy the aperture. A 16:9 frame retains its baked guide alignment.
     val nativeScope = aspectScope && bitmap.width.toFloat() / bitmap.height > 2.2f
     val frame = Modifier.align(Alignment.Center).fillMaxWidth().fillMaxHeight(if (nativeScope) SCOPE_FRACTION else 1f)
-    Image(bitmap.asImageBitmap(), "电影剧照", frame.alpha(alpha), contentScale = ContentScale.FillBounds, colorFilter = tint)
+    Image(bitmap.asImageBitmap(), description, frame, contentScale = ContentScale.FillBounds)
 }
 
 internal suspend fun decodeBoundedBitmap(ctx: Context, path: String?, maxDim: Int = 1280): Bitmap? {
@@ -149,7 +147,7 @@ private fun CompareSplitView(
                     }
                 }
         ) {
-            stillBitmap?.let { BoardStill(it, aspectScope) }
+            stillBitmap?.let { BoardStill(it, aspectScope, "AI 剧照") }
             guideBitmap?.let { bmp ->
                 Image(
                     bmp.asImageBitmap(),
@@ -487,7 +485,7 @@ private fun ReviewInspection(
                         val source = if (endFrame) {
                             if (generatingEnd) "正在出尾帧…" else motion?.endSource?.takeUnless { it == "生成中" } ?: "白模可查看"
                         } else frame.source
-                        if (generating || source == "生成中" || (if (endFrame) motion?.generatedEndPath() else stillPath) == null) {
+                        if (generating || source.startsWith("离线实拍") || source == "生成中" || (if (endFrame) motion?.generatedEndPath() else stillPath) == null) {
                             StatusPill(source, pulsing = generating || endFrame && generatingEnd,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
                         }
@@ -589,7 +587,7 @@ internal fun StudioShotReveal(frame: Still, onContinue: () -> Unit) = key(frame.
             } else {
                 Box(Modifier.fillMaxHeight().aspectRatio(BOARD_FRAME_ASPECT, matchHeightConstraintsFirst = true)
                     .clip(RoundedCornerShape(10.dp)).background(Color.Black)) {
-                    guide?.let { BoardStill(it, frame.aspectScope) }
+                    guide?.let { BoardStill(it, frame.aspectScope, "白模") }
                     if (frame.aspectScope) ScopeMatte()
                     StatusPill(if (waiting) "白模已拍下 · 正在出剧照" else frame.source,
                         pulsing = waiting, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp))
@@ -609,8 +607,8 @@ internal fun StudioShotReveal(frame: Still, onContinue: () -> Unit) = key(frame.
 
 internal fun shotStatus(source: String, hasStill: Boolean): String = when {
     source == "生成中" -> "生成中"
+    source.startsWith("离线实拍") -> if (hasStill) "重绘失败" else "生成失败"
     hasStill -> "AI 剧照"
-    source.startsWith("离线实拍") -> "生成失败"
     source.startsWith("白模草稿") -> "白模"
     else -> "仅白模"
 }

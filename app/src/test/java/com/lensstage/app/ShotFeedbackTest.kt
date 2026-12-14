@@ -9,6 +9,7 @@ import org.junit.Test
 
 class ShotFeedbackTest {
     @Test fun localGuideCannotPassForGeneratedStill() {
+        assertEquals("重绘失败", shotStatus("离线实拍 · HTTP 429", true))
         assertEquals("生成失败", shotStatus("离线实拍 · HTTP 429", false))
         assertEquals("白模", shotStatus("白模草稿", false))
         assertEquals("生成中", shotStatus("生成中", false))
