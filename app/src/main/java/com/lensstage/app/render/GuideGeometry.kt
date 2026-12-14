@@ -127,7 +127,8 @@ internal data class Draw(
     val shade: Float,
     val casts: Boolean,
     val color: V3? = null,
-    val emissive: Float = 0f
+    val emissive: Float = 0f,
+    val actorId: Int = 0,
 )
 
 internal class GuideGeometry(private val assets: AssetManager) {
@@ -154,11 +155,13 @@ internal class GuideGeometry(private val assets: AssetManager) {
                 }
                 spec.children.forEach { primitive(it, m) }
             }
+            var nextActorId = 0
             for (p in props) {
                 if (p.lamp != null) continue
+                val actorId = if (p.actorAsset != null) ++nextActorId else 0
                 val m = transform(p.position, p.rotation, V3(p.scale, p.scale, p.scale))
                 when (val model = p.model) {
-                    is Model.Stock -> add(Draw(get("models/${model.asset.name.lowercase()}.glb"), m, .82f, true))
+                    is Model.Stock -> add(Draw(get("models/${model.asset.name.lowercase()}.glb"), m, .82f, true, actorId = actorId))
                     is Model.Blueprint -> primitive(model.root, m)
                     is Model.CodeMesh -> {
                         val key = "${model.title}\n${model.code}"
