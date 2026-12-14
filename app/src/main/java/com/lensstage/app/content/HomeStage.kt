@@ -112,9 +112,9 @@ fun HomeStage(studio: Boolean) {
     var storyboardEntity by remember { mutableStateOf<Entity?>(null) }
     var studioHud by remember { mutableStateOf(false) }
     val entryShot = remember { state.board.maxOfOrNull { it.number } ?: 0 }
-    var dismissedShot by remember { mutableStateOf<String?>(null) }
-    val latestExposure = if (studio) state.latestStudioExposure(entryShot, dismissedShot) else null
-    val showReveal = studioHud && latestExposure != null
+    var reviewId by remember { mutableStateOf<String?>(null) }
+    val latestExposure = if (studio) state.latestStudioExposure(entryShot, null) else null
+    val showReveal = studioHud && latestExposure != null && reviewId == latestExposure.id
     var returnToReview by remember { mutableStateOf(false) }
 
     fun showStudioHud(visible: Boolean) {
@@ -122,7 +122,7 @@ fun HomeStage(studio: Boolean) {
         val snapshot = store.state.value
         barEntity?.enabled = visible
         osdEntity?.enabled = visible && snapshot.monitorVisible && snapshot.recording
-        storyboardEntity?.enabled = visible && snapshot.board.isNotEmpty()
+        storyboardEntity?.enabled = visible && showReveal
         renderer?.showHud(visible, snapshot)
     }
     var returning by remember { mutableStateOf(false) }
@@ -599,7 +599,7 @@ fun HomeStage(studio: Boolean) {
     }
     SpatialView(modifier = Modifier.fillMaxSize().then(tap).then(drag).then(scale).then(rotate), attachments = {
         AttachmentPanel("director") {
-            if (studio) StudioBar(studioReady, showReveal) { review ->
+            if (studio) StudioBar(studioReady, showReveal, latestExposure, { reviewId = it }) { review ->
                 if (studioReady) {
                     returnToReview = review
                     store.finishConstruction()
@@ -647,7 +647,7 @@ fun HomeStage(studio: Boolean) {
         if (studio) {
             AttachmentPanel("storyboard") {
                 if (showReveal) latestExposure?.let { shot ->
-                    StudioShotReveal(shot) { dismissedShot = shot.id }
+                    StudioShotReveal(shot) { reviewId = null }
                 }
             }
         }

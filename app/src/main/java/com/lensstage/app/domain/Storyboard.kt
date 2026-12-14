@@ -87,6 +87,10 @@ fun filmPrompt(
         "Lens %d mm, camera (%.2f, %.2f, %.2f) m, yaw %.1f°, pitch %.1f°.",
         mm, camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.pitch)
     return listOf(framingPrefix,
+        "Image 1 is a blocking model. Use its geometry as a layout guide only. Rebuild the visible location at full scale.",
+        if (customStylePrompt.isBlank()) "Create a photorealistic live-action feature film frame with believable materials, surface wear, atmospheric depth and real adult performers with natural skin, hair and fabric. Replace all jointed mannequins and plaster surfaces. Never return a tinted render, figurines or a miniature." else
+            "Realize performers and finished environments in the requested art direction, replacing the proxy geometry.",
+        "Preserve visible actor count, screen positions, pose, silhouette, perspective and key light directions. Keep off-camera subjects out.",
         "Follow image 1 precisely for framing, blocking, occlusion and cast shadows. Image 2 fixes cast identity and wardrobe.",
         if (hasContinuityAnchor) CONTINUITY_DIRECTION else "",
         customStylePrompt.trim().ifBlank { style.direction }, script.trim(), framing, angle,

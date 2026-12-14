@@ -779,7 +779,8 @@ private suspend fun directStudioVoice(instruction: String, baseline: SetState): 
 }
 
 @Composable
-internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (review: Boolean) -> Unit) {
+internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean,
+                       latest: Still?, showReview: (String?) -> Unit, onReturn: (review: Boolean) -> Unit) {
     val store = LensStageStore
     val snapshot = store.state.collectAsState()
     val controls by remember {
@@ -894,6 +895,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
             captureBlocking(start = false)
             return
         }
+        showReview(null)
         val pressed = android.os.SystemClock.elapsedRealtimeNanos()
         if (pressed - lastCapture < 300_000_000L) return
         lastCapture = pressed
@@ -906,7 +908,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
             busy = false
         }
     }
-    val shutterAction by rememberUpdatedState { if (!revealVisible) capture() }
+    val shutterAction by rememberUpdatedState { capture() }
     LaunchedEffect(studioReady) {
         if (!studioReady) return@LaunchedEffect
         while (true) {
@@ -916,7 +918,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
     }
 
     Column(
-        Modifier.width(if (more) 920.dp else if (walkPad) 760.dp else 590.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
+        Modifier.width(if (more) 920.dp else if (walkPad) 760.dp else 720.dp).glassPanel(18.dp, if (flashRim) Color.White else GlassBorder)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -951,6 +953,7 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
             verticalAlignment = Alignment.CenterVertically) {
             Control("造景", enabled = studioReady, fontSize = 17.sp, onClick = { onReturn(false) })
             Control("走位", chosen = walkPad, enabled = studioReady, fontSize = 17.sp, tier = ControlTier.GHOST) {
+                showReview(null)
                 more = false
                 walkPad = !walkPad
             }
@@ -958,11 +961,15 @@ internal fun StudioBar(studioReady: Boolean, revealVisible: Boolean, onReturn: (
                 fontSize = 24.sp, minHeight = 52.dp, horizontalPadding = 29.dp,
                 hapticType = HapticStrong, accentFill = GlassCrimson, accentText = Paper, tier = ControlTier.PRIMARY,
                 onClick = ::capture)
+            if (latest != null) {
+                RecentShot(latest) { showReview(if (revealVisible) null else latest.id) }
+            } else Spacer(Modifier.width(148.dp))
             Control("审片", enabled = studioReady && controls.shotCount > 0, fontSize = 17.sp,
                 onClick = { onReturn(true) })
             Control(if (more) "高级 ▴" else "高级 ▾", chosen = more, enabled = studioReady,
                 fontSize = 17.sp, tier = ControlTier.GHOST) {
                 store.commitStudioFraming()
+                showReview(null)
                 walkPad = false
                 more = !more
             }

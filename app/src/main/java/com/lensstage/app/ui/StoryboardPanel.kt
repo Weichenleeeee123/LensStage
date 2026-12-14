@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,7 +28,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.sp
 import com.lensstage.app.DESK_ID
 import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.domain.MotionType
-import com.lensstage.app.domain.Style
 import com.lensstage.app.state.FilmProduction
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.SetState
@@ -119,7 +118,6 @@ private fun CompareSplitView(
     aspectScope: Boolean,
     modifier: Modifier = Modifier,
     reveal: Boolean = false,
-    stillTint: ColorFilter? = null,
 ) {
     var split by remember(reveal) { mutableFloatStateOf(if (reveal) 1f else .5f) }
     var dragged by remember(reveal) { mutableStateOf(false) }
@@ -151,7 +149,7 @@ private fun CompareSplitView(
                     }
                 }
         ) {
-            stillBitmap?.let { BoardStill(it, aspectScope, tint = stillTint) }
+            stillBitmap?.let { BoardStill(it, aspectScope) }
             guideBitmap?.let { bmp ->
                 Image(
                     bmp.asImageBitmap(),
@@ -497,9 +495,8 @@ private fun ReviewInspection(
                 }
                 BoardMode.COMPARE -> {
                     if (stillPath != null) ShotCompare(frame, stillPath)
-                    else if (frame.source.startsWith("离线实拍")) ShotCompare(frame, null)
                     else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("生成一张剧照后，即可和白模对比", color = GlassMuted, fontSize = 16.sp)
+                        Text(if (frame.source.startsWith("离线实拍")) frame.source else "生成一张剧照后，即可和白模对比", color = GlassMuted, fontSize = 16.sp)
                         Control(if (generating) "正在生成…" else "生成本镜 AI 剧照", enabled = !generating,
                             tier = ControlTier.PRIMARY, onClick = renderStill)
                     }
@@ -570,14 +567,13 @@ internal fun StudioShotReveal(frame: Still, onContinue: () -> Unit) = key(frame.
     val context = LocalContext.current
     val stillPath = remember(frame.image, frame.guide) { frame.generatedReferencePath() }
     val waiting = frame.source == "生成中"
-    val offline = frame.source.startsWith("离线实拍") && stillPath == null
     val guide by produceState<Bitmap?>(null, frame.guide) {
         value = decodeBoundedBitmap(context, frame.guide.absolutePath)
     }
     val still by produceState<Bitmap?>(null, stillPath) {
         value = decodeBoundedBitmap(context, stillPath)
     }
-    val comparison = still ?: guide.takeIf { offline }
+    val comparison = still
     Column(
         Modifier.size(790.dp, 484.dp).glassPanel(20.dp).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -589,36 +585,51 @@ internal fun StudioShotReveal(frame: Still, onContinue: () -> Unit) = key(frame.
         }
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             if (comparison != null && guide != null) {
-                val tint = remember(offline, frame.style) { if (offline) offlinePreviewTint(frame.style) else null }
-                CompareSplitView(guide, comparison, if (offline) "离线调色预览" else "电影剧照",
-                    frame.aspectScope, reveal = true, stillTint = tint)
+                CompareSplitView(guide, comparison, "AI 电影剧照", frame.aspectScope, reveal = true)
             } else {
                 Box(Modifier.fillMaxHeight().aspectRatio(BOARD_FRAME_ASPECT, matchHeightConstraintsFirst = true)
                     .clip(RoundedCornerShape(10.dp)).background(Color.Black)) {
                     guide?.let { BoardStill(it, frame.aspectScope) }
                     if (frame.aspectScope) ScopeMatte()
-                    StatusPill(if (waiting) "白模已拍下 · 正在出剧照" else "白模已保存",
+                    StatusPill(if (waiting) "白模已拍下 · 正在出剧照" else frame.source,
                         pulsing = waiting, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp))
                 }
             }
         }
-        if (comparison != null) Text("左右拖动，看看白模和成片的差别", color = GlassMuted, fontSize = 14.sp,
+        if (!waiting && stillPath == null) {
+            Control(if (frame.source.startsWith("离线实拍")) "重试 AI 剧照" else "生成 AI 剧照",
+                modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                FilmProduction.rerollStill(context.applicationContext, frame, LensStageStore.state.value, frame.actionPrompt)
+            }
+        }
+        if (comparison != null) Text("左右拖动，对比白模和 AI 剧照", color = GlassMuted, fontSize = 14.sp,
             modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
-private fun offlinePreviewTint(style: Style): ColorFilter {
-    val (r, g, b) = when (style) {
-        Style.RAIN -> Triple(.74f, .95f, 1.14f)
-        Style.NEON -> Triple(1.08f, .75f, 1.19f)
-        Style.SUN -> Triple(1.16f, .92f, .69f)
+internal fun shotStatus(source: String, hasStill: Boolean): String = when {
+    source == "生成中" -> "生成中"
+    hasStill -> "AI 剧照"
+    source.startsWith("离线实拍") -> "生成失败"
+    source.startsWith("白模草稿") -> "白模"
+    else -> "仅白模"
+}
+
+@Composable
+internal fun RecentShot(frame: Still, onOpen: () -> Unit) {
+    val generated = remember(frame.image, frame.guide) { frame.generatedReferencePath() != null }
+    Row(Modifier.width(148.dp).height(56.dp).glassCard(10.dp)
+        .spatialHoverEffect(SpatialHoverStyle.Highlight).clickable(onClick = onOpen).padding(5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(68.dp, 38.dp).clip(RoundedCornerShape(6.dp))) {
+            ShotPreview(frame, maxDim = 256)
+        }
+        Column {
+            Text("第 ${frame.number} 镜", color = GlassMuted, fontSize = 13.sp)
+            Text(shotStatus(frame.source, generated), fontSize = 15.sp,
+                color = if (generated) GlassMint else GlassPaper)
+        }
     }
-    return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
-        r, 0f, 0f, 0f, -5f,
-        0f, g, 0f, 0f, -5f,
-        0f, 0f, b, 0f, -6f,
-        0f, 0f, 0f, 1f, 0f,
-    )))
 }
 
 @Composable
@@ -697,13 +708,11 @@ private fun BoxScope.ShotPreview(frame: Still, endFrame: Boolean = false, maxDim
 }
 
 @Composable
-private fun ShotCompare(frame: Still, stillPath: String?) {
+private fun ShotCompare(frame: Still, stillPath: String) {
     val ctx = LocalContext.current
     val guide by produceState<Bitmap?>(null, frame.guide) { value = decodeBoundedBitmap(ctx, frame.guide.absolutePath) }
     val still by produceState<Bitmap?>(null, stillPath) { value = decodeBoundedBitmap(ctx, stillPath) }
-    val tint = remember(frame.style, stillPath) { if (stillPath == null) offlinePreviewTint(frame.style) else null }
-    CompareSplitView(guide, if (tint == null) still else guide,
-        if (tint == null) "剧照 · ${frame.style.label}" else "离线调色预览", frame.aspectScope, stillTint = tint)
+    CompareSplitView(guide, still, "AI 剧照 · ${frame.style.label}", frame.aspectScope)
 }
 
 @Composable
