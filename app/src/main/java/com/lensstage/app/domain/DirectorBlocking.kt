@@ -174,8 +174,43 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
 
     fun arrange() {
         for ((kind, a, b) in intents) if (kind == "facing" || kind == "peek") {
-            val turned = this[a].prop.face(this[b].focus)
-            if (turned != this[a].prop && insideStageDeck(turned)) objects[a] = SightProp(turned)
+            val prev = this[a]
+            val targetFocus = this[b].focus
+            val turned = prev.prop.face(targetFocus)
+            if (turned != prev.prop && insideStageDeck(turned)) {
+                val solids = objects.values.filter {
+                    it.prop.id != prev.prop.id && it.prop.actorAsset == null &&
+                        it.prop.buildRole != BuildRole.SHELL &&
+                        it.bounds.min.y < prev.bounds.max.y && it.bounds.max.y > prev.bounds.min.y
+                }
+                val turnedSight = SightProp(turned)
+                val newHits = solids.filter { s ->
+                    s.bounds.overlaps(turnedSight.bounds, -.01f) && !s.bounds.overlaps(prev.bounds, -.01f)
+                }
+                var resolved = turnedSight
+                if (newHits.isNotEmpty()) {
+                    val blocker = newHits.first().bounds.center
+                    val awayX = prev.prop.position.x - blocker.x
+                    val awayZ = prev.prop.position.z - blocker.z
+                    val len = hypot(awayX, awayZ)
+                    val (ux, uz) = if (len > .02f) (awayX / len) to (awayZ / len) else {
+                        val fb = prev.prop.position + targetFocus * -1f
+                        val fl = hypot(fb.x, fb.z).coerceAtLeast(.02f)
+                        (fb.x / fl) to (fb.z / fl)
+                    }
+                    for (step in 1..12) {
+                        val cand = prev.prop.copy(position = prev.prop.position + V3(ux * .05f * step, 0f, uz * .05f * step))
+                            .face(targetFocus)
+                        if (!insideStageDeck(cand)) continue
+                        val candSight = SightProp(cand)
+                        if (solids.none { it.bounds.overlaps(candSight.bounds, -.01f) }) {
+                            resolved = candSight
+                            break
+                        }
+                    }
+                }
+                objects[a] = resolved
+            }
         }
         for ((kind, a, b, via) in intents) if (kind == "peek") {
             objects[a] = placePeek(this[a], this[b], this[checkNotNull(via)])
@@ -210,6 +245,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
         .flatMap { listOf(it.subject, it.target) }.distinct()
     private val hidden = scene.intents.filter { it.kind == "occlude" || it.kind == "hidden" && it.subject == -1 }
         .map { it.target }
+    private val occludeActors = scene.intents.filter { it.kind == "occlude" }.map { it.subject }.toSet()
     private val subject = scene.objects.values.filter {
         it.prop.buildRole != BuildRole.SHELL && it.bounds.distance(Bounds3(target, target)) < .01f
     }.minByOrNull { it.focus.distance(target) }
@@ -271,39 +307,117 @@ private class Composition(private val scene: BlockingScene, private val target: 
         return errors
     }
 
+    fun compositionPenalty(setup: CameraSetup): Float {
+        val camera = setup.camera
+        val eye = camera.position
+        val m = Mat4.rotateEulerDeg(camera.pitch, camera.yaw, camera.roll).m
+        fun project(p: V3): Triple<Float, Float, Float>? {
+            val d = p + eye * -1f
+            fun local(i: Int) = d.x * m[i] + d.y * m[i + 1] + d.z * m[i + 2]
+            val depth = -local(8)
+            if (depth < CAMERA_NEAR) return null
+            val half = depth * 18f / setup.focal
+            val nx = local(0) / half
+            val ny = local(4) / (half * 9f / 16f)
+            return Triple(nx, ny, depth)
+        }
+        val targetProj = project(target) ?: return 60f
+        val targetDepth = targetProj.third
+        val protectedIds = buildSet {
+            addAll(framed)
+            addAll(hidden)
+            addAll(occludeActors)
+            subject?.prop?.id?.let(::add)
+        }
+        var total = 0f
+        for ((id, item) in scene.objects) {
+            if (id in protectedIds || item.prop.buildRole == BuildRole.SHELL) continue
+            if (item.bounds.distance(Bounds3(target, target)) < .05f) continue
+            val b = item.bounds
+            var minX = Float.POSITIVE_INFINITY
+            var maxX = Float.NEGATIVE_INFINITY
+            var minY = Float.POSITIVE_INFINITY
+            var maxY = Float.NEGATIVE_INFINITY
+            var minDepth = Float.POSITIVE_INFINITY
+            for (x in listOf(b.min.x, b.max.x)) for (y in listOf(b.min.y, b.max.y)) for (z in listOf(b.min.z, b.max.z)) {
+                val proj = project(V3(x, y, z)) ?: continue
+                if (proj.first < minX) minX = proj.first
+                if (proj.first > maxX) maxX = proj.first
+                if (proj.second < minY) minY = proj.second
+                if (proj.second > maxY) maxY = proj.second
+                if (proj.third < minDepth) minDepth = proj.third
+            }
+            if (!minDepth.isFinite() || minDepth >= targetDepth - .15f) continue
+            val ox = (minOf(maxX, .35f) - maxOf(minX, -.35f)).coerceAtLeast(0f)
+            val oy = (minOf(maxY, .35f) - maxOf(minY, -.45f)).coerceAtLeast(0f)
+            if (ox > .30f && oy > .30f) total += 40f
+        }
+        val focusBounds = (framed.map { scene[it].bounds } + listOfNotNull(subject?.bounds))
+            .reduceOrNull(Bounds3::union)
+        if (focusBounds != null) {
+            var minX = Float.POSITIVE_INFINITY
+            var maxX = Float.NEGATIVE_INFINITY
+            var minY = Float.POSITIVE_INFINITY
+            var maxY = Float.NEGATIVE_INFINITY
+            var clipped = false
+            for (x in listOf(focusBounds.min.x, focusBounds.max.x))
+                for (y in listOf(focusBounds.min.y, focusBounds.max.y))
+                    for (z in listOf(focusBounds.min.z, focusBounds.max.z)) {
+                        val proj = project(V3(x, y, z))
+                        if (proj == null) {
+                            clipped = true
+                            continue
+                        }
+                        if (proj.first < minX) minX = proj.first
+                        if (proj.first > maxX) maxX = proj.first
+                        if (proj.second < minY) minY = proj.second
+                        if (proj.second > maxY) maxY = proj.second
+                    }
+            if (clipped || maxX - minX > 1.92f || maxY - minY > 1.92f || maxOf(maxX - minX, maxY - minY) < .32f) {
+                total += 20f
+            }
+        }
+        return total
+    }
+
     fun choose(initial: CameraSetup): CameraSetup {
         val first = initial.copy(camera = initial.camera.bounded())
         val problems = issues(first)
-        if (problems.isEmpty()) return first
+        val firstPenalty = penalty(problems) + compositionPenalty(first)
+        if (problems.isEmpty() && firstPenalty < 35f) return first
         val start = first.camera.position
         val center = framed.fold(target) { p, id -> p + scene[id].focus } * (1f / (framed.size + 1))
         val offset = (start + center * -1f).let { if (hypot(it.x, it.z) < .3f) V3(0f, .3f, 4f) else it }
-        fun penalty(errors: List<String>) = errors.fold(0) { sum, issue -> sum + when (issue) {
-            proximity -> 300
-            blocked -> 100
-            else -> 50
-        } }
         var best = first
-        var bestCost = penalty(problems).toFloat()
+        var bestCost = firstPenalty
         val focals = listOf(first.focal, 24).distinct()
         for (angle in listOf(0f, -10f, 10f, -24f, 24f, -45f, 45f, -80f, 80f, 150f)) {
             for (delta in listOf(V3(), V3(y = .85f), V3(y = -.55f), offset * .65f)) {
-                val position = Camera(center + (offset + delta).turn(angle)).bounded().position
-                val camera = Camera.aimed(position, center).copy(roll = first.camera.roll)
-                for (focal in focals) {
-                    val change = position.distance(start) + abs(focal - first.focal) * .08f
-                    if (change >= bestCost) continue
-                    val candidate = CameraSetup(camera, focal)
-                    val score = change + penalty(issues(candidate))
-                    if (score < bestCost) {
-                        best = candidate
-                        bestCost = score
+                for (distScale in listOf(1f, .75f, 1.35f, 1.65f)) {
+                    val baseVec = offset * distScale + delta
+                    val position = Camera(center + baseVec.turn(angle)).bounded().position
+                    val camera = Camera.aimed(position, center).copy(roll = first.camera.roll)
+                    for (focal in focals) {
+                        val change = position.distance(start) + abs(focal - first.focal) * .08f
+                        if (change >= bestCost) continue
+                        val candidate = CameraSetup(camera, focal)
+                        val score = change + penalty(issues(candidate)) + compositionPenalty(candidate)
+                        if (score < bestCost) {
+                            best = candidate
+                            bestCost = score
+                        }
                     }
                 }
             }
         }
         return best
     }
+
+    private fun penalty(errors: List<String>) = errors.fold(0f) { sum, issue -> sum + when (issue) {
+        proximity -> 300f
+        blocked -> 100f
+        else -> 50f
+    } }
 }
 
 /** Validate the final, possibly edited, world transforms without altering the scene. */

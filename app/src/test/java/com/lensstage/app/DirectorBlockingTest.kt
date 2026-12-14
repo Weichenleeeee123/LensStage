@@ -119,4 +119,26 @@ class DirectorBlockingTest {
         assertTrue(result.warnings.toString(), result.warnings.isEmpty())
         assertEquals(sign, result.props.single())
     }
+
+    @Test fun turningSeatedActorBacksOffInsteadOfClippingTableAndCameraAvoidsForegroundClutter() {
+        val table = mesh(1, "box(1.2,0.75,0.8)", V3(0f, 0f, 0f))
+        // Initially seated facing +Z away from table (bounds in front of table, not overlapping);
+        // facing door at -Z swings knees toward -Z and would overlap table without backoff.
+        val seat = stock(2, Asset.SEATED, V3(0f, 0f, 0.72f), yaw = 0f)
+        val door = mesh(3, "arch(2.1,2.69,.38,.25)", V3(0f, 0f, -3.5f))
+        val intents = listOf(BlockingIntent("facing", 2, 3))
+        val solved = solveBlocking(listOf(table, seat, door), intents, camera, V3(0f, 0.9f, 0f))
+        assertTrue(solved.warnings.toString(), solved.warnings.isEmpty())
+        assertFalse(
+            "Rotated seated actor should back clear of table",
+            propBounds(solved.props[0]).overlaps(propBounds(solved.props[1]), -.01f),
+        )
+
+        // Large foreground workbench blocking center/lower frame of actor at origin
+        val actor = stock(1, Asset.STANDOFF, V3(0f, 0f, -1f))
+        val bench = mesh(2, "box(2.2,1.6,0.9)", V3(0f, 0f, 2.2f))
+        val initial = CameraSetup(Camera.aimed(V3(0f, 1.3f, 5.5f), V3(0f, 1.3f, -1f)), 35)
+        val cleared = solveBlocking(listOf(actor, bench), emptyList(), initial, V3(0f, 1.5f, -1f))
+        assertNotEquals(initial, cleared.camera)
+    }
 }
