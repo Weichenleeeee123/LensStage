@@ -1,8 +1,11 @@
 package com.lensstage.app
 
+import com.lensstage.app.ai.DirectorLayout
 import com.lensstage.app.ai.SetNode
 import com.lensstage.app.ai.basicSetModel
+import com.lensstage.app.ai.decodeDirectorGraph
 import com.lensstage.app.domain.*
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -55,5 +58,35 @@ class DirectorGeometryTest {
             val boards = shelf.emissionBounds.filter { it.max.y - it.min.y < .1f && it.max.z - it.min.z > .2f }
             assertEquals(count + 1, boards.size)
         }
+    }
+
+    @Test fun ajarDoorSwingsInwardAndArchitecturalWallTrimKeepsOpeningsClear() {
+        val ajar = basicSetModel(node("door", V3(1.1f, 2.2f, .16f)).copy(openDeg = 25f))
+        assertTrue(ajar.parts.size >= 2)
+        val ajarBounds = propBounds(Prop(0, ajar, V3()))
+        assertTrue("Door leaf should swing into interior +Z", ajarBounds.max.z > 0.2f)
+        // Center is covered by the 25-degree leaf while the right-edge slit remains open
+        assertTrue(SightProp(Prop(0, ajar, V3())).blocks(V3(0f, 1f, 1f), V3(0f, 1f, -1f)))
+        assertFalse(SightProp(Prop(0, ajar, V3())).blocks(V3(.415f, 1f, 1f), V3(.415f, 1f, -1f)))
+        val wideOpen = basicSetModel(node("door", V3(1.1f, 2.2f, .16f)).copy(openDeg = 55f))
+        assertFalse(SightProp(Prop(0, wideOpen, V3())).blocks(V3(.32f, 1f, 1f), V3(.32f, 1f, -1f)))
+
+        val plan = """{
+            "beat":"门窗房","style":"SUN","room":[7,3.4,6],
+            "nodes":[
+                {"id":"d","name":"门","kind":"door","wall":"back","at":[-1,0,-3],"size":[1.2,2.2,0.16]},
+                {"id":"w","name":"窗","kind":"window","wall":"right","at":[3.5,1.0,-0.5],"size":[1.4,1.2,0.14]}
+            ]
+        }"""
+        val props = DirectorLayout(decodeDirectorGraph(JSONObject(plan), Style.SUN)).snapshots()
+        val shells = props.filter { it.buildRole == BuildRole.SHELL }
+        assertEquals(3, shells.size)
+        val backWall = shells[0]
+        val doorCenter = propBounds(props[0]).center
+        assertFalse(SightProp(backWall).blocks(V3(doorCenter.x, 1f, 1f), V3(doorCenter.x, 1f, -5f)))
+        assertFalse(SightProp(backWall).blocks(V3(doorCenter.x, .05f, 1f), V3(doorCenter.x, .05f, -5f)))
+        val rightWall = shells[2]
+        val winCenter = propBounds(props[1]).center
+        assertFalse(SightProp(rightWall).blocks(V3(1f, winCenter.y, winCenter.z), V3(5f, winCenter.y, winCenter.z)))
     }
 }

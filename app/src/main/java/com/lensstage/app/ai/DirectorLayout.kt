@@ -33,16 +33,54 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
 
     private fun makeWalls(): List<Prop> {
         val r = room ?: return emptyList()
+        fun dec(v: Float) = v.toString().toBigDecimal().toPlainString()
+        val (plaster, trim) = when (graph.style) {
+            Style.SUN -> "0.78,0.72,0.62" to "0.34,0.23,0.15"
+            Style.RAIN -> "0.52,0.55,0.58" to "0.24,0.25,0.28"
+            Style.NEON -> "0.28,0.30,0.34" to "0.14,0.15,0.18"
+        }
         return listOf("back", "left", "right").mapIndexed { i, side ->
             val span = if (i == 0) r.x else r.z
-            val holes = nodes.filter { it.wall == side && it.kind in setOf("door", "window") }.map {
+            val sideNodes = nodes.filter { it.wall == side && it.kind in setOf("door", "window") }
+            val holes = sideNodes.map {
                 val x = when (i) { 0 -> it.at.x; 1 -> centerZ - it.at.z; else -> it.at.z - centerZ }
-                "[$x,${it.at.y},${it.size.x},${it.size.y}]"
+                x to it
             }
-            val code = if (holes.isEmpty()) "wall($span,${r.y},.14)" else
-                "panel($span,${r.y},.14,[${holes.joinToString(",")}])"
+            val holeSpecs = holes.map { (x, n) -> "[${dec(x)},${dec(n.at.y)},${dec(n.size.x)},${dec(n.size.y)}]" }
+            val bodyCode = if (holeSpecs.isEmpty()) "wall(${dec(span)},${dec(r.y)},.14)" else
+                "panel(${dec(span)},${dec(r.y)},.14,[${holeSpecs.joinToString(",")}])"
+
+            // Add crown molding and floor baseboard strips (split cleanly around floor-level doors).
+            val floorHoles = holes
+                .filter { (_, n) -> n.at.y < .14f }
+                .map { (x, n) -> (x - n.size.x * .5f - .02f) to (x + n.size.x * .5f + .02f) }
+                .sortedBy { it.first }
+            val trimSnippets = mutableListOf<String>()
+            trimSnippets += "translate(0,${dec(r.y - .05f)},.082) { box(${dec(span)},.10,.024) }"
+            var cursor = -span * .5f
+            for ((hStart, hEnd) in floorHoles) {
+                val segEnd = hStart.coerceAtMost(span * .5f)
+                if (segEnd - cursor > .04f) {
+                    val w = segEnd - cursor
+                    trimSnippets += "translate(${dec((cursor + segEnd) * .5f)},.055,.082) { box(${dec(w)},.11,.024) }"
+                }
+                cursor = maxOf(cursor, hEnd)
+            }
+            if (span * .5f - cursor > .04f) {
+                val w = span * .5f - cursor
+                trimSnippets += "translate(${dec((cursor + span * .5f) * .5f)},.055,.082) { box(${dec(w)},.11,.024) }"
+            }
+            val pilasterH = (r.y - .11f - .10f).coerceAtLeast(.1f)
+            val pilasterY = .11f + pilasterH * .5f
+            if (holes.none { (x, n) -> x - n.size.x * .5f < -span * .5f + .12f }) {
+                trimSnippets += "translate(${dec(-span * .5f + .04f)},${dec(pilasterY)},.082) { box(.08,${dec(pilasterH)},.024) }"
+            }
+            if (holes.none { (x, n) -> x + n.size.x * .5f > span * .5f - .12f }) {
+                trimSnippets += "translate(${dec(span * .5f - .04f)},${dec(pilasterY)},.082) { box(.08,${dec(pilasterH)},.024) }"
+            }
+            val script = "material($plaster); $bodyCode\nmaterial($trim)\n${trimSnippets.joinToString("\n")}"
             val model = try {
-                CodeCadEngine.compileToModel(listOf("后墙", "左墙", "右墙")[i], "material(.65,.62,.55); $code").first
+                CodeCadEngine.compileToModel(listOf("后墙", "左墙", "右墙")[i], script).first
             } catch (e: CodeCadException) {
                 throw CustomMeshUnavailable("门窗无法嵌入墙面，检查开口是否重叠 · ${e.message?.take(90)}")
             }

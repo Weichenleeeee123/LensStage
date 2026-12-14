@@ -38,11 +38,13 @@ internal fun basicSetModel(node: SetNode): Model.CodeMesh {
         "table" -> """
             let top = min(.075,h*.085)
             let leg = min(.09,min(w,d)*.105)
+            let topR = min(.012,min(top,min(w,d))*.28)
+            let legR = min(.008,leg*.22)
             let spanX = w-2*leg; let spanZ = d-2*leg
-            translate(0,h-top/2,0) { box(w,top,d) }
+            translate(0,h-top/2,0) { rounded_box(w,top,d,topR) }
             material(r*.65,g*.65,b*.65)
             mirror("x") {
-              mirror("z") { translate(spanX/2,(h-top)/2,spanZ/2) { box(leg,h-top,leg) } }
+              mirror("z") { translate(spanX/2,(h-top)/2,spanZ/2) { rounded_box(leg,h-top,leg,legR) } }
               translate(spanX/2,h-top*1.7,0) { box(leg*.55,top*1.4,spanZ-leg) }
             }
             mirror("z") { translate(0,h-top*1.7,spanZ/2) { box(spanX-leg,top*1.4,leg*.55) } }
@@ -50,10 +52,11 @@ internal fun basicSetModel(node: SetNode): Model.CodeMesh {
         "shelf" -> """
             let n = ${node.count.coerceIn(1, 12)}
             let side = min(.055,w*.08)
+            let sideR = min(.008,min(side,min(h,d))*.22)
             let board = min(.045,h*.22/(n+1))
             let back = min(.025,d*.08)
             let lip = min(.035,d*.1)
-            mirror("x") { translate((w-side)/2,h/2,0) { box(side,h,d) } }
+            mirror("x") { translate((w-side)/2,h/2,0) { rounded_box(side,h,d,sideR) } }
             material(r*.42,g*.42,b*.42)
             translate(0,h/2,(back-d)/2) { box(w-2*side,h,back) }
             for (i in 0..n) {
@@ -68,9 +71,29 @@ internal fun basicSetModel(node: SetNode): Model.CodeMesh {
         "panel", "door", "window" -> {
             // Both reveals are stepped. Keep the doorway flush with the floor and the central ray clear.
             val sill = node.kind != "door"
-            val infill = when (node.kind) {
-                "panel" -> "translate(0,h/2,0) { box(w-2*trim,h-2*trim,d*.54) }"
-                "window" -> "translate(0,h*.77,0) { box(w-2*trim,trim*.48,d*.48) }"
+            val openDeg = if (node.kind == "door") node.openDeg.coerceIn(0f, 120f) else 0f
+            val infill = when {
+                node.kind == "panel" -> "translate(0,h/2,0) { box(w-2*trim,h-2*trim,d*.54) }"
+                node.kind == "window" -> """
+                    translate(0,h*.77,0) { box(w-2*trim,trim*.48,d*.48) }
+                    if (w >= .9 && h >= .9) {
+                      let mulW = min((w-2*trim)*.04, .032)
+                      mirror("x") { translate(w*.28, low+(post)*.5, 0) { box(mulW, post, d*.36) } }
+                    }
+                """.trimIndent()
+                node.kind == "door" && openDeg > .5f -> """
+                    let leafW = max(.1, w - 2*trim - .01)
+                    let leafH = max(.1, h - trim - .005)
+                    let leafD = min(.042, d*.42)
+                    translate(-leafW/2, 0, leafD*.25) {
+                      rotate(0, -${decimal(openDeg)}, 0) {
+                        material(r*.52, g*.36, b*.22)
+                        translate(leafW/2, leafH/2, 0) { box(leafW, leafH, leafD) }
+                        material(.78, .68, .38)
+                        translate(leafW*.86, leafH*.48, leafD*.65) { box(.065, .022, .024) }
+                      }
+                    }
+                """.trimIndent()
                 else -> ""
             }
             """
