@@ -253,6 +253,8 @@ internal fun propBounds(prop: Prop): Bounds3 {
     return bounds.build()
 }
 
+internal fun stockLocalBounds(asset: Asset): Pair<V3, V3> = stockBounds.getValue(asset)
+
 // Rounded outward from the untransformed mesh POSITION accessor bounds.
 private val stockBounds = mapOf(
     Asset.STANDOFF to (V3(-.35f, 0f, -.26f) to V3(.36f, 1.80f, .29f)),
