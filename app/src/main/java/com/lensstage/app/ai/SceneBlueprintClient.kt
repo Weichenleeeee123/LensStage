@@ -299,7 +299,10 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         val initialTarget = propBounds(items[graph.focus]).center
         val fixtures = decodeProps(graph.lights, initialTarget, requirePose = true)
         if (fixtures.size != graph.lights.length()) throw CustomMeshUnavailable("灯光信息缺失")
-        val lights = stageLighting(fixtures, graph.style, initialTarget).mapIndexed { i, p -> p.copy(id = items.size+i) }
+        val lights = stageLighting(
+            fixtures, graph.style, initialTarget, room = graph.room,
+            windows = items.filterIndexed { i, _ -> layout.nodes.getOrNull(i)?.kind == "window" }
+        ).mapIndexed { i, p -> p.copy(id = items.size + i) }
         fun snapshot(label: String, growing: Set<Int>) =
             DirectorPreview(items + lights,graph.style,graph.camera,label,growing,graph.risks)
         preview(snapshot(graph.beat, items.mapTo(mutableSetOf()) { it.id }))

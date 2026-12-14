@@ -33,32 +33,51 @@ private fun portalPreset(title: String, stone: String, trim: String) = CodePrese
 )
 
 internal fun arrangeDressing(
-    planned: List<Prop>, architecture: List<Prop>, fillDefaults: Boolean = true
+    planned: List<Prop>,
+    architecture: List<Prop>,
+    fillDefaults: Boolean = true,
+    preferredAnchors: Map<Int, V3> = emptyMap(),
+    underTargets: Map<Int, Int> = emptyMap(),
 ): List<Prop> {
     val placed = mutableListOf<Prop>()
-    val occupied = architecture.flatMap(::propCollisionBounds).toMutableList()
+    val occupied = architecture.flatMap { prop -> propCollisionBounds(prop).map { prop.id to it } }.toMutableList()
+    val dirs = listOf(
+        1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f,
+        .7071f to .7071f, .7071f to -.7071f, -.7071f to .7071f, -.7071f to -.7071f,
+    )
     fun place(prop: Prop) {
         val initial = propBounds(prop)
-        val candidates = sequence {
-            yield(V3())
-            for (step in 1..6) {
-                val d = step * .30f
-                yield(V3(d, 0f, 0f)); yield(V3(-d, 0f, 0f))
-                yield(V3(0f, 0f, d)); yield(V3(0f, 0f, -d))
+        val anchor = preferredAnchors[prop.id]
+        val underId = underTargets[prop.id]
+        val itemHeight = initial.max.y - initial.min.y
+        val relevant = occupied.filterNot { (oid, ob) ->
+            underId != null && oid == underId && ob.min.y >= itemHeight - .15f
+        }.map { it.second }
+        val candidates = buildList {
+            add(V3())
+            for (step in 1..16) {
+                val d = step * .15f
+                for ((ux, uz) in dirs) add(V3(ux * d, 0f, uz * d))
+            }
+        }.sortedBy { shift ->
+            val distShift = kotlin.math.hypot(shift.x, shift.z)
+            if (anchor == null) distShift else {
+                val c = initial.center + shift
+                distShift + 2f * kotlin.math.hypot(c.x - anchor.x, c.z - anchor.z)
             }
         }
         for (shift in candidates) {
             val position = prop.position + shift
             val box = initial.translated(shift)
             if (position.x !in -6f..6f || position.z !in -6.5f..4.5f) continue
-            val floor = occupied.filter { it.max.y in 0f.. .22f && it.overlaps(box) }.maxOfOrNull { it.max.y } ?: 0f
+            val floor = relevant.filter { it.max.y in 0f.. .22f && it.overlaps(box) }.maxOfOrNull { it.max.y } ?: 0f
             val lift = (floor - box.min.y).coerceAtLeast(0f)
             val finalBox = box.translated(V3(y = lift))
-            if (occupied.any { it.max.y > finalBox.min.y + .025f && it.overlaps(finalBox, .07f) }) continue
+            if (relevant.any { it.max.y > finalBox.min.y + .025f && it.overlaps(finalBox, .07f) }) continue
             val placedProp = prop.copy(position = position + V3(y = lift))
             if (insideStageDeck(placedProp)) {
                 placed += placedProp
-                occupied += finalBox
+                occupied += prop.id to finalBox
                 return
             }
         }
@@ -78,16 +97,44 @@ internal fun arrangeDressing(
     return placed
 }
 
-internal fun stageLighting(planned: List<Prop>, style: Style, target: V3): List<Prop> {
+internal fun stageLighting(
+    planned: List<Prop>,
+    style: Style,
+    target: V3,
+    room: V3? = null,
+    windows: List<Prop> = emptyList(),
+): List<Prop> {
     val lights = planned.filter { it.lamp?.intensity?.let { power -> power > 0f } == true }
         .filter { abs(it.position.x) <= 6f && it.position.z in -6.5f..4.5f && it.position.y in 2.5f..5.5f }
         .distinctBy { it.position }.take(3)
     if (lights.size != planned.size) throw CustomMeshUnavailable("灯光越界、位置重复或超过三盏")
-    val defaults = OfflineFilmSets.lighting(style)
-        .filter { fixture -> lights.none { it.position == fixture.position } }
-        .map { fixture ->
-            val aim = Camera.aimed(fixture.position, target)
-            fixture.copy(rotation = V3(aim.pitch, aim.yaw))
-        }
+    fun fitRoom(pos: V3): V3 {
+        val r = room ?: return pos
+        val minX = (-r.x * .5f + .45f).coerceAtMost(0f)
+        val maxX = (r.x * .5f - .45f).coerceAtLeast(0f)
+        val minZ = (studioDeck.center.z - r.z * .5f + .45f).coerceAtMost(studioDeck.center.z)
+        val maxZ = (studioDeck.center.z + r.z * .5f + .6f).coerceIn(minZ, studioDeck.center.z + 4.5f)
+        val maxY = (r.y - .35f).coerceAtLeast(2.1f)
+        return V3(pos.x.coerceIn(minX, maxX), pos.y.coerceIn(2.1f, maxY.coerceAtLeast(2.1f)), pos.z.coerceIn(minZ, maxZ))
+    }
+    val winFixture = windows.firstOrNull()?.let { win ->
+        val wb = propBounds(win)
+        val rad = Math.toRadians(win.rotation.y.toDouble()).toFloat()
+        val inwardX = kotlin.math.sin(rad)
+        val inwardZ = kotlin.math.cos(rad)
+        val keyPos = V3(
+            (wb.center.x - inwardX * .75f).coerceIn(-6f, 6f),
+            ((wb.max.y + .25f).coerceIn(2.4f, 5.2f)),
+            (wb.center.z - inwardZ * .75f).coerceIn(-6.5f, 4.5f),
+        )
+        val baseLamp = OfflineFilmSets.lighting(style).first()
+        val aim = Camera.aimed(keyPos, target)
+        baseLamp.copy(position = keyPos, rotation = V3(aim.pitch, aim.yaw))
+    }
+    val defaults = (listOfNotNull(winFixture) + OfflineFilmSets.lighting(style).map { fixture ->
+        val p = fitRoom(fixture.position)
+        val aim = Camera.aimed(p, target)
+        fixture.copy(position = p, rotation = V3(aim.pitch, aim.yaw))
+    }).filter { fixture -> lights.none { it.position == fixture.position } }
     return lights + defaults.take(3 - lights.size)
 }
