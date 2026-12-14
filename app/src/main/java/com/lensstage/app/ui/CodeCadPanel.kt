@@ -1,6 +1,7 @@
 package com.lensstage.app.ui
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,22 +30,36 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lensstage.app.ai.AiSettings
 import com.lensstage.app.ai.CodeCadClient
+import com.lensstage.app.ai.CodeCadResult
 import com.lensstage.app.ai.CustomMeshUnavailable
 import com.lensstage.app.ai.MediaProvider
 import com.lensstage.app.ai.MeshReview
 import com.lensstage.app.ai.MeshReviewClient
+import com.lensstage.app.ai.directionIntents
 import com.lensstage.app.ai.reviewProvider
+import com.lensstage.app.ai.shouldAcceptLayoutPatch
+import com.lensstage.app.ai.shouldAcceptRepair
+import com.lensstage.app.ai.shouldTriggerAutoRepair
+import com.lensstage.app.ai.shouldTriggerLayoutPatch
 import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.ai.SceneBlueprintClient
 import com.lensstage.app.ai.ScenePhase
+import com.lensstage.app.domain.BuildRole
+import com.lensstage.app.domain.CameraSetup
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.Model
+import com.lensstage.app.domain.Prop
 import com.lensstage.app.domain.SceneEdit
 import com.lensstage.app.domain.SceneIntent
+import com.lensstage.app.domain.ScenePatch
 import com.lensstage.app.domain.Style
+import com.lensstage.app.domain.V3
 import com.lensstage.app.domain.VoiceStatus
 import com.lensstage.app.domain.VoiceUiState
+import com.lensstage.app.domain.inspectBlocking
+import com.lensstage.app.domain.propBounds
 import com.lensstage.app.domain.resolveSceneCommand
 import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.render.Shutter
@@ -203,12 +218,23 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                     }
                     if (previewVisible) frame?.awaitGrowth()
                     currentCoroutineContext().ensureActive()
-                    if (!store.replaceSceneIfUnchanged(baseline, result.props, instruction, result.style, result.camera, frame)) {
+                    val patched = autoPatchSceneLayout(
+                        context = context,
+                        config = config,
+                        props = result.props,
+                        camera = result.camera,
+                        style = result.style,
+                        warnings = result.warnings,
+                        source = result.source,
+                        instruction = instruction,
+                        onProgress = { label -> withContext(Dispatchers.Main.immediate) { progress = label } },
+                    )
+                    if (!store.replaceSceneIfUnchanged(baseline, patched.props, instruction, result.style, result.camera, frame)) {
                         report("片场已更新，请重新提交造景", error = true)
                         return@runOperation
                     }
-                    inspection = store.state.value.sceneRevision to result.warnings
-                    report(result.source)
+                    inspection = store.state.value.sceneRevision to patched.warnings
+                    report(patched.source)
                 }
                 is SceneIntent.Patch -> {
                     val patch = approved.value
@@ -532,12 +558,20 @@ internal fun CodeCadPropSection(visible: Boolean) {
                     return@runOperation
                 }
             } else {
-                val result = try {
+                val generated = try {
                     client.generate(config, instruction, propReference, requireGenerated = true)
                 } catch (error: CustomMeshUnavailable) {
                     report("未添加道具 · ${error.reason}，请重试或选下方预设", error = true)
                     return@runOperation
                 }
+                val result = autoRepairSingleMesh(
+                    context = context,
+                    config = config,
+                    client = client,
+                    generated = generated,
+                    instruction = instruction,
+                    onProgress = { label -> withContext(Dispatchers.Main.immediate) { progress = label } },
+                )
                 if (store.state.value.sceneRevision != baseline.sceneRevision) {
                     report("场次已切换，请重新提交", error = true)
                     return@runOperation
@@ -805,5 +839,90 @@ private fun InspirationCard(style: Style, selected: Boolean, enabled: Boolean, m
             Text(title, color = if (selected) GlassMint else GlassPaper,
                 fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+private data class SceneLayoutPatchOutcome(
+    val props: List<Prop>,
+    val warnings: List<String>,
+    val source: String,
+)
+
+private fun focusOf(props: List<Prop>): V3 {
+    val target = props.firstOrNull { it.lamp == null && it.buildRole == BuildRole.HERO }
+        ?: props.firstOrNull { it.lamp == null && it.buildRole != BuildRole.SHELL }
+    return target?.let { propBounds(it).center } ?: V3()
+}
+
+private suspend fun autoRepairSingleMesh(
+    context: Context,
+    config: AiSettings,
+    client: CodeCadClient,
+    generated: CodeCadResult,
+    instruction: String,
+    onProgress: suspend (String) -> Unit,
+): CodeCadResult {
+    if (reviewProvider(config) == null) return generated
+    return try {
+        onProgress("正在视觉复核模型…")
+        val reviewer = MeshReviewClient()
+        val beforeSheet = Shutter.previewModelReview(context, generated.model)
+        val beforeReview = reviewer.evaluateScored(config, beforeSheet, instruction)
+        if (!shouldTriggerAutoRepair(beforeReview)) return generated
+        onProgress("正在按视觉复核优化模型…")
+        val repaired = client.repairWithVisualFeedback(config, generated.model.title, generated.model.code, beforeReview)
+            ?: return generated
+        if (repaired.model == generated.model) return generated
+        onProgress("正在复核修复结果…")
+        val afterSheet = Shutter.previewModelReview(context, repaired.model)
+        val afterReview = reviewer.evaluateScored(config, afterSheet, instruction)
+        if (shouldAcceptRepair(beforeReview, afterReview)) {
+            repaired.copy(source = "${repaired.source} · 视觉自检 ${beforeReview.score.toInt()}→${afterReview.score.toInt()}")
+        } else generated
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        generated
+    }
+}
+
+private suspend fun autoPatchSceneLayout(
+    context: Context,
+    config: AiSettings,
+    props: List<Prop>,
+    camera: CameraSetup?,
+    style: Style,
+    warnings: List<String>,
+    source: String,
+    instruction: String,
+    onProgress: suspend (String) -> Unit,
+): SceneLayoutPatchOutcome {
+    val fallback = SceneLayoutPatchOutcome(props, warnings, source)
+    if (reviewProvider(config) == null || camera == null) return fallback
+    if (props.count { it.lamp == null && it.buildRole != BuildRole.SHELL } < 2) return fallback
+    return try {
+        onProgress("正在视觉复核整场布局…")
+        val reviewer = MeshReviewClient()
+        val beforeSheet = Shutter.previewLayoutReview(context, props, camera, style)
+        val beforeReview = reviewer.evaluateLayout(config, beforeSheet, props, instruction)
+        if (!shouldTriggerLayoutPatch(beforeReview)) return fallback
+        val patchedProps = ScenePatch(updates = beforeReview.updates).apply(props)
+        val beforeInspect = inspectBlocking(props, directionIntents(props), camera, focusOf(props))
+        val afterInspect = inspectBlocking(patchedProps, directionIntents(patchedProps), camera, focusOf(patchedProps))
+        if (afterInspect.size > beforeInspect.size) return fallback
+        onProgress("正在校验布局微调效果…")
+        val afterSheet = Shutter.previewLayoutReview(context, patchedProps, camera, style)
+        val afterReview = reviewer.evaluateLayout(config, afterSheet, patchedProps, instruction)
+        if (shouldAcceptLayoutPatch(beforeReview.score, afterReview.score, beforeInspect.size, afterInspect.size)) {
+            SceneLayoutPatchOutcome(
+                props = patchedProps,
+                warnings = afterInspect,
+                source = "$source · 布局自检 ${beforeReview.score.toInt()}→${afterReview.score.toInt()}",
+            )
+        } else fallback
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        fallback
     }
 }

@@ -32,6 +32,20 @@ object Shutter {
         engine(ctx).reviewSheet(state)
     }
 
+    internal suspend fun previewModelReview(ctx: Context, model: com.lensstage.app.domain.Model.CodeMesh) =
+        withContext(worker) {
+            engine(ctx).modelReviewSheet(model)
+        }
+
+    internal suspend fun previewLayoutReview(
+        ctx: Context,
+        props: List<com.lensstage.app.domain.Prop>,
+        camera: com.lensstage.app.domain.CameraSetup,
+        style: com.lensstage.app.domain.Style,
+    ) = withContext(worker) {
+        engine(ctx).layoutReviewSheet(props, camera, style)
+    }
+
     suspend fun shoot(ctx: Context, state: SetState, pressed: Long): Guide = withContext(worker) {
         val capture = engine(ctx).capture(state)
         val elapsed = (SystemClock.elapsedRealtimeNanos() - pressed) / 1e6

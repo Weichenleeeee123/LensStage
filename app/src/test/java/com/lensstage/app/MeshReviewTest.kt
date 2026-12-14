@@ -136,4 +136,151 @@ class MeshReviewTest {
         assertTrue(scored.score in 80f..82f)
         assertFalse(shouldTriggerAutoRepair(scored))
     }
+
+    @org.junit.Test
+    fun standaloneAndLayoutReviewViewsMatchExpectedGeometry() {
+        val code = """
+            material(0.55, 0.36, 0.18)
+            translate(0, 0.4, 0) { box(0.8, 0.8, 0.8) }
+        """.trimIndent()
+        val model = com.lensstage.app.domain.CodeCadEngine.compileToModel("木箱", code).first
+        val modelViews = com.lensstage.app.render.standaloneModelViews(model)
+        assertEquals(4, modelViews.size)
+        assertEquals(35, modelViews[0].focal)
+        assertEquals(listOf(50, 50, 50), modelViews.drop(1).map { it.focal })
+        assertEquals(0f, modelViews[1].camera.yaw, .01f)
+        assertEquals(90f, modelViews[2].camera.yaw, .01f)
+        assertEquals(-90f, modelViews[3].camera.pitch, .01f)
+        val center = com.lensstage.app.domain.propBounds(com.lensstage.app.domain.Prop(1, model, com.lensstage.app.domain.V3())).center
+        val uv = com.lensstage.app.render.reviewPoint(center, modelViews[0])
+        org.junit.Assert.assertNotNull(uv)
+        assertEquals(.5f, uv!!.first, .02f)
+        assertEquals(.5f, uv.second, .02f)
+
+        val current = com.lensstage.app.domain.CameraSetup(
+            com.lensstage.app.domain.Camera(com.lensstage.app.domain.V3(0f, 1.5f, 4f), 0f, -10f),
+            24,
+        )
+        val props = listOf(
+            com.lensstage.app.domain.Prop(
+                1,
+                com.lensstage.app.domain.Model.Stock(com.lensstage.app.domain.Asset.ARCH),
+                com.lensstage.app.domain.V3(),
+                buildRole = com.lensstage.app.domain.BuildRole.SHELL,
+            ),
+            com.lensstage.app.domain.Prop(2, model, com.lensstage.app.domain.V3(-1f, 0f, 0f), buildRole = com.lensstage.app.domain.BuildRole.HERO),
+            com.lensstage.app.domain.stock(3, com.lensstage.app.domain.Asset.REACH, com.lensstage.app.domain.V3(1f, 0f, .5f)),
+            com.lensstage.app.domain.stock(4, com.lensstage.app.domain.Asset.AMBER, com.lensstage.app.domain.V3(-2f, 2f, 2f)),
+        )
+        val layoutViews = com.lensstage.app.render.layoutReviewViews(props, current)
+        assertEquals(4, layoutViews.size)
+        assertEquals(current, layoutViews[0])
+        assertEquals(-90f, layoutViews[1].camera.pitch, .01f)
+        assertEquals(28f, layoutViews[2].camera.yaw, .01f)
+        assertEquals(-32f, layoutViews[2].camera.pitch, .01f)
+        assertEquals(-28f, layoutViews[3].camera.yaw, .01f)
+        assertEquals(-32f, layoutViews[3].camera.pitch, .01f)
+    }
+
+    @org.junit.Test
+    fun evaluateLayoutClampsFiltersAndGatesPatches() = kotlinx.coroutines.runBlocking {
+        val model = com.lensstage.app.domain.CodeCadEngine.compileToModel(
+            "桌面",
+            "material(0.55, 0.36, 0.18)\ntranslate(0, 0.4, 0) { box(1.0, 0.8, 1.0) }",
+        ).first
+        val props = listOf(
+            com.lensstage.app.domain.Prop(
+                1,
+                com.lensstage.app.domain.Model.Stock(com.lensstage.app.domain.Asset.ARCH),
+                com.lensstage.app.domain.V3(),
+                buildRole = com.lensstage.app.domain.BuildRole.SHELL,
+            ),
+            com.lensstage.app.domain.Prop(2, model, com.lensstage.app.domain.V3(), buildRole = com.lensstage.app.domain.BuildRole.HERO),
+            com.lensstage.app.domain.stock(3, com.lensstage.app.domain.Asset.REACH, com.lensstage.app.domain.V3(1f, 0f, 0f)),
+        )
+        val payload = """
+            {"code":"123456","score":64,"finding":"2号偏移过大，3号需要朝向调整","updates":[
+              {"id":1,"dx":0.8,"dy":0.0,"dz":0.0},
+              {"id":99,"dx":0.8,"dy":0.0,"dz":0.0},
+              {"id":2,"dx":0.01,"dy":0.0,"dz":0.0,"dyaw":1.0,"scale":1.01},
+              {"id":2,"dx":2.4,"dy":0.9,"dz":-2.1,"dyaw":210.0,"scale":2.0},
+              {"id":3,"dx":-0.3,"dy":0.1,"dz":0.4,"dyaw":-45.0,"scale":0.5}
+            ]}
+        """.trimIndent()
+        val transport = object : com.lensstage.app.ai.AiTransport {
+            override suspend fun get(settings: AiSettings, route: String) = org.json.JSONObject()
+            override suspend fun post(settings: AiSettings, route: String, body: org.json.JSONObject) =
+                org.json.JSONObject().put(
+                    "choices",
+                    org.json.JSONArray().put(
+                        org.json.JSONObject().put("message", org.json.JSONObject().put("content", payload)),
+                    ),
+                )
+            override suspend fun download(url: String) = ByteArray(0)
+            override suspend fun edit(settings: AiSettings, prompt: String, guide: ByteArray, cast: ByteArray) = org.json.JSONObject()
+        }
+        val settings = AiSettings(llmKey = "llm-test", vision = "deepseek-chat")
+        val sheet = ReviewSheet(byteArrayOf(1, 2, 3), "123456")
+        val reviewed = MeshReviewClient(transport).evaluateLayout(settings, sheet, props, "雨夜对峙")
+        assertEquals(64f, reviewed.score, .01f)
+        assertEquals(2, reviewed.updates.size)
+        val u2 = reviewed.updates[0]
+        assertEquals(2, u2.id)
+        assertEquals(1.5f, u2.delta.x, .001f)
+        assertEquals(.4f, u2.delta.y, .001f)
+        assertEquals(-1.5f, u2.delta.z, .001f)
+        assertEquals(180f, u2.deltaYaw, .001f)
+        assertEquals(1.4f, u2.scaleMultiplier, .001f)
+        val u3 = reviewed.updates[1]
+        assertEquals(3, u3.id)
+        assertEquals(.7f, u3.scaleMultiplier, .001f)
+        assertTrue(com.lensstage.app.ai.shouldTriggerLayoutPatch(reviewed))
+
+        val mismatch = runCatching {
+            MeshReviewClient(transport).evaluateLayout(settings, ReviewSheet(byteArrayOf(1, 2, 3), "654321"), props)
+        }
+        assertTrue(mismatch.isFailure)
+
+        assertFalse(
+            com.lensstage.app.ai.shouldTriggerLayoutPatch(
+                com.lensstage.app.ai.LayoutReviewResult(82f, "布局自然", reviewed.updates),
+            ),
+        )
+        assertFalse(
+            com.lensstage.app.ai.shouldTriggerLayoutPatch(
+                com.lensstage.app.ai.LayoutReviewResult(60f, "布局自然", emptyList()),
+            ),
+        )
+        assertTrue(com.lensstage.app.ai.shouldAcceptLayoutPatch(65f, 70f, 1, 1))
+        assertFalse(com.lensstage.app.ai.shouldAcceptLayoutPatch(65f, 69f, 1, 1))
+        assertFalse(com.lensstage.app.ai.shouldAcceptLayoutPatch(65f, 80f, 1, 2))
+        assertTrue(com.lensstage.app.ai.shouldAcceptLayoutPatch(65f, 72f, 2, 1))
+    }
+
+    @org.junit.Test
+    fun directionIntentsResolveValidActorAndCameraLinks() {
+        val lead = com.lensstage.app.domain.stock(10, com.lensstage.app.domain.Asset.STANDOFF, com.lensstage.app.domain.V3()).copy(
+            direction = com.lensstage.app.domain.DirectionTag(
+                key = "lead",
+                beat = "对峙",
+                links = listOf(
+                    com.lensstage.app.domain.DirectionLink("face", "hero"),
+                    com.lensstage.app.domain.DirectionLink("camera_frame", "lead"),
+                    com.lensstage.app.domain.DirectionLink("avoid", "missing"),
+                    com.lensstage.app.domain.DirectionLink("", "hero"),
+                ),
+            ),
+        )
+        val hero = com.lensstage.app.domain.stock(20, com.lensstage.app.domain.Asset.REACH, com.lensstage.app.domain.V3(1f, 0f, 0f)).copy(
+            direction = com.lensstage.app.domain.DirectionTag(key = "hero", beat = "对峙", links = emptyList()),
+        )
+        val intents = com.lensstage.app.ai.directionIntents(listOf(lead, hero))
+        assertEquals(
+            listOf(
+                com.lensstage.app.domain.BlockingIntent("face", 10, 20, null),
+                com.lensstage.app.domain.BlockingIntent("frame", -1, 10, null),
+            ),
+            intents,
+        )
+    }
 }
