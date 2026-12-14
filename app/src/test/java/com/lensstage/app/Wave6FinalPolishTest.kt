@@ -164,4 +164,14 @@ class Wave6FinalPolishTest {
         assertNull(scopeCropBounds(2560, 1072))
         assertNull(scopeCropBounds(0, 576))
     }
+
+    @Test fun sceneProjectStoreRoundTripsActorAppearance() {
+        val dir = Files.createTempDirectory("lensstage-wave6-appearance").toFile()
+        val projects = SceneProjectStore(dir)
+        val actor = stock(1, Asset.GLANCE, V3(z = -2f)).copy(actorAppearance = "Woman in navy coat")
+        val scene = SetState(style = Style.RAIN, props = listOf(actor))
+        val saved = projects.save(scene, "Appearance check")
+        val restored = projects.load(saved.projectId)
+        assertEquals("Woman in navy coat", restored?.props?.single()?.actorAppearance)
+    }
 }

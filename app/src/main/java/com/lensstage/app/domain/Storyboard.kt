@@ -29,11 +29,14 @@ internal fun AuxReferenceMode.directive(): String = when (this) {
 internal fun String.withAuxiliaryReference(mode: AuxReferenceMode): String {
     var cleaned = this
     for (dir in ALL_AUX_DIRECTIONS) {
-        cleaned = cleaned.replace(" $dir", "").replace(dir, "")
+        cleaned = cleaned
+            .replace("\n$dir", "")
+            .replace(" $dir", "")
+            .replace(dir, "")
     }
     cleaned = cleaned.trim()
     val target = mode.directive()
-    return if (target.isBlank()) cleaned else if (cleaned.isEmpty()) target else "$cleaned $target"
+    return if (target.isBlank()) cleaned else if (cleaned.isEmpty()) target else "$cleaned\n$target"
 }
 
 enum class Style(val folder: String, val label: String, val direction: String, val example: String) {
@@ -134,6 +137,7 @@ fun filmPrompt(
         "$role camera-$side, $tone, ${lamp.intensity.toInt()} lm, height ${position.y}m."
     }.joinToString(" ").ifBlank { "Soft ambient light." }
 
+    val usePresetAppearance = liveAction && customStylePrompt.isBlank() && effectiveAux != AuxReferenceMode.CUSTOM_CAST
     val report = blocking ?: analyzeBlocking(props, camera, mm, aspectScope)
     val castLockLines = if (report.actors.isNotEmpty()) {
         val count = report.actors.size
@@ -143,7 +147,13 @@ fun filmPrompt(
         val rows = report.actors.map { actor ->
             val poseLower = actor.asset.name.lowercase(Locale.ROOT).replace('_', ' ')
             val armPart = actor.armDirection?.let { " $it." }.orEmpty()
-            "${actor.slot}: ${actor.label} ($poseLower pose), visible bounds ${actor.bounds.formatPercent()}, camera-${actor.side} ${actor.plane}. ${actor.poseDescription}$armPart"
+            val prefix = when {
+                !actor.actorName.isNullOrBlank() -> "${actor.slot}: ${actor.label} ($poseLower pose)"
+                usePresetAppearance && !actor.actorAppearance.isNullOrBlank() ->
+                    "${actor.slot}: ${actor.actorAppearance} ($poseLower pose)"
+                else -> "${actor.slot}: ($poseLower pose)"
+            }
+            "$prefix, visible bounds ${actor.bounds.formatPercent()}, camera-${actor.side} ${actor.plane}. ${actor.poseDescription}$armPart"
         }
         listOf(header) + rows
     } else {
@@ -180,20 +190,25 @@ fun filmPrompt(
         mm, camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.pitch,
     )
 
-    val parts = buildList {
-        add(framingPrefix)
-        add(renderDirective)
+    val rollLine = if (abs(camera.roll) >= 3f) String.format(Locale.ROOT, "Dutch tilt %.0f°.", camera.roll) else ""
+    val styleAndCameraBlock = listOf(
+        materialDirective,
+        customStylePrompt.trim().ifBlank { style.direction },
+        script.trim(),
+        framing,
+        angle,
+        rollLine,
+        lighting,
+        shotActionPrompt.trim(),
+        "No lettering or overlays.",
+    ).filter(String::isNotBlank).joinToString(" ")
+
+    val blocks = buildList {
+        add("$framingPrefix $renderDirective")
         addAll(castLockLines)
-        add(materialDirective)
-        add(customStylePrompt.trim().ifBlank { style.direction })
-        add(script.trim())
-        add(framing)
-        add(angle)
-        if (abs(camera.roll) >= 3f) add(String.format(Locale.ROOT, "Dutch tilt %.0f°.", camera.roll))
-        add(lighting)
-        add(shotActionPrompt.trim())
-        add("No lettering or overlays.")
-        add(effectiveAux.directive())
+        add(styleAndCameraBlock)
+        val auxDir = effectiveAux.directive()
+        if (auxDir.isNotBlank()) add(auxDir)
     }
-    return parts.filter(String::isNotBlank).joinToString(" ")
+    return blocks.joinToString("\n")
 }

@@ -322,4 +322,64 @@ class Wave1MediaTest {
         assertTrue(result.source.contains("当前模型未读取参考图"))
         assertTrue(result.source.contains("参考"))
     }
+
+    @Test fun vertexRetriesTransient429WhileTrialAndNon429FailImmediately() = runBlocking {
+        val dir = fixture()
+        val guide = File(dir, "guide.png").apply { writeBytes(png) }
+        val frame = sampleFrame(guide)
+
+        // 1. VERTEX and VERTEX_PROXY retry HTTP 429 up to 3 attempts total and succeed on attempt 3
+        for (provider in listOf(MediaProvider.VERTEX, MediaProvider.VERTEX_PROXY)) {
+            var attempts = 0
+            val vertex = VertexMediaClient(VertexTransport { _, _, _ ->
+                attempts++
+                if (attempts < 3) throw IllegalStateException("HTTP 429")
+                JSONObject("""{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"iVBORw=="}}]}}]}""")
+            })
+            val settings = AiSettings(
+                mediaProvider = provider,
+                vertex = VertexMediaSettings(project = "lensstage-test", accessToken = "tok"),
+                vertexProxy = VertexProxySettings("https://proxy.example", "k".repeat(40)),
+            )
+            val result = ImageGeneratorClient(vertex = vertex, retryDelayMs = { 0L }).render(settings, frame, null, null) { error(it) }
+            assertEquals(3, attempts)
+            assertArrayEquals(png, result)
+        }
+
+        // 2. TRIAL must NOT retry HTTP 429 (quota/burst)
+        var trialAttempts = 0
+        val trialVertex = VertexMediaClient(
+            transport = VertexTransport { _, _, _ -> error("unused") },
+            trialTransport = { _, _, _ ->
+                trialAttempts++
+                throw IllegalStateException("HTTP 429")
+            },
+        )
+        val trialSettings = AiSettings(
+            mediaProvider = MediaProvider.TRIAL,
+            trialBase = "https://trial.example",
+            trialClientId = "device-12345678",
+        )
+        val trialErr = runCatching {
+            ImageGeneratorClient(vertex = trialVertex, retryDelayMs = { 0L }).render(trialSettings, frame, null, null) { error(it) }
+        }.exceptionOrNull()
+        assertEquals("HTTP 429", trialErr?.message)
+        assertEquals(1, trialAttempts)
+
+        // 3. Non-429 error on VERTEX must NOT retry
+        var authAttempts = 0
+        val authVertex = VertexMediaClient(VertexTransport { _, _, _ ->
+            authAttempts++
+            throw IllegalStateException("HTTP 401")
+        })
+        val vertexSettings = AiSettings(
+            mediaProvider = MediaProvider.VERTEX,
+            vertex = VertexMediaSettings(project = "lensstage-test", accessToken = "tok"),
+        )
+        val authErr = runCatching {
+            ImageGeneratorClient(vertex = authVertex, retryDelayMs = { 0L }).render(vertexSettings, frame, null, null) { error(it) }
+        }.exceptionOrNull()
+        assertEquals("HTTP 401", authErr?.message)
+        assertEquals(1, authAttempts)
+    }
 }

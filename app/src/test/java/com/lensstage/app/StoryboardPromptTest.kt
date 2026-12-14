@@ -24,10 +24,43 @@ class StoryboardPromptTest {
             assertTrue(prompt.contains("CAST LOCK. Exactly three adult performers total."))
             assertTrue(prompt.contains("visible bounds x="))
             assertTrue(prompt.contains(POSE_MAP_DIRECTION))
+            assertTrue(prompt.lines().size >= 6)
             assertFalse(prompt.contains("Image 3"))
             assertFalse(prompt.contains(CONTINUITY_DIRECTION))
             assertFalse(prompt.contains(CUSTOM_CAST_DIRECTION))
+            val castLines = prompt.lines().filter { it.startsWith("A:") || it.startsWith("B:") || it.startsWith("C:") }
+            assertEquals(3, castLines.size)
+            for (cn in listOf("伸探", "对峙", "回眸", "跪望", "坐姿")) {
+                assertTrue("Unexpected Chinese asset label '$cn' in $castLines", castLines.none { it.contains(cn) })
+            }
         }
+        val sunPrompt = SetState(
+            props = OfflineFilmSets.build(Style.SUN).props,
+            camera = checkNotNull(OfflineFilmSets.build(Style.SUN).camera).camera,
+            focal = 24,
+            style = Style.SUN,
+        ).exposurePrompt(null)
+        assertTrue(sunPrompt.contains("A: Auburn-haired adult female courier wearing a blue scarf and an orange satchel"))
+        assertTrue(sunPrompt.contains("Full body, both feet visible."))
+
+        val rainPrompt = SetState(
+            props = OfflineFilmSets.build(Style.RAIN).props,
+            camera = checkNotNull(OfflineFilmSets.build(Style.RAIN).camera).camera,
+            focal = 24,
+            style = Style.RAIN,
+        ).exposurePrompt(null)
+        assertTrue(rainPrompt.contains("B: Adult woman in a navy trench coat with an amber collar"))
+        assertTrue(rainPrompt.contains("Keep the kneeling person right here, no duplicate in the foreground."))
+
+        val neonPrompt = SetState(
+            props = OfflineFilmSets.build(Style.NEON).props,
+            camera = checkNotNull(OfflineFilmSets.build(Style.NEON).camera).camera,
+            focal = 24,
+            style = Style.NEON,
+        ).exposurePrompt(null)
+        assertTrue(neonPrompt.contains("A: Adult man in a green knit shirt"))
+        assertTrue(neonPrompt.contains("B: Adult woman wearing a scarlet dress"))
+
         assertTrue(Style.RAIN.direction.contains("woman"))
         assertTrue(Style.NEON.direction.contains("man in green knit shirt"))
         assertTrue(Style.NEON.direction.contains("woman in scarlet dress"))

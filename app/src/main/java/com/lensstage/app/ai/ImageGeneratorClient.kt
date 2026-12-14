@@ -8,6 +8,7 @@ import com.lensstage.app.domain.Style
 import com.lensstage.app.domain.withAuxiliaryReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -15,9 +16,12 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Base64
 
+private const val VERTEX_MAX_ATTEMPTS = 3
+
 internal class ImageGeneratorClient(
     private val transport: AiTransport = ArkTransport,
     private val vertex: VertexMediaClient = VertexMediaClient(),
+    private val retryDelayMs: (Int) -> Long = { attempt -> 6_000L * attempt },
 ) {
     suspend fun generate(
         ctx: Context,
@@ -33,7 +37,11 @@ internal class ImageGeneratorClient(
             val useVertex = settings.mediaProvider != MediaProvider.ARK
             val useTrial = settings.mediaProvider == MediaProvider.TRIAL
             val reason = if (unavailable != null) unavailable else try {
-                val timeoutSeconds = if (useVertex) 80 else 25
+                val timeoutSeconds = when (settings.mediaProvider) {
+                    MediaProvider.ARK -> 25
+                    MediaProvider.TRIAL -> 80
+                    MediaProvider.VERTEX, MediaProvider.VERTEX_PROXY -> 120
+                }
                 val result = withTimeoutOrNull(timeoutSeconds * 1_000L) {
                     val bytes = render(settings, frame, castOverridePath, continuityRefPath, builtInCastStyle) { path ->
                         ctx.assets.open(path).use { it.readBytes() }
@@ -101,9 +109,26 @@ internal class ImageGeneratorClient(
                 settings.vertex, prompt, guide, auxiliary, proxy = null,
                 trialBase = settings.activeTrialBase, trialClientId = settings.trialClientId,
             )
-            MediaProvider.VERTEX, MediaProvider.VERTEX_PROXY ->
+            MediaProvider.VERTEX, MediaProvider.VERTEX_PROXY -> withVertexRateLimitRetry {
                 vertex.image(settings.vertex, prompt, guide, auxiliary, settings.activeVertexProxy)
+            }
             MediaProvider.ARK -> arkImage(settings, prompt, guide, auxiliary, auxLabel)
+        }
+    }
+
+    private suspend fun <T> withVertexRateLimitRetry(block: suspend () -> T): T {
+        var attempt = 1
+        while (true) {
+            try {
+                return block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt >= VERTEX_MAX_ATTEMPTS || e.message?.trim() != "HTTP 429") throw e
+                val waitMs = retryDelayMs(attempt)
+                if (waitMs > 0L) delay(waitMs)
+                attempt++
+            }
         }
     }
 

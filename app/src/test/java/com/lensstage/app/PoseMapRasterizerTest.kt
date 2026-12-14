@@ -108,4 +108,56 @@ class PoseMapRasterizerTest {
             }
         }
     }
+
+    @Test fun strokeScalesWithDistanceClipsPerPixelAtOccluderEdgeAndAntiAliases() {
+        val cam = Camera(V3(0f, 1.43f, 4.2f))
+        val nearProp = stock(1, Asset.STANDOFF, V3(-0.7f, 0f, 1.2f))
+        val farProp = stock(2, Asset.STANDOFF, V3(1.8f, 0f, -8.0f))
+        val props = listOf(nearProp, farProp)
+        val skels = actorSkeletons(props, cam, 24)
+        assertEquals(2, skels.size)
+        val nearHead = skels[0].joints[0]
+        val farHead = skels[1].joints[0]
+
+        val buf = blankBuffer(CAMERA_FAR)
+        paintRect(buf, 0, 0, POSE_WIDTH / 2 - 1, POSE_HEIGHT - 1, actorId = 1, depthMeters = nearHead.depthMeters)
+        paintRect(buf, POSE_WIDTH / 2, 0, POSE_WIDTH - 1, POSE_HEIGHT - 1, actorId = 2, depthMeters = farHead.depthMeters)
+        val scaled = rasterizePoseMap(props, cam, 24, aspectScope = false, idDepthRgba = buf)
+        val pixels = checkNotNull(scaled.argbPixels)
+
+        fun countLitNear(cx: Float, cy: Float, radius: Int): Pair<Int, Boolean> {
+            var count = 0
+            var hasAa = false
+            for (y in (cy.roundToInt() - radius)..(cy.roundToInt() + radius)) {
+                for (x in (cx.roundToInt() - radius)..(cx.roundToInt() + radius)) {
+                    val luma = pixels[y * POSE_WIDTH + x] and 0xFF
+                    if (luma > 0) count++
+                    if (luma in 1..254) hasAa = true
+                }
+            }
+            return count to hasAa
+        }
+        val (nearLit, nearAa) = countLitNear(nearHead.x, nearHead.y, 14)
+        val (farLit, farAa) = countLitNear(farHead.x, farHead.y, 14)
+        assertTrue("Expected near head ($nearLit) to cover more pixels than far head ($farLit)", nearLit > farLit)
+        assertTrue("Expected anti-aliased edge pixels on near head", nearAa)
+        assertTrue("Expected anti-aliased edge pixels on far head", farAa)
+
+        // Per-pixel clipping: an occluder adjacent to the center of the head disc must block white bleed onto itself
+        val singleProps = listOf(stock(1, Asset.STANDOFF, V3(0f, 0f, 1.2f)))
+        val head = actorSkeletons(singleProps, cam, 24).single().joints[0]
+        val clipBuf = blankBuffer(CAMERA_FAR)
+        val hx = head.x.roundToInt()
+        val hy = head.y.roundToInt()
+        paintRect(clipBuf, hx - 40, hy - 40, hx + 40, hy + 200, actorId = 1, depthMeters = head.depthMeters)
+        // Paint foreground occluder (actorId = 0, depth = 1.0m) starting 2px right of head center (inside ~9px head radius)
+        paintRect(clipBuf, hx + 2, hy - 20, hx + 25, hy + 20, actorId = 0, depthMeters = 1.0f)
+        val clipped = checkNotNull(rasterizePoseMap(singleProps, cam, 24, aspectScope = false, idDepthRgba = clipBuf).argbPixels)
+        assertTrue((clipped[hy * POSE_WIDTH + hx] and 0xFF) > 200)
+        for (y in (hy - 15)..(hy + 15)) {
+            for (x in (hx + 2)..(hx + 15)) {
+                assertEquals("Pixel ($x,$y) bled onto foreground occluder", 0xFF000000.toInt(), clipped[y * POSE_WIDTH + x])
+            }
+        }
+    }
 }

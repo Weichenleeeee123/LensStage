@@ -270,7 +270,9 @@ internal object FilmProduction {
     fun cancelBatchStills() { batchJob?.cancel() }
 
     private suspend fun renderStartStill(ctx: Context, shot: Still, direction: SetState, client: ImageGeneratorClient): Still {
-        val anchor = LensStageStore.state.value.takeIf { it.sceneRevision == direction.sceneRevision }?.continuityAnchorPath()
+        val anchor = LensStageStore.state.value
+            .takeIf { it.sceneRevision == direction.sceneRevision && it.anchorShotId != shot.id }
+            ?.continuityAnchorPath()
         val settings = LensStageStore.config
         val frame = direction.copy(camera = shot.camera, focal = shot.focal, style = shot.style,
             script = shot.script, aspectScope = shot.aspectScope)

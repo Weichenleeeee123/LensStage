@@ -9,7 +9,7 @@ import kotlin.math.tan
 
 private const val DEFAULT_RENDER_WIDTH = 1024
 private const val DEFAULT_RENDER_HEIGHT = 576
-private const val MIN_ACTOR_DEPTH_METERS = 0.1f
+internal const val MIN_ACTOR_DEPTH_METERS = 0.1f
 private const val MIN_VISIBLE_PIXELS = 30
 
 data class ProjectedJoint(
@@ -50,6 +50,9 @@ data class ActorBlocking(
     val poseDescription: String,
     val armDirection: String? = null,
     val occludedTorso: Boolean = false,
+    val actorAppearance: String? = null,
+    val feetVisible: Boolean = false,
+    val distantSmall: Boolean = false,
 )
 
 data class BlockingReport(
@@ -280,15 +283,29 @@ internal fun actorSkeletons(
     val proj = perspectiveMatrix(verticalFov(focalMm), width.toFloat() / height, CAMERA_NEAR, CAMERA_FAR)
     return expandActorFigures(props).mapNotNull { fig ->
         val spec = ACTOR_RIGS.getValue(fig.rigAsset)
+        val centerLocal = spec.hip
+        val centerWorld = V3(
+            fig.worldMatrix.transformX(centerLocal.x, centerLocal.y, centerLocal.z),
+            fig.worldMatrix.transformY(centerLocal.x, centerLocal.y, centerLocal.z),
+            fig.worldMatrix.transformZ(centerLocal.x, centerLocal.y, centerLocal.z),
+        )
+        val centerDepth = -(view.transformZ(centerWorld.x, centerWorld.y, centerWorld.z))
+        if (centerDepth <= MIN_ACTOR_DEPTH_METERS) return@mapNotNull null
+
         val projected = localJoints(spec).mapIndexed { idx, local ->
             val world = V3(
                 fig.worldMatrix.transformX(local.x, local.y, local.z),
                 fig.worldMatrix.transformY(local.x, local.y, local.z),
                 fig.worldMatrix.transformZ(local.x, local.y, local.z),
             )
-            val pt = projectPoint(view, proj, world, width, height) ?: return@mapNotNull null
-            ProjectedJoint(SKELETON_JOINT_NAMES[idx], pt.x, pt.y, pt.depthMeters, visible = true)
+            val pt = projectPoint(view, proj, world, width, height)
+            if (pt == null || pt.depthMeters <= MIN_ACTOR_DEPTH_METERS) {
+                ProjectedJoint(SKELETON_JOINT_NAMES[idx], Float.NaN, Float.NaN, -1f, visible = false)
+            } else {
+                ProjectedJoint(SKELETON_JOINT_NAMES[idx], pt.x, pt.y, pt.depthMeters, visible = true)
+            }
         }
+        if (projected.none { it.depthMeters > MIN_ACTOR_DEPTH_METERS }) return@mapNotNull null
         ActorSkeleton2D(
             actorId = fig.actorId,
             propId = fig.prop.id,
@@ -326,10 +343,18 @@ internal fun analyzeBlocking(
         if (pixels != null && pixels < MIN_VISIBLE_PIXELS) continue
 
         val spec = ACTOR_RIGS.getValue(fig.rigAsset)
+        val centerLocal = spec.hip
+        val centerWorld = V3(
+            fig.worldMatrix.transformX(centerLocal.x, centerLocal.y, centerLocal.z),
+            fig.worldMatrix.transformY(centerLocal.x, centerLocal.y, centerLocal.z),
+            fig.worldMatrix.transformZ(centerLocal.x, centerLocal.y, centerLocal.z),
+        )
+        val centerDepth = -(view.transformZ(centerWorld.x, centerWorld.y, centerWorld.z))
+        if (centerDepth <= MIN_ACTOR_DEPTH_METERS) continue
+
         val visMask = jointVisibility?.get(fig.actorId to fig.figureIndex)
         val rawJoints = localJoints(spec)
         val projectedJoints = ArrayList<ProjectedJoint>(rawJoints.size)
-        var behindCamera = false
         for (idx in rawJoints.indices) {
             val local = rawJoints[idx]
             val world = V3(
@@ -339,23 +364,14 @@ internal fun analyzeBlocking(
             )
             val pt = projectPoint(view, proj, world, width, height)
             if (pt == null || pt.depthMeters <= MIN_ACTOR_DEPTH_METERS) {
-                behindCamera = true
-                break
+                projectedJoints += ProjectedJoint(SKELETON_JOINT_NAMES[idx], Float.NaN, Float.NaN, -1f, visible = false)
+            } else {
+                val inFrame = pt.x in 0f..width.toFloat() && pt.y in matte.toFloat()..(height - matte).toFloat()
+                val visible = inFrame && (visMask?.getOrNull(idx) ?: true)
+                projectedJoints += ProjectedJoint(SKELETON_JOINT_NAMES[idx], pt.x, pt.y, pt.depthMeters, visible)
             }
-            val inFrame = pt.x in 0f..width.toFloat() && pt.y in matte.toFloat()..(height - matte).toFloat()
-            val visible = inFrame && (visMask?.getOrNull(idx) ?: true)
-            projectedJoints += ProjectedJoint(SKELETON_JOINT_NAMES[idx], pt.x, pt.y, pt.depthMeters, visible)
         }
-        if (behindCamera || projectedJoints.size != rawJoints.size) continue
-
-        val centerLocal = spec.hip
-        val centerWorld = V3(
-            fig.worldMatrix.transformX(centerLocal.x, centerLocal.y, centerLocal.z),
-            fig.worldMatrix.transformY(centerLocal.x, centerLocal.y, centerLocal.z),
-            fig.worldMatrix.transformZ(centerLocal.x, centerLocal.y, centerLocal.z),
-        )
-        val centerDepth = -(view.transformZ(centerWorld.x, centerWorld.y, centerWorld.z))
-        if (centerDepth <= MIN_ACTOR_DEPTH_METERS) continue
+        if (projectedJoints.none { it.depthMeters > MIN_ACTOR_DEPTH_METERS }) continue
 
         val geometricBounds = computeGeometricBounds(
             fig, projectedJoints, view, proj, width, height, minYAllowed, maxYAllowed
@@ -368,7 +384,9 @@ internal fun analyzeBlocking(
         }
 
         val anyJointInFrame = projectedJoints.any {
-            it.x in 0f..width.toFloat() && it.y in matte.toFloat()..(height - matte).toFloat()
+            it.depthMeters > MIN_ACTOR_DEPTH_METERS &&
+                it.x in 0f..width.toFloat() &&
+                it.y in matte.toFloat()..(height - matte).toFloat()
         }
         if (!anyJointInFrame && measured == null) continue
         if (visiblePixels != null && jointVisibility != null && projectedJoints.none { it.visible }) continue
@@ -386,13 +404,23 @@ internal fun analyzeBlocking(
         }
 
         val armDirection = if (fig.rigAsset == Asset.REACH) computeReachArmDirection(projectedJoints) else null
+        val pelvis = projectedJoints[2]
+        val pelvisInFrame = pelvis.depthMeters > MIN_ACTOR_DEPTH_METERS &&
+            pelvis.x in 0f..width.toFloat() &&
+            pelvis.y in matte.toFloat()..(height - matte).toFloat()
         val occludedTorso = visMask != null &&
-            visMask.getOrElse(0) { false } &&
-            !visMask.getOrElse(2) { true } &&
-            !visMask.getOrElse(7) { true } &&
-            !visMask.getOrElse(13) { true }
+            pelvisInFrame &&
+            projectedJoints[0].visible &&
+            !projectedJoints[2].visible &&
+            !projectedJoints[7].visible &&
+            !projectedJoints[13].visible
+        val feetVisible = fig.rigAsset != Asset.SEATED &&
+            fig.rigAsset != Asset.KNEEL &&
+            projectedJoints[8].visible &&
+            projectedJoints[14].visible
+        val distantSmall = plane == "background" && (resolvedBounds.maxY - resolvedBounds.minY) < 22f
         val facingText = describeFacing(fig.worldMatrix, fig.faceYawDeg, centerWorld, camera.position, fig.rigAsset)
-        val poseDesc = describePose(fig.rigAsset, facingText, occludedTorso)
+        val poseDesc = describePose(fig.rigAsset, facingText, occludedTorso, feetVisible, distantSmall, plane)
 
         val baseLabel = if (fig.asset == Asset.BACK_TO_BACK) {
             val base = fig.prop.actorName?.takeIf(String::isNotBlank)?.let { "$it · 背对" } ?: Asset.BACK_TO_BACK.label
@@ -415,6 +443,9 @@ internal fun analyzeBlocking(
             poseDescription = poseDesc,
             armDirection = armDirection,
             occludedTorso = occludedTorso,
+            actorAppearance = fig.prop.actorAppearance?.takeIf(String::isNotBlank),
+            feetVisible = feetVisible,
+            distantSmall = distantSmall,
         )
         val skeleton = ActorSkeleton2D(
             actorId = fig.actorId,
@@ -463,6 +494,7 @@ private fun computeGeometricBounds(
             fig.worldMatrix.transformZ(x, y, z),
         )
         val pt = projectPoint(view, proj, world, width, height) ?: continue
+        if (pt.depthMeters <= MIN_ACTOR_DEPTH_METERS) continue
         minX = minOf(minX, pt.x / width * 100f)
         maxX = maxOf(maxX, pt.x / width * 100f)
         minY = minOf(minY, pt.y / height * 100f)
@@ -470,6 +502,7 @@ private fun computeGeometricBounds(
     }
 
     for (joint in joints) {
+        if (joint.depthMeters <= MIN_ACTOR_DEPTH_METERS || !joint.x.isFinite() || !joint.y.isFinite()) continue
         minX = minOf(minX, joint.x / width * 100f)
         maxX = maxOf(maxX, joint.x / width * 100f)
         minY = minOf(minY, joint.y / height * 100f)
@@ -497,25 +530,37 @@ private fun intersectBounds(a: ScreenBounds, b: ScreenBounds): ScreenBounds? {
     return ScreenBounds(minX, maxX, minY, maxY)
 }
 
-private fun computeReachArmDirection(joints: List<ProjectedJoint>): String {
+private fun computeReachArmDirection(joints: List<ProjectedJoint>): String? {
+    fun validArm(arm: Pair<ProjectedJoint, ProjectedJoint>): Boolean =
+        arm.first.depthMeters > MIN_ACTOR_DEPTH_METERS &&
+            arm.second.depthMeters > MIN_ACTOR_DEPTH_METERS &&
+            arm.first.y.isFinite() &&
+            arm.second.y.isFinite()
     // Compare left (index 3->6) and right (index 9->12) arms in screen space; smaller y is higher on screen.
     val arm0 = joints[3] to joints[6]
     val arm1 = joints[9] to joints[12]
-    val raised = if ((arm1.first.y - arm1.second.y) >= (arm0.first.y - arm0.second.y)) arm1 else arm0
+    val valid0 = validArm(arm0)
+    val valid1 = validArm(arm1)
+    if (!valid0 && !valid1) return null
+    val raised = when {
+        valid0 && valid1 -> if ((arm1.first.y - arm1.second.y) >= (arm0.first.y - arm0.second.y)) arm1 else arm0
+        valid1 -> arm1
+        else -> arm0
+    }
+    val other = if (raised === arm1) arm0 else arm1
+    val otherDown = validArm(other) && other.second.y > other.first.y
     val dx = raised.second.x - raised.first.x
     val dy = raised.second.y - raised.first.y
-    val other = if (raised === arm1) arm0 else arm1
-    val otherDown = other.second.y > other.first.y
     val horiz = when {
         dx < -8f -> "screen LEFT"
         dx > 8f -> "screen RIGHT"
         else -> null
     }
     val main = when {
-        dy < -8f && horiz != null -> "one arm reaching diagonally UP toward $horiz"
-        dy < -8f -> "one arm reaching straight UP"
-        horiz != null -> "one arm reaching out toward $horiz"
-        else -> "one arm extended"
+        dy < -8f && horiz != null -> "One arm reaching diagonally UP toward $horiz"
+        dy < -8f -> "One arm reaching straight UP"
+        horiz != null -> "One arm reaching out toward $horiz"
+        else -> "One arm extended"
     }
     return if (otherDown) "$main, the other arm down" else main
 }
@@ -567,19 +612,34 @@ private fun describeFacing(
     }
 }
 
-private fun describePose(rigAsset: Asset, facingText: String, occludedTorso: Boolean): String {
+private fun describePose(
+    rigAsset: Asset,
+    facingText: String,
+    occludedTorso: Boolean,
+    feetVisible: Boolean,
+    distantSmall: Boolean,
+    plane: String,
+): String {
+    val subject = if (distantSmall) "Small distant adult" else "Adult"
     val base = when (rigAsset) {
-        Asset.STANDOFF -> "Adult standing with feet apart, $facingText, hands low."
-        Asset.GLANCE -> "Adult standing, $facingText."
-        Asset.REACH -> "Adult standing with feet apart, $facingText."
-        Asset.SPRINT -> "Adult running forward mid-stride, $facingText."
-        Asset.STOOP -> "Adult stooping forward toward the ground, $facingText."
-        Asset.SEATED -> "Seated adult, $facingText."
-        Asset.KNEEL -> "Kneeling adult low to the ground, $facingText."
-        Asset.BACK_TO_BACK -> "Adult standing with feet apart, $facingText."
-        else -> "Adult standing, $facingText."
+        Asset.STANDOFF -> "$subject standing with feet apart, $facingText, hands low."
+        Asset.GLANCE -> "$subject standing, $facingText."
+        Asset.REACH -> "$subject standing with feet apart, $facingText."
+        Asset.SPRINT -> "$subject running forward mid-stride, $facingText."
+        Asset.STOOP -> "$subject stooping forward toward the ground, $facingText."
+        Asset.SEATED -> if (distantSmall) "Small distant seated adult, $facingText." else "Seated adult, $facingText."
+        Asset.KNEEL -> if (distantSmall) "Small distant kneeling adult low to the ground, $facingText." else "Kneeling adult low to the ground, $facingText."
+        Asset.BACK_TO_BACK -> "$subject standing with feet apart, $facingText."
+        else -> "$subject standing, $facingText."
     }
-    return if (occludedTorso) "$base Keep foreground occlusion in front of this actor's lower torso." else base
+    return buildList {
+        add(base)
+        if (occludedTorso) add("Keep foreground occlusion in front of this actor's lower torso.")
+        else if (feetVisible) add("Full body, both feet visible.")
+        if (rigAsset == Asset.KNEEL && plane == "background") {
+            add("Keep the kneeling person right here, no duplicate in the foreground.")
+        }
+    }.joinToString(" ")
 }
 
 internal fun ScreenBounds.formatPercent(): String =

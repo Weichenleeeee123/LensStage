@@ -103,4 +103,58 @@ class ActorBlockingTest {
         assertTrue(torsoBlocked.actors[0].occludedTorso)
         assertTrue(torsoBlocked.actors[0].poseDescription.contains("foreground occlusion"))
     }
+
+    @Test fun closeUpBehindNearPlaneJointsDoNotDropActorAndPresetsHaveFullMetadata() {
+        // SPRINT has wrist0 forward (+0.61m). Placing actor at z=-0.55m puts wrist0 behind CAMERA_NEAR while chest/shoulders stay in frame.
+        val sprintProp = listOf(stock(1, Asset.SPRINT, V3(0f, 0f, -0.55f)).copy(actorName = "Runner"))
+        val closeCam = Camera(V3(0f, 1.20f, 0f))
+        val skeletons = actorSkeletons(sprintProp, closeCam, 24)
+        assertEquals(1, skeletons.size)
+        val skel = skeletons.single()
+        assertFalse(skel.joints[6].visible)
+        assertTrue(skel.joints[6].depthMeters <= 0f)
+        assertTrue(skel.joints[0].depthMeters > 0.1f)
+        assertTrue(skel.joints[2].depthMeters > 0.1f)
+
+        val closeReport = analyzeBlocking(sprintProp, closeCam, 24)
+        assertEquals(1, closeReport.actors.size)
+        val closeActor = closeReport.actors.single()
+        assertFalse(closeActor.occludedTorso)
+        assertTrue(closeActor.bounds.minX < closeActor.bounds.maxX)
+        assertTrue(closeActor.bounds.minY < closeActor.bounds.maxY)
+
+        // Frame-cropped lower body (pelvis below frame edge) must not trigger foreground occludedTorso
+        val cropProps = listOf(stock(1, Asset.STANDOFF, V3(0f, 0f, -1.2f)))
+        val cropCam = Camera(V3(0f, 1.55f, 0f))
+        val cropVis = BooleanArray(SKELETON_JOINT_NAMES.size) { idx -> idx == 0 || idx == 1 }
+        val cropReport = analyzeBlocking(
+            cropProps, cropCam, 85,
+            jointVisibility = mapOf((1 to 0) to cropVis),
+            visiblePixels = mapOf(1 to 500),
+        )
+        assertEquals(1, cropReport.actors.size)
+        assertFalse(cropReport.actors.single().occludedTorso)
+
+        // Preset blocking metadata: appearances, feetVisible, distantSmall
+        val sun = OfflineFilmSets.build(Style.SUN)
+        val sunReport = analyzeBlocking(sun.props, checkNotNull(sun.camera).camera, 24)
+        assertTrue(sunReport.actors.all { !it.actorAppearance.isNullOrBlank() })
+        assertTrue(sunReport.actors[0].feetVisible)
+        assertTrue(sunReport.actors[1].feetVisible)
+        assertFalse(sunReport.actors[2].feetVisible)
+
+        val rain = OfflineFilmSets.build(Style.RAIN)
+        val rainReport = analyzeBlocking(rain.props, checkNotNull(rain.camera).camera, 24)
+        assertTrue(rainReport.actors.all { !it.actorAppearance.isNullOrBlank() })
+        assertTrue(rainReport.actors[0].feetVisible)
+        assertTrue(rainReport.actors[1].feetVisible)
+        assertFalse(rainReport.actors[2].feetVisible)
+        assertTrue(rainReport.actors[2].distantSmall)
+
+        val neon = OfflineFilmSets.build(Style.NEON)
+        val neonReport = analyzeBlocking(neon.props, checkNotNull(neon.camera).camera, 24)
+        assertTrue(neonReport.actors.all { !it.actorAppearance.isNullOrBlank() })
+        assertTrue(neonReport.actors.all { it.feetVisible })
+        assertTrue(neonReport.actors[2].distantSmall)
+    }
 }

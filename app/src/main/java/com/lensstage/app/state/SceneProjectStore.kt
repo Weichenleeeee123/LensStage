@@ -114,7 +114,8 @@ internal class SceneProjectStore(filesDir: File) {
         }
         return JSONObject().put("id", prop.id).put("model", model).put("position", vector(prop.position))
             .put("rotation", vector(prop.rotation)).put("scale", prop.scale).put("lamp", lamp).put("buildRole", prop.buildRole.name)
-            .put("actorName", prop.actorName).put("direction", prop.direction?.let { tag ->
+            .put("actorName", prop.actorName).put("actorAppearance", prop.actorAppearance)
+            .put("direction", prop.direction?.let { tag ->
                 JSONObject().put("key", tag.key).put("beat", tag.beat).put("links", JSONArray(tag.links.map { link ->
                     JSONObject().put("kind", link.kind).put("target", link.target).put("via", link.via)
                 }))
@@ -149,7 +150,8 @@ internal class SceneProjectStore(filesDir: File) {
         }
         return Prop(doc.getInt("id"), value, doc.getJSONArray("position").vector(), doc.getJSONArray("rotation").vector(),
             doc.float("scale"), lamp, BuildRole.valueOf(doc.getString("buildRole")), actorName = doc.textOrNull("actorName"),
-            direction = doc.optJSONObject("direction")?.let(::decodeDirection))
+            direction = doc.optJSONObject("direction")?.let(::decodeDirection),
+            actorAppearance = doc.textOrNull("actorAppearance"))
     }
 
     private fun vector(value: V3) = JSONArray(listOf(value.x, value.y, value.z))

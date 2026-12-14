@@ -17,18 +17,24 @@ internal object OfflineFilmSets {
                     mesh("折桥与窗棂回廊", COURTYARD)
                 ),
                 listOf(
-                    stock(0, Asset.STANDOFF, V3(-1.45f, 0f, .30f), -38f),
-                    stock(0, Asset.GLANCE, V3(1.65f, 0f, -.50f), 150f),
+                    stock(0, Asset.STANDOFF, V3(-1.45f, 0f, .30f), -38f)
+                        .copy(actorAppearance = "Adult in dark rainwear"),
+                    stock(0, Asset.GLANCE, V3(1.65f, 0f, -.50f), 150f)
+                        .copy(actorAppearance = "Adult woman in a navy trench coat with an amber collar"),
                     stock(0, Asset.KNEEL, V3(-2.40f, 0f, -3.70f), 30f)
+                        .copy(actorAppearance = "Small distant adult in dark rainwear"),
                 ),
                 Camera.aimed(V3(-.9f, 2.35f, 7.95f), V3(0f, 1.35f, -1.6f))
             )
             Style.NEON -> Scene(
                 listOf(mesh("双侧霓虹街楼", STREET), mesh("跨街光轨天桥", SKYBRIDGE, V3(0f, 0f, -2.70f))),
                 listOf(
-                    stock(0, Asset.REACH, V3(-1.65f, .05f, .85f), 42f),
-                    stock(0, Asset.GLANCE, V3(1.62f, .05f, -.52f), 152f),
-                    stock(0, Asset.STANDOFF, V3(.45f, .05f, -4.75f), 35f),
+                    stock(0, Asset.REACH, V3(-1.65f, .05f, .85f), 42f)
+                        .copy(actorAppearance = "Adult man in a green knit shirt"),
+                    stock(0, Asset.GLANCE, V3(1.62f, .05f, -.52f), 152f)
+                        .copy(actorAppearance = "Adult woman wearing a scarlet dress"),
+                    stock(0, Asset.STANDOFF, V3(.45f, .05f, -4.75f), 35f)
+                        .copy(actorAppearance = "Distant adult in understated 1990s street clothes"),
                     stock(0, Asset.STREETLAMP, V3(-2.7f, .05f, 3.30f), 0f),
                     stock(0, Asset.STREETLAMP, V3(2.7f, .05f, .55f), 180f),
                     stock(0, Asset.STREETLAMP, V3(-2.7f, .05f, -4.5f), 0f)
@@ -38,9 +44,12 @@ internal object OfflineFilmSets {
             Style.SUN -> Scene(
                 listOf(mesh("山城叠石台阶与护栏", HILL), mesh("拱门咖啡馆", CAFE, V3(2.9f, 0f, -2.3f))),
                 listOf(
-                    stock(0, Asset.REACH, V3(-.20f, .72f, 1.695f), 174f),
-                    stock(0, Asset.STANDOFF, V3(-.42f, 1.68f, -.96f), -25f),
-                    stock(0, Asset.SEATED, V3(3.85f, 0f, 1.15f), -90f),
+                    stock(0, Asset.REACH, V3(-.20f, .72f, 1.695f), 174f)
+                        .copy(actorAppearance = "Auburn-haired adult female courier wearing a blue scarf and an orange satchel"),
+                    stock(0, Asset.STANDOFF, V3(-.42f, 1.68f, -.96f), -25f)
+                        .copy(actorAppearance = "Adult traveler in casual sunlit linen"),
+                    stock(0, Asset.SEATED, V3(3.85f, 0f, 1.15f), -90f)
+                        .copy(actorAppearance = "Seated adult patron in casual summer attire"),
                     stock(0, Asset.TABLE, V3(3.05f, 0f, 1.15f), 90f)
                 ),
                 Camera.aimed(V3(-1.9f, 2.4f, 7.6f), V3(.65f, 1.65f, -2.35f))
