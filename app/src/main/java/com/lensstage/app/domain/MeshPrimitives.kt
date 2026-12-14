@@ -1007,7 +1007,8 @@ internal object MeshPrimitives {
 
 internal class MeshCollector(
     private val maxVertices: Int = 18_000,
-    private val maxTriangles: Int = 32_000
+    private val maxTriangles: Int = 32_000,
+    private val strictIntegrity: Boolean = false
 ) {
     private data class MatKey(val shadeQ: Int, val colorKey: Int, val emissiveQ: Int)
     private class Batch(val shade: Float, val color: V3?, val emissive: Float) {
@@ -1151,7 +1152,7 @@ internal class MeshCollector(
         val minY = emissions.filterNot { it.part.floating }.minOfOrNull { it.part.bounds.min.y }
             ?: emissions.minOf { it.part.bounds.min.y }
         moveY(0, -minY)
-        MeshIntegrityValidator.validate(emissions.map { it.part })
+        MeshIntegrityValidator.validate(emissions.map { it.part }, strict = strictIntegrity)
         val bottom = emissions.minOf { it.part.bounds.min.y }
         val highestBase = emissions.filter { it.batch.emissive <= .5f }.maxOfOrNull { it.part.bounds.min.y } ?: bottom
         val span = (highestBase - bottom).coerceAtLeast(.001f)

@@ -52,19 +52,36 @@ data class Bounds3(val min: V3, val max: V3) {
 }
 
 internal object MeshIntegrityValidator {
-    private const val TOLERANCE = .08f
-    private const val GROUND = .15f
-    private const val ISOLATION_DISTANCE = .12f
+    private const val LEGACY_TOLERANCE = .08f
+    private const val LEGACY_GROUND = .15f
+    private const val LEGACY_ISOLATION_DISTANCE = .12f
+    private const val STRICT_TOLERANCE = .025f
+    private const val STRICT_GROUND = .06f
+    private const val STRICT_ISOLATION_DISTANCE = .04f
 
     data class Part(val bounds: Bounds3, val floating: Boolean, val line: Int)
 
-    fun validate(parts: List<Part>) {
+    fun validate(parts: List<Part>, strict: Boolean = false) {
         val structural = parts.filterNot { it.floating }
-        if (structural.size < 2) return
+        if (structural.isEmpty()) return
+        val tolerance = if (strict) STRICT_TOLERANCE else LEGACY_TOLERANCE
+        val ground = if (strict) STRICT_GROUND else LEGACY_GROUND
+        val isolation = if (strict) STRICT_ISOLATION_DISTANCE else LEGACY_ISOLATION_DISTANCE
+        if (structural.size == 1) {
+            val single = structural[0]
+            if (strict && single.bounds.min.y > ground) {
+                throw CodeCadException(
+                    "检测到 1 个悬空碎片（第${single.line}行），中心坐标 ${point(single.bounds.center)}，主体包围盒 无接地部件。" +
+                        "请将主构件落地于 y=0（底部 <= 0.06m）或用 rod/beam/stack {} 连接。",
+                    single.line
+                )
+            }
+            return
+        }
         val reached = BooleanArray(structural.size)
         val queue = ArrayDeque<Int>()
         for ((i, part) in structural.withIndex()) {
-            if (part.bounds.min.y <= GROUND) {
+            if (part.bounds.min.y <= ground) {
                 reached[i] = true
                 queue.addLast(i)
             }
@@ -72,7 +89,7 @@ internal object MeshIntegrityValidator {
         while (queue.isNotEmpty()) {
             val present = structural[queue.removeFirst()].bounds
             for (i in structural.indices) {
-                if (!reached[i] && present.overlaps(structural[i].bounds, 2 * TOLERANCE)) {
+                if (!reached[i] && present.overlaps(structural[i].bounds, 2f * tolerance)) {
                     reached[i] = true
                     queue.addLast(i)
                 }
@@ -81,19 +98,33 @@ internal object MeshIntegrityValidator {
         val detached = structural.filterIndexed { i, _ -> !reached[i] }
         if (detached.isEmpty()) return
         val main = structural.filterIndexed { i, _ -> reached[i] }.map { it.bounds }
-        val detachedVolume = detached.sumOf { it.bounds.volume }
-        val totalVolume = structural.sumOf { it.bounds.volume }
-        if (detachedVolume <= totalVolume * .25 &&
-            detached.none { part -> main.all { it.distance(part.bounds) > ISOLATION_DISTANCE } }
-        ) return
+        val isolated = detached.filter { part -> main.isEmpty() || main.all { it.distance(part.bounds) > isolation } }
+        if (strict) {
+            if (main.isNotEmpty() && isolated.isEmpty()) return
+        } else {
+            val detachedVolume = detached.sumOf { it.bounds.volume }
+            val totalVolume = structural.sumOf { it.bounds.volume }
+            if (detachedVolume <= totalVolume * .25 && isolated.isEmpty()) return
+        }
         val range = main.reduceOrNull(Bounds3::union)?.let { "${point(it.min)} … ${point(it.max)}" } ?: "无接地部件"
         val centers = detached.joinToString { point(it.bounds.center) }
+        val details = if (strict) {
+            "（" + detached.take(4).joinToString("; ") { part ->
+                val minGap = main.minOfOrNull { it.distance(part.bounds) } ?: part.bounds.min.y
+                "第${part.line}行 距主体=${fmt(minGap)}m"
+            } + "，间距须 <= 0.04m）"
+        } else ""
+        val hint = if (strict) {
+            "请使用 rod/beam 或 stack {} 连接，或调整 translate/at 坐标使部件咬合支撑面（间距 <= 0.04m）。"
+        } else {
+            "请使用 stack {}、roof(...) 或 lantern(...)，或调整坐标使部件与主体连接。"
+        }
         throw CodeCadException(
-            "检测到 ${detached.size} 个悬空碎片，中心坐标 $centers。主体包围盒 $range。" +
-                "请使用 stack {}、roof(...) 或 lantern(...)，或调整坐标使部件与主体连接。",
+            "检测到 ${detached.size} 个悬空碎片$details，中心坐标 $centers。主体包围盒 $range。$hint",
             detached.first().line
         )
     }
 
+    private fun fmt(v: Float) = String.format(Locale.ROOT, "%.3f", v)
     private fun point(p: V3) = String.format(Locale.ROOT, "(%.2f, %.2f, %.2f)", p.x, p.y, p.z)
 }

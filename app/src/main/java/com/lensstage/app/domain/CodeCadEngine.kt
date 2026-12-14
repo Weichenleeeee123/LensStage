@@ -21,11 +21,24 @@ object CodeCadEngine {
     const val MAX_TRIANGLES = 64_000
 
     private val solids = setOf(
-        "box", "sphere", "cylinder", "cone", "torus", "tube", "lathe", "extrude",
-        "pillar", "roof", "gable_roof", "lantern", "arch", "stairs", "wall", "panel", "beam", "loft", "facet"
+        "box", "rounded_box", "wedge", "dome", "sphere", "cylinder", "frustum", "cone",
+        "torus", "ring", "disc", "wheel", "tube", "arc_tube", "lathe", "extrude",
+        "rod", "taper_rod", "pillar", "roof", "gable_roof", "lantern",
+        "arch", "stairs", "wall", "panel", "beam", "loft", "facet"
     )
 
     private val commandParameters = mapOf(
+        "frustum" to listOf("rb", "rt", "h", "segs"),
+        "rod" to listOf("start", "end", "r", "segs", "overlap"),
+        "taper_rod" to listOf("start", "end", "rb", "rt", "segs", "overlap"),
+        "disc" to listOf("r", "thickness", "axis", "segs"),
+        "ring" to listOf("majorR", "minorR", "axis", "segs"),
+        "wheel" to listOf("r", "width", "rim", "spokes", "axis", "segs"),
+        "rounded_box" to listOf("w", "h", "d", "r"),
+        "dome" to listOf("r", "h", "segs", "thickness"),
+        "wedge" to listOf("w", "h", "d"),
+        "arc_tube" to listOf("center", "r", "startDeg", "endDeg", "tubeR", "axis", "segs"),
+        "lathe" to listOf("profile", "segs", "open", "thickness"),
         "loft" to listOf("sections"),
         "facet" to listOf("a", "b", "c", "thickness"),
         "at" to listOf("point", "pivot", "rotation"),
@@ -47,7 +60,7 @@ object CodeCadEngine {
     private enum class TokType {
         IDENT, NUMBER, STRING,
         LPAREN, RPAREN, LBRACE, RBRACE, LBRACK, RBRACK,
-        COMMA, SEMI, ASSIGN,
+        COMMA, SEMI, ASSIGN, DOT,
         DOTDOT, DOTDOTLT,
         PLUS, MINUS, STAR, SLASH, PERCENT,
         LT, LE, GT, GE, EQ, NE, AND, OR, BANG,
@@ -108,7 +121,7 @@ object CodeCadEngine {
                         while (i < n && source[i].isDigit()) i++
                         tokens.add(Token(TokType.NUMBER, source.substring(start, i), line))
                     } else {
-                        throw CodeCadException("意外字符 '.'", line)
+                        tokens.add(Token(TokType.DOT, ".", line)); i++
                     }
                 }
                 ch.isDigit() -> {
@@ -187,6 +200,7 @@ object CodeCadEngine {
         data class Var(val name: String, override val line: Int) : Expr
         data class Arr(val items: List<Expr>, override val line: Int) : Expr
         data class Index(val array: Expr, val index: Expr, override val line: Int) : Expr
+        data class Prop(val target: Expr, val field: String, override val line: Int) : Expr
         data class Unary(val op: String, val inner: Expr, override val line: Int) : Expr
         data class Binary(val op: String, val left: Expr, val right: Expr, override val line: Int) : Expr
         data class Call(val name: String, val args: List<Expr>, override val line: Int) : Expr
@@ -292,12 +306,6 @@ object CodeCadEngine {
                         expect(TokType.RPAREN, "函数调用需要 ')'")
                     } else if (name !in setOf("grounded", "stack", "floating")) {
                         throw CodeCadException("'$name' 需要参数括号", t.line)
-                    }
-                    if (generated && name == "cylinder" && args.size == 3) {
-                        throw CodeCadException(
-                            "cylinder 三参有歧义。圆柱用 cylinder(r,h) 或 cylinder(r,r,h,segs)，" +
-                                "圆台用 cylinder(rb,rt,h,segs)，例如 cylinder(.2,.2,1.3,12)", t.line
-                        )
                     }
                     if (name in solids && match(TokType.LBRACE)) {
                         // Normalize a single material suffix to the existing scoped brush.
@@ -422,13 +430,22 @@ object CodeCadEngine {
 
         private fun parsePostfix(): Expr {
             var expr = parsePrimary()
-            while (match(TokType.LBRACK)) {
-                val line = tokens[pos - 1].line
-                val index = parseExpr()
-                expect(TokType.RBRACK, "数组索引缺少 ']'")
-                expr = Expr.Index(expr, index, line)
+            while (true) {
+                when {
+                    match(TokType.LBRACK) -> {
+                        val line = tokens[pos - 1].line
+                        val index = parseExpr()
+                        expect(TokType.RBRACK, "数组索引缺少 ']'")
+                        expr = Expr.Index(expr, index, line)
+                    }
+                    match(TokType.DOT) -> {
+                        val line = tokens[pos - 1].line
+                        val field = expect(TokType.IDENT, "'.' 后需要属性名（如 .x/.y/.z）").text
+                        expr = Expr.Prop(expr, field, line)
+                    }
+                    else -> return expr
+                }
             }
-            return expr
         }
 
         private fun parsePrimary(): Expr {
@@ -494,8 +511,8 @@ object CodeCadEngine {
         }
     }
 
-    private class Evaluator(budget: MeshBudget) {
-        private val collector = MeshCollector(budget.vertices, budget.triangles)
+    private class Evaluator(budget: MeshBudget, private val generated: Boolean) {
+        private val collector = MeshCollector(budget.vertices, budget.triangles, strictIntegrity = generated)
         private val matStack = mutableListOf(Mat4.identity())
         private val brushStack = mutableListOf(MaterialBrush())
         private var steps = 0
@@ -576,6 +593,16 @@ object CodeCadEngine {
             fun amount(name: String, range: IntRange) = asDouble(param(name), line).roundToInt().also {
                 if (it !in range) throw CodeCadException("$name 必须在 $range 范围内", line)
             }
+            fun optAmount(name: String, default: Int, range: IntRange) =
+                asDouble(optional(name, default.toDouble()), line).roundToInt().also {
+                    if (it !in range) throw CodeCadException("$name 必须在 $range 范围内", line)
+                }
+            fun axisParam(default: String = "z"): String {
+                val ax = (optional("axis", default) as? String
+                    ?: throw CodeCadException("axis 应为 \"x\"/\"y\"/\"z\"", line)).lowercase()
+                if (ax !in setOf("x", "y", "z")) throw CodeCadException("axis 只支持 \"x\"、\"y\" 或 \"z\"", line)
+                return ax
+            }
             fun bodyOrThrow(): List<Stmt> = cmd.body ?: throw CodeCadException("'${cmd.name}' 需要 '{ ... }' 代码块", line)
             fun pushTransform(m: Mat4, body: List<Stmt>, index: Int? = null, world: Boolean = false) {
                 matStack.add(if (world) m else currentMat() * m)
@@ -628,6 +655,87 @@ object CodeCadEngine {
                         }
                     }
                 }
+                "rod", "taper_rod" -> {
+                    val start = parseVec3(param("start"), line)
+                    val end = parseVec3(param("end"), line)
+                    val dx = end.x - start.x; val dy = end.y - start.y; val dz = end.z - start.z
+                    val length = sqrt(dx * dx + dy * dy + dz * dz)
+                    if (length < 1e-5f) throw CodeCadException("${cmd.name} 的 start、end 应为两个不同的点", line)
+                    val rb = if (cmd.name == "rod") posDim(param("r"), line) else nonNegDim(param("rb"), line)
+                    val rt = if (cmd.name == "rod") rb else nonNegDim(param("rt"), line)
+                    if (rb < 1e-4f && rt < 1e-4f) throw CodeCadException("${cmd.name} 半径不能同时为 0", line)
+                    val segs = optAmount("segs", 16, 6..48)
+                    val overlap = nonNegDim(optional("overlap", 0.0), line)
+                    if (length + 2 * overlap > 24f) throw CodeCadException("${cmd.name} 总长须 <= 24", line)
+                    emitShape(MeshPrimitives.taperRod(start, end, rb, rt, segs, overlap), line)
+                }
+                "disc" -> emitShape(
+                    MeshPrimitives.disc(dim("r"), dim("thickness"), axisParam("z"), optAmount("segs", 24, 6..64)),
+                    line
+                )
+                "ring" -> emitShape(
+                    MeshPrimitives.ring(dim("majorR"), dim("minorR"), axisParam("z"), optAmount("segs", 28, 8..64)),
+                    line
+                )
+                "wheel" -> {
+                    val r = dim("r")
+                    val width = dim("width")
+                    val rim = asDouble(optional("rim", 0.22), line).toFloat().coerceIn(0.08f, 0.45f)
+                    val spokes = optAmount("spokes", 8, 0..32)
+                    val axis = axisParam("x")
+                    val segs = optAmount("segs", 28, 8..64)
+                    val tireMinor = minOf(width * 0.46f, r * rim * 0.50f).coerceAtLeast(0.008f)
+                    val tireMajor = (r - tireMinor).coerceAtLeast(0.01f)
+                    val rimMajor = (tireMajor - tireMinor * 0.85f).coerceAtLeast(r * 0.25f)
+                    val rimMinor = maxOf(0.006f, tireMinor * 0.26f)
+                    val hubR = maxOf(0.02f, r * 0.14f)
+                    val axisMat = MeshPrimitives.axisTransform(axis)
+                    val brush = currentBrush()
+                    emitShape(MeshPrimitives.torus(tireMajor, tireMinor, segs), line, brush, currentMat() * axisMat)
+                    val metalColor = brush.color?.let { c ->
+                        V3(
+                            (c.x * 0.3f + 0.56f).coerceIn(0f, 1f),
+                            (c.y * 0.3f + 0.56f).coerceIn(0f, 1f),
+                            (c.z * 0.3f + 0.58f).coerceIn(0f, 1f)
+                        )
+                    } ?: V3(0.76f, 0.78f, 0.81f)
+                    val metalBrush = MaterialBrush(0.78f, metalColor, 0f)
+                    emitShape(MeshPrimitives.torus(rimMajor, rimMinor, segs), line, metalBrush, currentMat() * axisMat)
+                    emitShape(MeshPrimitives.cylinder(hubR, hubR, width, 16), line, metalBrush, currentMat() * axisMat)
+                    if (spokes > 0) {
+                        val spokeR = maxOf(0.005f, minOf(width * 0.16f, r * 0.028f))
+                        for (s in 0 until spokes) {
+                            val a = (2.0 * PI * s / spokes).toFloat()
+                            val endPt = V3(rimMajor * cos(a), 0f, -rimMajor * sin(a))
+                            val spokeGeo = MeshPrimitives.taperRod(V3(0f, 0f, 0f), endPt, spokeR, spokeR, 8, 0.004f)
+                            emitShape(spokeGeo, line, metalBrush, currentMat() * axisMat)
+                        }
+                    }
+                }
+                "rounded_box" -> emitShape(
+                    MeshPrimitives.roundedBox(dim("w"), dim("h"), dim("d"), posDim(optional("r", 0.02), line)),
+                    line
+                )
+                "dome" -> emitShape(
+                    MeshPrimitives.dome(
+                        dim("r"), dim("h"), optAmount("segs", 24, 8..64),
+                        nonNegDim(optional("thickness", 0.0), line)
+                    ),
+                    line
+                )
+                "wedge" -> emitShape(MeshPrimitives.wedge(dim("w"), dim("h"), dim("d")), line)
+                "arc_tube" -> emitShape(
+                    MeshPrimitives.arcTube(
+                        parseVec3(param("center"), line),
+                        dim("r"),
+                        asAngleFloat(param("startDeg"), line),
+                        asAngleFloat(param("endDeg"), line),
+                        dim("tubeR"),
+                        axisParam("z"),
+                        optAmount("segs", 16, 6..32)
+                    ),
+                    line
+                )
                 "roof" -> emitShape(MeshPrimitives.roof(
                     amount("sides", 3..16), dim("radius"), dim("height"),
                     asUnitFloat(optional("flare", 0.25), line, "flare"),
@@ -801,11 +909,27 @@ object CodeCadEngine {
                     requireArgs(cmd.name, args, 2, 4, line)
                     val (rb, rt, h, segs) = when (args.size) {
                         2 -> listOf(posDim(args[0], line), posDim(args[0], line), posDim(args[1], line), 24f)
-                        3 -> listOf(nonNegDim(args[0], line), nonNegDim(args[1], line), posDim(args[2], line), 24f)
+                        3 -> {
+                            val c = asDouble(args[2], line)
+                            if (generated && c >= 6.0 && c == floor(c)) {
+                                val r = posDim(args[0], line)
+                                listOf(r, r, posDim(args[1], line), c.toFloat())
+                            } else {
+                                listOf(nonNegDim(args[0], line), nonNegDim(args[1], line), posDim(args[2], line), 24f)
+                            }
+                        }
                         else -> listOf(nonNegDim(args[0], line), nonNegDim(args[1], line), posDim(args[2], line), asDouble(args[3], line).toFloat())
                     }
                     if (rb < 1e-4f && rt < 1e-4f) throw CodeCadException("cylinder 上下半径不能同时为 0", line)
                     emitShape(MeshPrimitives.cylinder(rb, rt, h, segs.roundToInt()), line)
+                }
+                "frustum" -> {
+                    val rb = nonNegDim(param("rb"), line)
+                    val rt = nonNegDim(param("rt"), line)
+                    val h = dim("h")
+                    val segs = optAmount("segs", 24, 6..64)
+                    if (rb < 1e-4f && rt < 1e-4f) throw CodeCadException("frustum 上下半径不能同时为 0", line)
+                    emitShape(MeshPrimitives.cylinder(rb, rt, h, segs), line)
                 }
                 "cone" -> {
                     requireArgs(cmd.name, args, 2, 3, line)
@@ -850,10 +974,11 @@ object CodeCadEngine {
                     emitShape(MeshPrimitives.extrude(pts, depthVal), line)
                 }
                 "lathe" -> {
-                    requireArgs(cmd.name, args, 1, 2, line)
-                    val prof = parseVec2List(args[0], line)
-                    val segs = if (args.size == 2) asDouble(args[1], line).roundToInt() else 24
-                    emitShape(MeshPrimitives.lathe(prof, segs), line)
+                    val prof = parseVec2List(param("profile"), line)
+                    val segs = asDouble(optional("segs", 24.0), line).roundToInt().coerceIn(6, 64)
+                    val open = asBool(optional("open", false), line)
+                    val thickness = nonNegDim(optional("thickness", 0.0), line)
+                    emitShape(MeshPrimitives.lathe(prof, segs, open, thickness), line)
                 }
                 "tube" -> {
                     requireArgs(cmd.name, args, 2, 3, line)
@@ -888,6 +1013,19 @@ object CodeCadEngine {
                     throw CodeCadException("数组索引 $index 越界，长度为 ${array.size}，索引从 0 开始", expr.line)
                 }
                 array[index.toInt()]!!
+            }
+            is Expr.Prop -> {
+                step(expr.line)
+                val array = evalExpr(expr.target, scope) as? List<*>
+                    ?: throw CodeCadException("只能对三维点/数组访问 .${expr.field}", expr.line)
+                val idx = when (expr.field) {
+                    "x", "r" -> 0
+                    "y", "g" -> 1
+                    "z", "b" -> 2
+                    else -> throw CodeCadException("不支持的属性 '.${expr.field}'（仅支持 .x / .y / .z）", expr.line)
+                }
+                if (idx >= array.size) throw CodeCadException("数组长度 ${array.size} 不足以读取 .${expr.field}", expr.line)
+                array[idx]!!
             }
             is Expr.Unary -> {
                 val v = evalExpr(expr.inner, scope)
@@ -1099,7 +1237,7 @@ object CodeCadEngine {
         val startNanos = System.nanoTime()
         val tokens = tokenize(code)
         return try {
-            Evaluator(budget).run(Parser(tokens, generated).parseProgram(), startNanos)
+            Evaluator(budget, generated).run(Parser(tokens, generated).parseProgram(), startNanos)
         } catch (_: StackOverflowError) {
             throw CodeCadException("表达式或代码块嵌套过深")
         }

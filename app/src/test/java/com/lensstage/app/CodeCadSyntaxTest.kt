@@ -98,19 +98,16 @@ class CodeCadSyntaxTest {
         }
     }
 
-    @Test fun newScriptsRequireExplicitSegmentCountsButSavedFrustaKeepTheirOriginalDimensions() {
+    @Test fun generatedScriptsResolveThreeArgCylinderAndKeepSavedFrustaCompatible() {
         val source = "let column_r=.125; let column_h=1.3\ncylinder(column_r,column_h,12)"
         val legacy = CodeCadEngine.compileToModel("old", source).second
         assertEquals(12f, legacy.emissionBounds.single().max.y, 1e-5f)
         assertEquals(CodeCadEngine.compile("cylinder(.125,1.3,12,24)").parts, legacy.parts)
-        val error = assertThrows(CodeCadException::class.java) {
-            CodeCadEngine.compileGeneratedToModel("new", source)
-        }
-        assertEquals(2, error.line)
-        assertTrue(error.message.orEmpty().contains("cylinder(r,r,h,segs)"))
-        assertTrue(error.message.orEmpty().contains("cylinder(rb,rt,h,segs)"))
-        val fixed = CodeCadEngine.compileGeneratedToModel("new", "cylinder(.125,.125,1.3,12)").second
-        assertEquals(1.3f, fixed.emissionBounds.single().max.y, 1e-5f)
+        val genResolved = CodeCadEngine.compileGeneratedToModel("new", source).second
+        assertEquals(1.3f, genResolved.emissionBounds.single().max.y, 1e-5f)
+        assertEquals(CodeCadEngine.compile("cylinder(.125,.125,1.3,12)").parts, genResolved.parts)
+        val taperFrustum = CodeCadEngine.compileGeneratedToModel("frustum", "frustum(.2,.1,1.6,24)").second
+        assertEquals(CodeCadEngine.compile("cylinder(.2,.1,1.6,24)").parts, taperFrustum.parts)
         val taper = "cylinder(.2,.1,1.6,24)"
         assertEquals(CodeCadEngine.compile("cylinder(.2,.1,1.6)").parts,
             CodeCadEngine.compileGeneratedToModel("new", taper).second.parts)

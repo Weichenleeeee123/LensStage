@@ -1,10 +1,13 @@
 package com.lensstage.app
 
+import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CodeCadException
 import com.lensstage.app.domain.MeshPrimitives
 import com.lensstage.app.domain.RawGeometry
 import com.lensstage.app.domain.SectionLoft
 import com.lensstage.app.domain.V3
+import com.lensstage.app.domain.propBounds
+import com.lensstage.app.domain.Prop
 import kotlin.math.abs
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -142,5 +145,60 @@ class CodeCadV2PrimitivesTest {
                 line = 2,
             )
         }
+    }
+
+    @Test
+    fun dslV21EngineSupportsVectorFieldsNewPrimitivesAndStrictDetachedRejection() {
+        val (model, report) = CodeCadEngine.compileGeneratedToModel(
+            "v21_sample",
+            """
+            let hub = [0, 0.34, 0]
+            material(0.16, 0.17, 0.19)
+            translate(hub.x, hub.y, hub.z) {
+              wheel(0.34, 0.10, rim=0.22, spokes=8, axis="z", segs=24)
+            }
+            material(0.70, 0.72, 0.75)
+            rod(hub, [hub.x + 0.5, hub.y + 0.3, hub.z], 0.025, 12)
+            taper_rod([hub.x + 0.5, hub.y + 0.3, hub.z], [hub.x + 0.5, 0.0, hub.z], 0.025, 0.015, 12)
+            translate(hub.x + 0.5, hub.y + 0.3, hub.z) {
+              dome(0.28, 0.12, segs=16, thickness=0.012)
+              disc(0.08, 0.02, axis="z", segs=16)
+              ring(0.09, 0.01, axis="z", segs=16)
+              rounded_box(0.18, 0.08, 0.12, 0.02)
+              wedge(0.12, 0.08, 0.12)
+              arc_tube([0, 0, 0], 0.14, -45, 45, 0.012, axis="z", segs=8)
+            }
+            translate(0.5, 0.0, 0.4) {
+              lathe([[0, 0], [0.04, 0], [0.045, 0.10]], 16, open=true, thickness=0.007)
+            }
+            """.trimIndent(),
+        )
+        assertTrue(report.vertexCount > 100)
+        assertTrue(model.parts.size >= 2)
+        val b = propBounds(Prop(0, model, V3()))
+        assertEquals(0f, b.min.y, 1e-4f)
+
+        // Strict integrity rejects 0.06m detached gap in compileGeneratedToModel (above 0.04m threshold),
+        // even when detached volume is tiny (<25% of main body).
+        val detachedErr = assertThrows(CodeCadException::class.java) {
+            CodeCadEngine.compileGeneratedToModel(
+                "strict_gap",
+                """
+                grounded { box(2.0, 0.2, 2.0) }
+                translate(0, 0.27, 0) { box(0.04, 0.02, 0.04) }
+                """.trimIndent(),
+            )
+        }
+        assertTrue(detachedErr.message.orEmpty().contains("悬空碎片"))
+        assertTrue(detachedErr.message.orEmpty().contains("0.04m"))
+
+        // Legacy compileToModel keeps old 0.12m/25% tolerance for saved user scenes.
+        CodeCadEngine.compileToModel(
+            "legacy_gap",
+            """
+            grounded { box(2.0, 0.2, 2.0) }
+            translate(0, 0.27, 0) { box(0.04, 0.02, 0.04) }
+            """.trimIndent(),
+        )
     }
 }
