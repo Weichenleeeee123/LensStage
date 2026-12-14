@@ -37,4 +37,42 @@ class DirectorGraphTest {
         assertEquals(7,patch.value.refinementTarget(props)?.id)
         assertNull(patch.value.refinementTarget(props.take(1)))
     }
+
+    @Test fun relativeSpatialFieldsNearUnderOpenDegFiveMeshesAndDuplicateChairRadius() {
+        val rich = """{"beat":"棚下等候","room":[8,3.5,7],
+            "nodes":[
+                {"id":"kiosk","kind":"mesh","at":[0,0,0],"size":[2,2.5,2]},
+                {"id":"guest","kind":"actor","pose":"SEATED","near":"kiosk","side":"front","gap":0.2,"under":"kiosk","at":[0,0,1.2]},
+                {"id":"door","kind":"door","wall":"back","open_deg":25,"at":[-1,0,-4]},
+                {"id":"m2","kind":"mesh","at":[-2,0,0]},
+                {"id":"m3","kind":"mesh","at":[-1,0,0]},
+                {"id":"m4","kind":"mesh","at":[1,0,0]},
+                {"id":"m5","kind":"mesh","at":[2,0,0]}
+            ]}"""
+        val graph = decodeDirectorGraph(JSONObject(rich), Style.SUN)
+        assertEquals("kiosk", graph.nodes[1].near)
+        assertEquals("front", graph.nodes[1].side)
+        assertEquals(0.2f, graph.nodes[1].gap!!, 1e-4f)
+        assertEquals("kiosk", graph.nodes[1].under)
+        assertEquals(25f, graph.nodes[2].openDeg, 1e-4f)
+
+        val tooManyMeshes = rich.replace("]}", """,{"id":"m6","kind":"mesh","at":[3,0,0]}]}""")
+        assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(JSONObject(tooManyMeshes), Style.SUN) }
+
+        val badNear = rich.replace("\"near\":\"kiosk\"", "\"near\":\"missing\"")
+        assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(JSONObject(badNear), Style.SUN) }
+
+        val badUnder = rich.replace("\"under\":\"kiosk\"", "\"under\":\"guest\"")
+        assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(JSONObject(badUnder), Style.SUN) }
+
+        val badSide = rich.replace("\"side\":\"front\"", "\"side\":\"diagonal\"")
+        assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(JSONObject(badSide), Style.SUN) }
+
+        // Duplicate chair within 0.65m of a SEATED actor must be rejected even if coordinates differ slightly.
+        val nearbyChair = """{"nodes":[
+            {"id":"guest","kind":"actor","pose":"SEATED","at":[0,0,1]},
+            {"id":"stool","name":"木凳","kind":"block","at":[0.3,0,1.2]}
+        ]}"""
+        assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(JSONObject(nearbyChair), Style.SUN) }
+    }
 }

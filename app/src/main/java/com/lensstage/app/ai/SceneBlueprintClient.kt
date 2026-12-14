@@ -6,6 +6,10 @@ import com.lensstage.app.render.ProceduralBlueprint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -144,9 +148,14 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         }
 
     private suspend fun requestPlan(config: AiSettings, messages: JSONArray): String {
+        val isDeepSeek = config.base.contains("deepseek.com", ignoreCase = true)
         val body = JSONObject().put("model", config.vision).put("messages", messages)
-            .put("max_tokens", 3000).put("response_format", JSONObject().put("type", "json_object"))
-        if (config.base == "https://api.deepseek.com") body.put("temperature",.25)
+            .put("max_tokens", if (isDeepSeek) 4096 else 3000)
+            .put("response_format", JSONObject().put("type", "json_object"))
+        if (isDeepSeek) {
+            body.put("temperature", .25)
+            body.put("thinking", JSONObject().put("type", "disabled"))
+        }
         return transport.post(config,"chat/completions",body).getJSONArray("choices")
             .getJSONObject(0).getJSONObject("message").getString("content")
     }
@@ -205,8 +214,13 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             .put(JSONObject().put("role", "system").put("content", PATCH_PROMPT))
             .put(JSONObject().put("role", "user").put("content",
                 JSONObject().put("scene", scene).put("instruction", script).toString()))
+        val isDeepSeek = llm.base.contains("deepseek.com", ignoreCase = true)
         val request = JSONObject().put("model", llm.vision).put("messages", messages).put("max_tokens", 1300)
             .put("response_format", JSONObject().put("type", "json_object"))
+        if (isDeepSeek) {
+            request.put("temperature", .25)
+            request.put("thinking", JSONObject().put("type", "disabled"))
+        }
         val result = withTimeoutOrNull(20_000L) {
             transport.post(llm, "chat/completions", request).getJSONArray("choices")
                 .getJSONObject(0).getJSONObject("message").getString("content")
@@ -298,20 +312,47 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             if (vertices < 0 || triangles < 0) throw CustomMeshUnavailable("整场模型超出预算，请简化次要物件")
         }
         items.filterNot { it.id in customIds }.forEach { (it.model as? Model.CodeMesh)?.let { m -> charge(m,1) } }
-        for ((i,id) in layout.custom.withIndex()) {
-            val n = layout.nodes[id]
-            val copies = layout.instances(id)
-            val remaining = layout.custom.drop(i + 1).sumOf { layout.instances(it).size }
-            val budget = MeshBudget((vertices - remaining*1024)/copies.size, (triangles - remaining*1536)/copies.size)
-            if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
-            val context = """本次只生成一件独立物体「${n.name}」，不要造房间、地面、演员或相邻道具。装配相连的部件共享尺寸和支点。
+        fun meshContext(n: SetNode) = """本次只生成一件独立物体「${n.name}」，不要造房间、地面、演员或相邻道具。装配相连的部件共享尺寸和支点。
 局部原点在底面中心，正面朝 +Z，宽、高、深约 ${n.size.x}、${n.size.y}、${n.size.z} 米。外部位置与朝向已由片场处理。
 若指令要求悬空或漂浮，仅对明确悬浮的构件用 floating。推荐机位 ${graph.camera.focal}mm。"""
-            val result = models.generate(config,n.brief,title=n.name,budget=budget,stageContext=context,requireGenerated=true)
-            charge(result.model,copies.size)
-            layout.install(id,result.model)
-            items = layout.snapshots()
-            preview(snapshot("${i+1}/${layout.custom.size} · ${n.name} 已搭好",copies.toSet()))
+        if (layout.custom.size <= 1) {
+            for ((i, id) in layout.custom.withIndex()) {
+                val n = layout.nodes[id]
+                val copies = layout.instances(id)
+                val remaining = layout.custom.drop(i + 1).sumOf { layout.instances(it).size }
+                val budget = MeshBudget((vertices - remaining * 1024) / copies.size, (triangles - remaining * 1536) / copies.size)
+                if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
+                val result = models.generate(config, n.brief, title = n.name, budget = budget, stageContext = meshContext(n), requireGenerated = true)
+                charge(result.model, copies.size)
+                layout.install(id, result.model)
+                items = layout.snapshots()
+                preview(snapshot("${i + 1}/${layout.custom.size} · ${n.name} 已搭好", copies.toSet()))
+            }
+        } else {
+            val totalCopies = layout.custom.sumOf { layout.instances(it).size }
+            val perCopyV = vertices / totalCopies
+            val perCopyT = triangles / totalCopies
+            if (perCopyV < 24 || perCopyT < 12) throw CustomMeshUnavailable("整场建模预算不足")
+            val gate = Semaphore(3)
+            val generated = coroutineScope {
+                layout.custom.map { id ->
+                    val n = layout.nodes[id]
+                    val budget = MeshBudget(perCopyV, perCopyT)
+                    async {
+                        gate.withPermit {
+                            models.generate(config, n.brief, title = n.name, budget = budget, stageContext = meshContext(n), requireGenerated = true)
+                        }
+                    }
+                }.mapIndexed { idx, deferred -> layout.custom[idx] to deferred.await() }
+            }
+            for ((i, pair) in generated.withIndex()) {
+                val (id, result) = pair
+                val copies = layout.instances(id)
+                charge(result.model, copies.size)
+                layout.install(id, result.model)
+                items = layout.snapshots()
+                preview(snapshot("${i + 1}/${layout.custom.size} · ${layout.nodes[id].name} 已搭好", copies.toSet()))
+            }
         }
         val placed = layout.arrangeActors(items)
         val target = propBounds(placed[graph.focus]).center

@@ -8,7 +8,9 @@ import org.json.JSONObject
 internal data class SetNode(
     val key: String, val name: String, val kind: String, val at: V3, val size: V3, val yaw: Float,
     val brief: String, val pose: Asset?, val copyOf: String?, val on: String?, val wall: String?,
-    val role: BuildRole, val count: Int, val tint: V3
+    val role: BuildRole, val count: Int, val tint: V3,
+    val near: String? = null, val side: String? = null, val gap: Float? = null,
+    val under: String? = null, val openDeg: Float = 0f
 )
 
 internal data class DirectorGraph(
@@ -22,8 +24,8 @@ internal const val DIRECTOR_PROMPT = """你是空间导演，听懂大白话，�
 room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙，前侧敞开供摄影。室外或单品用 null。严禁再造套房。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
 nodes 是 1..22 个独立对象数组。每个节点格式 {"id":"短英文ID","name":"简短中文名","kind":"mesh","at":[x,底部y,z],"size":[宽,高,深],"yaw":0,"brief":"局部几何要求"}。at 是底面中心，yaw 绕 Y 轴的角度，零度正面朝 +Z。focus 填一个需突出的物件ID。演员必须独立建节点，绝不能画进物件网格。kind 仅可选：
 actor 另给 pose 为 STANDOFF、GLANCE、REACH、SPRINT、STOOP、SEATED 或 KNEEL。SEATED 自带座椅，只另建空椅子。人不需要 size。尺寸比喻不引入额外物件或人物，actor 总是完整演员，不能用来表示一只手。必须写 risks 数组，列出具体的拍摄难点，确无疑问可填 []。
-mesh 代表任何独特物件（每场最多3种）。brief 只写这个物体的轮廓、关键数量、比例、装配轴、锚点、接触、负空间及禁忌，传给独立建模师。不包括全场、其他独立物件或演员。一个复杂单品的机械部件作为同一 mesh 共同建模。相同物体另设独立节点，用 copyOf 填前一 mesh 的 ID，位置朝向分开，复用同样形状。绝大多数创意物体直接用 mesh。
-block 矩形物体，column 圆柱，table 桌子，shelf 书架（可给 count 层数），panel 隔断，door 门，window 窗。基础体按 size 精确搭建。室内门窗必须另给 wall 为 back、left 或 right，程序按 at 投影到墙面并开洞，门窗不得重叠。门单独成节点，不能藏进墙里。物件可写 on 为另一支撑物 ID，自动贴合其顶面，at 的 X/Z 仍为世界坐标。三面靠墙书架拆成三件，按房间尺寸分别沿墙排布；切勿把多件当一个缩小的组合模型。可选 tint 为 0..1 的 RGB。
+mesh 代表任何独特物件（每场最多5种）。brief 只写这个物体的轮廓、关键数量、比例、装配轴、锚点、接触、负空间及禁忌，传给独立建模师。不包括全场、其他独立物件或演员。一个复杂单品的机械部件作为同一 mesh 共同建模。相同物体另设独立节点，用 copyOf 填前一 mesh 的 ID，位置朝向分开，复用同样形状。绝大多数创意物体直接用 mesh。
+block 矩形物体，column 圆柱，table 桌子，shelf 书架（可给 count 层数），panel 隔断，door 门，window 窗。基础体按 size 精确搭建。室内门窗必须另给 wall 为 back、left 或 right，程序按 at 投影到墙面并开洞，门窗不得重叠。门单独成节点，不能藏进墙里；需要留缝或半开时给 open_deg（例如 20）。靠墙摆放的桌柜/书架/吧台/床也可填 wall，自动贴齐墙面并朝向室内。物件可写 on 为另一支撑物 ID，自动贴合其顶面，at 的 X/Z 仍为世界坐标；写 near（目标ID）与 side（front/back/left/right）及可选 gap（米）可按真实包围盒贴靠摆位（如人和桌、并排道具）；演员站在凉棚/檐下时可写 under 填棚架ID。三面靠墙书架拆成三件，按房间尺寸分别沿墙排布；切勿把多件当一个缩小的组合模型。可选 tint 为 0..1 的 RGB。
 relations 是可验证的关系数组，每条 {"kind":"visible","subject":"a","target":"b","via":"c"}，via 可选，引用节点 id。facing 表示 a 面向 b，visible 为 a 看见 b，hidden 为 a 看不见 b，peek 为 a 借 c 掩护偷看 b（必填 via，b 视线应朝别处），path 为 a 到 b 有通道，frame 为 a 和 b 同框，occlude 为镜头看去 a 遮住 b。visible/hidden 的 subject 也可填 camera。涉及对视、等门、躲藏或多人关系，务必给出关系和关键同框，先想好谁挡谁，不能让双方同时沿同一条视线单向穿墙。
 camera_preset 写 {"position":[0,1.7,6.5],"target":[0,1.2,-1],"focal":24}，按实际场景选 24/35/50/85。单品全景应完整入镜。lights 默认省略，用户明确要求布光才给 1..3 个 {"asset":"AMBER","position":[-3,4,3],"target":[0,1,0],"intensity":18000}，asset 选 AMBER、CYAN、SOFT，Y 2.5..5.5，X ±6，Z -6.5..4.5。
 按此结构输出 JSON，不要解释。例：{"beat":"旅人看向出口","style":"SUN","room":[8,3.5,7],"focus":"traveler","nodes":[{"id":"traveler","name":"旅人","kind":"actor","pose":"SEATED","at":[-1,0,1]},{"id":"exit","name":"出口","kind":"door","wall":"back","at":[1,0,-4],"size":[1.4,2.3,0.2]}],"relations":[{"kind":"facing","subject":"traveler","target":"exit"},{"kind":"visible","subject":"traveler","target":"exit"},{"kind":"frame","subject":"traveler","target":"exit"}],"camera_preset":{"position":[2,2,5],"target":[0,1.2,-1],"focal":24}}
@@ -82,21 +84,40 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         } else null
         val wall = obj.key("wall")?.lowercase()
         if (wall != null && wall !in setOf("left","right","back")) invalid("未知墙面 $wall")
+        val near = obj.key("near")
+        val side = obj.key("side")?.lowercase()
+        if (side != null && side !in setOf("front", "back", "left", "right")) invalid("未知方位 $side")
+        val gap = if (obj.has("gap") && !obj.isNull("gap")) {
+            obj.optDouble("gap", .1).toFloat().takeIf(Float::isFinite)?.coerceIn(0f, 3f)
+        } else null
+        val under = obj.key("under")
+        val openDeg = obj.optDouble("open_deg", 0.0).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 120f) else 0f }
         val pos = obj.vec("at", obj.vec("position", V3(0f,0f,-1f)))
         val yaw = obj.optDouble("yaw",0.0).toFloat().also { if (!it.isFinite()) invalid("无效旋转") }
         val tint = original?.tint ?: obj.vec("tint",V3(.57f,.54f,.49f))
         nodes += SetNode(id,name,kind,pos,size,SliderMath.normalizeYaw(yaw),
             (obj.key("brief") ?: name).take(1250),pose,source,obj.key("on"),wall,
-            BuildRole.DRESSING,obj.optInt("count",5).coerceIn(1,12),tint)
+            BuildRole.DRESSING,obj.optInt("count",5).coerceIn(1,12),tint,near,side,gap,under,openDeg)
         keys[id] = index
+    }
+    for (node in nodes) {
+        if (node.near != null && (node.near !in keys || node.near == node.key)) {
+            invalid("${node.name} 的 near 引用了无效对象 ${node.near}")
+        }
+        if (node.under != null && (node.under !in keys || node.under == node.key)) {
+            invalid("${node.name} 的 under 引用了无效对象 ${node.under}")
+        }
     }
     for (actor in nodes.filter { it.pose == Asset.SEATED }) {
         val duplicate = nodes.firstOrNull {
-            it.kind == "mesh" && it.at == actor.at && ("椅" in it.name || "chair" in it.name.lowercase())
+            val lower = it.name.lowercase()
+            it.kind in setOf("mesh", "block") &&
+                ("椅" in it.name || "凳" in it.name || "chair" in lower || "stool" in lower) &&
+                kotlin.math.hypot(it.at.x - actor.at.x, it.at.z - actor.at.z) < .65f
         }
         if (duplicate != null) invalid("${actor.name} 已自带座椅，请移除重叠的 ${duplicate.key}，将其引用改为 ${actor.key}，保留独立空椅")
     }
-    if (nodes.count { it.kind == "mesh" && it.copyOf == null } > 3) invalid("独立复杂模型超过三种，可将相同物件设为复用")
+    if (nodes.count { it.kind == "mesh" && it.copyOf == null } > 5) invalid("独立复杂模型超过五种，可将相同物件设为复用")
     val focus = plan.key("focus")?.let { keys[it] } ?: nodes.indexOfFirst { it.kind == "mesh" }.coerceAtLeast(0)
     val primary = if (nodes[focus].kind != "actor") focus else nodes.indexOfFirst { it.kind != "actor" }
     if (primary >= 0) nodes[primary] = nodes[primary].copy(role=BuildRole.HERO)

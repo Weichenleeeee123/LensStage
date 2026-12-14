@@ -114,4 +114,41 @@ class DirectorPipelineTest {
         assertEquals(9f,bounds.max.x-bounds.min.x,.001f)
         assertEquals(7f,bounds.max.z-bounds.min.z,.001f)
     }
+
+    @Test fun deepSeekPlannerAndPatchDisableThinkingAndAssembleMultipleCustomMeshes(): Unit = runBlocking {
+        val twoMeshPlan = """{"beat":"多件布景","style":"SUN",
+            "nodes":[
+                {"id":"a","name":"台灯","kind":"mesh","at":[-1.5,0,0],"size":[0.5,0.8,0.5],"brief":"台灯"},
+                {"id":"b","name":"茶几","kind":"mesh","at":[1.5,0,0],"size":[1.0,0.6,0.8],"brief":"茶几"}
+            ],"focus":"a"}"""
+        val bodies = mutableListOf<JSONObject>()
+        val transport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                bodies += body
+                val sys = body.getJSONArray("messages").getJSONObject(0).getString("content")
+                val reply = when {
+                    sys.contains("空间导演") -> twoMeshPlan
+                    sys.contains("微调导演") -> """{"action":"patch","summary":"调亮"}"""
+                    sys.contains("台灯") -> "box(0.4,0.6,0.4)"
+                    else -> "box(0.9,0.5,0.7)"
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", reply))
+                ))
+            }
+        }
+        val dsSettings = AiSettings(llmKey = "sk-ds-test", vision = "deepseek-flash")
+        val frames = mutableListOf<DirectorPreview>()
+        val result = SceneBlueprintClient(transport).buildProgressive(
+            dsSettings, "摆一盏台灯和茶几", null, Style.SUN, false, {}, { frames += it }
+        )
+        assertEquals(3, bodies.size)
+        assertEquals("disabled", bodies[0].getJSONObject("thinking").getString("type"))
+        assertEquals(4096, bodies[0].getInt("max_tokens"))
+        assertEquals(2, result.props.count { it.model is Model.CodeMesh })
+        assertEquals(4, frames.size)
+
+        SceneBlueprintClient(transport).planPatch(dsSettings, "稍微调亮一点", Style.SUN, result.props)
+        assertEquals("disabled", bodies.last().getJSONObject("thinking").getString("type"))
+    }
 }
