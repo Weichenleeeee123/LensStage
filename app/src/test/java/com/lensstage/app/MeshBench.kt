@@ -18,13 +18,14 @@ object MeshBench {
 
     private class Transport : AiTransport {
         var stage = "plan"
-        override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+        // The JSON-lines bridge is a single request/reply stream even when mesh jobs run concurrently.
+        override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject = synchronized(this) {
             check(route == "chat/completions")
             val repair = body.getJSONArray("messages").length() > 2
             send(JSONObject().put("stage", stage).put("body", body).put("repair", repair))
             val reply = read()
             if (reply.has("error")) error(reply.getString("error"))
-            return reply
+            reply
         }
         override suspend fun get(settings: AiSettings, route: String): JSONObject = error("Unexpected GET")
         override suspend fun download(url: String): ByteArray = error("Unexpected download")

@@ -41,6 +41,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         budget: MeshBudget = MeshBudget(),
         stageContext: String = "",
         requireGenerated: Boolean = false,
+        sceneProp: Boolean = false,
         validate: (Model.CodeMesh, CompileReport) -> Unit = { _, _ -> }
     ): CodeCadResult = withContext(Dispatchers.Default) {
         val llm = config.forLlm()
@@ -57,7 +58,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                         .put(JSONObject().put("type", "image_url")
                             .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference))))
                 } else cleanPrompt
-                val conversation = messages(userContent, budget, stageContext)
+                val conversation = messages(userContent, budget, stageContext, sceneProp)
                 return@withContext compileWithRepair(
                     llm, derivedTitle, conversation, "在线代码建模", "在线自修复成模", budget = budget,
                     validate = validate
@@ -117,9 +118,11 @@ $currentCode
         return if (status == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else status
     }
 
-    private fun messages(userContent: Any, budget: MeshBudget = MeshBudget(), stageContext: String = "") = JSONArray()
+    private fun messages(userContent: Any, budget: MeshBudget = MeshBudget(), stageContext: String = "",
+        sceneProp: Boolean = false) = JSONArray()
         .put(JSONObject().put("role", "system").put("content",
-            SYSTEM_PROMPT + "\n硬上限 ${budget.vertices} 顶点、${budget.triangles} 三角面，循环展开后仍须留余量。\n" + stageContext))
+            (if (sceneProp) SCENE_PROP_PROMPT else SYSTEM_PROMPT) +
+                "\n硬上限 ${budget.vertices} 顶点、${budget.triangles} 三角面，循环展开后仍须留余量。\n" + stageContext))
         .put(JSONObject().put("role", "user").put("content", userContent))
 
     internal suspend fun repairSet(config: AiSettings, title: String, code: String, error: CodeCadException): Model.CodeMesh {
@@ -254,6 +257,10 @@ $code
     }
 
     companion object {
+        internal const val SCENE_PROP_PROMPT = """为导演走位搭建简洁白模。只输出可执行 DSL，无 Markdown。尺寸、遮挡、开口和可站立净空最重要。用约 3 到 12 个大形体表达可辨识的轮廓与关键数量，保留主体的支撑面、厚度和负空间，省略装饰与内部结构。整体控制在 35 行左右。不要给道具额外加地面、人物或背景。
+单位米，+Y 向上，正面 +Z，底面中心原点。先定义共同高度和支点。box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h)、sphere(r,12)、disc(r,厚度,axis="x")、ring(主半径,管半径,axis="z") 均以中心定位。rod([x,y,z],[x,y,z],半径) 连接两个不同点。extrude([[x,y],...],深度) 沿 Z 对称挤出。只用以上几何，避免复杂放样。部件相接或相交 0.005 米，禁止悬空。顶部不可封死指定开口。
+let h=1.2 可定义变量。translate(x,y,z){...}、rotate(x,y,z){...}（角度）、mirror("x",中心坐标){...}、mirror("z",中心坐标){...}、for(i in 0..<4){...}、material(r,g,b)（0到1）可组合。不要定义函数。仅在明确给出必需连接时使用 part("组名"){...} 和 join("组名甲","组名乙")，组名必须一致。收到局部修复请求时可按要求返回 JSON。"""
+
         internal const val SYSTEM_PROMPT = """你是 LensStage 电影道具参数化建模师。只输出可执行 DSL，不要解释、注释外废话或 Markdown 说明。单位为米，+Y 向上，+X 向右，+Z 朝向镜头；局部原点固定在底面中心 y=0。
 
 ## 空间装配铁律（写代码前必须逐项心算对齐）

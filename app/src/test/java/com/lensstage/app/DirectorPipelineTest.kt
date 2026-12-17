@@ -26,6 +26,8 @@ class DirectorPipelineTest {
                 val message = body.getJSONArray("messages").getJSONObject(1).getString("content")
                 if (retry) assertTrue(message.contains("上次校验未通过"))
                 val request = message.substringBefore('\n')
+                if (request != "build") assertTrue(body.getJSONArray("messages").getJSONObject(0)
+                    .getString("content").startsWith(CodeCadClient.SCENE_PROP_PROMPT))
                 calls += request
                 val answer = when (request) {
                     "build" -> plan

@@ -342,7 +342,8 @@ ${requirements.prompt()}"""
             val request = if (diagnostic == null) brief else
                 "$brief\n上次校验未通过：$diagnostic\n请重新计算相关尺寸和挂点，改用更简单可靠的结构。"
             return models.generate(config, request, title = n.name, budget = budget, stageContext = context,
-                requireGenerated = true, validate = requirements::validate)
+                requireGenerated = true, sceneProp = graph.nodes.size > 1 || graph.room != null,
+                validate = requirements::validate)
         }
         val completed = cached.toMutableMap()
         val failures = linkedMapOf<String,String>()
