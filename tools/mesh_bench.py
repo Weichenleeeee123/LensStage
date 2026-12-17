@@ -213,7 +213,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--classpath", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--suite", choices=("mesh", "director"), default="mesh")
+    p.add_argument("--suite", choices=("mesh", "director", "blocking"), default="mesh")
     p.add_argument("--cases", help="comma-separated IDs or all")
     p.add_argument("--repeat", type=int, choices=range(1, 4), default=1)
     p.add_argument("--jobs", type=int, choices=range(1, 7), default=1)
@@ -232,7 +232,8 @@ def main():
     if args.vision:
         os.environ.update(LENSSTAGE_VISION_URL=URL, LENSSTAGE_VISION_MODEL="deepseek-flash", LENSSTAGE_VISION_KEY=key)
     cases = {c["id"]: c for c in read(ROOT / f"tools/{args.suite}_cases.json")}
-    selected = args.cases if args.cases is not None else ("waitdoor,hide,ride" if args.suite == "director" else "columns,duel,bike")
+    defaults = {"mesh":"columns,duel,bike", "director":"waitdoor,hide,ride", "blocking":"all"}
+    selected = args.cases if args.cases is not None else defaults[args.suite]
     ids = list(cases) if selected == "all" else selected.split(",")
     if not set(ids) <= set(cases) or len(ids) != len(set(ids)):
         p.error("Unknown or duplicate case")

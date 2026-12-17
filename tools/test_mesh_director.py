@@ -29,6 +29,20 @@ def fixture():
 
 
 class DirectorTests(unittest.TestCase):
+    def test_blocking_cases_need_geometric_evidence_for_every_requested_relation(self):
+        cases = bench.read(bench.ROOT / "tools/blocking_cases.json")
+        self.assertEqual(len(cases), len({case["id"] for case in cases}))
+        for case in cases:
+            self.assertTrue(case["relations"])
+            scene = fixture()
+            scene["actors"] = case["actors"]
+            scene["relations"] = [dict(type=kind, ok=True) for kind in case["relations"]]
+            report = assess(scene, case, "base")
+            self.assertTrue(all(check["ok"] for check in report["checks"]))
+            omitted = scene["relations"].pop()["type"]
+            checks = assess(scene, case, "base")["checks"]
+            self.assertTrue(any(omitted in c["name"] and c["ok"] is None for c in checks))
+
     def test_offline_director_cli_defaults_and_legacy_mesh_requires_hero(self):
         out = Path(mkdtemp(prefix="lensstage-cli-"))
         cp = out / "cp.txt"
