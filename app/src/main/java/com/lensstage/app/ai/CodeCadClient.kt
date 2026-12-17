@@ -42,6 +42,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         stageContext: String = "",
         requireGenerated: Boolean = false,
         sceneProp: Boolean = false,
+        dressing: Boolean = false,
         validate: (Model.CodeMesh, CompileReport) -> Unit = { _, _ -> }
     ): CodeCadResult = withContext(Dispatchers.Default) {
         val llm = config.forLlm()
@@ -58,9 +59,13 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                         .put(JSONObject().put("type", "image_url")
                             .put("image_url", JSONObject().put("url", dataUri("image/jpeg", reference))))
                 } else cleanPrompt
-                val conversation = messages(userContent, budget, stageContext, sceneProp)
+                val conversation = messages(userContent, budget, stageContext, sceneProp, dressing)
                 return@withContext compileWithRepair(
-                    llm, derivedTitle, conversation, "在线代码建模", "在线自修复成模", budget = budget,
+                    llm, derivedTitle, conversation, "在线代码建模", "在线自修复成模",
+                    repairs = if (dressing) 1 else 2,
+                    budget = budget,
+                    maxTokensOverride = if (dressing) 2560 else null,
+                    timeoutMs = if (dressing) 25_000L else 40_000L,
                     validate = validate
                 )
             } catch (e: TimeoutCancellationException) {
@@ -118,12 +123,23 @@ $currentCode
         return if (status == "HTTP 429" && config.canUseTrialLlm) "今日免费造景体验已用完，可在设置填 Key" else status
     }
 
-    private fun messages(userContent: Any, budget: MeshBudget = MeshBudget(), stageContext: String = "",
-        sceneProp: Boolean = false) = JSONArray()
-        .put(JSONObject().put("role", "system").put("content",
-            (if (sceneProp) SCENE_PROP_PROMPT else SYSTEM_PROMPT) +
-                "\n硬上限 ${budget.vertices} 顶点、${budget.triangles} 三角面，循环展开后仍须留余量。\n" + stageContext))
-        .put(JSONObject().put("role", "user").put("content", userContent))
+    private fun messages(
+        userContent: Any,
+        budget: MeshBudget = MeshBudget(),
+        stageContext: String = "",
+        sceneProp: Boolean = false,
+        dressing: Boolean = false,
+    ): JSONArray {
+        val system = when {
+            dressing -> DRESSING_PROP_PROMPT
+            sceneProp -> SCENE_PROP_PROMPT
+            else -> SYSTEM_PROMPT
+        }
+        return JSONArray()
+            .put(JSONObject().put("role", "system").put("content",
+                "$system\n硬上限 ${budget.vertices} 顶点、${budget.triangles} 三角面，循环展开后仍须留余量。\n$stageContext"))
+            .put(JSONObject().put("role", "user").put("content", userContent))
+    }
 
     internal suspend fun repairSet(config: AiSettings, title: String, code: String, error: CodeCadException): Model.CodeMesh {
         val conversation = messages("修复整景建筑 $title，保留建筑的尺寸、布局、风格与挂点。")
@@ -204,6 +220,8 @@ $code
         repairedSource: String,
         repairs: Int = 2,
         budget: MeshBudget = MeshBudget(),
+        maxTokensOverride: Int? = null,
+        timeoutMs: Long = 40_000L,
         validate: (Model.CodeMesh, CompileReport) -> Unit = { _, _ -> }
     ): CodeCadResult {
         val isDeepSeek = config.base.contains("deepseek.com", ignoreCase = true)
@@ -211,9 +229,9 @@ $code
         var previous = messages.optJSONObject(2)?.optString("content")
         val failed = mutableSetOf<String>()
         for (attempt in 0..repairs) {
-            val choice = withTimeout(40_000L) {
+            val choice = withTimeout(timeoutMs) {
                 val body = JSONObject().put("model", config.vision).put("messages", messages)
-                    .put("max_tokens", if (isDeepSeek) 6144 else 4096)
+                    .put("max_tokens", maxTokensOverride ?: if (isDeepSeek) 6144 else 4096)
                 if (isDeepSeek) {
                     body.put("temperature", .25)
                     body.put("thinking", JSONObject().put("type", "disabled"))
@@ -257,9 +275,12 @@ $code
     }
 
     companion object {
-        internal const val SCENE_PROP_PROMPT = """为导演走位搭建简洁白模。只输出可执行 DSL，无 Markdown。尺寸、遮挡、开口和可站立净空最重要。用约 3 到 12 个大形体表达可辨识的轮廓与关键数量，保留主体的支撑面、厚度和负空间，省略装饰与内部结构。整体控制在 35 行左右。不要给道具额外加地面、人物或背景。
-单位米，+Y 向上，正面 +Z，底面中心原点。先定义共同高度和支点。box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h)、sphere(r,12)、disc(r,厚度,axis="x")、ring(主半径,管半径,axis="z") 均以中心定位。rod([x,y,z],[x,y,z],半径) 连接两个不同点。extrude([[x,y],...],深度) 沿 Z 对称挤出。只用以上几何，避免复杂放样。部件相接或相交 0.005 米，禁止悬空。顶部不可封死指定开口。
-let h=1.2 可定义变量。translate(x,y,z){...}、rotate(x,y,z){...}（角度）、mirror("x",中心坐标){...}、mirror("z",中心坐标){...}、for(i in 0..<4){...}、material(r,g,b)（0到1）可组合。不要定义函数。仅在明确给出必需连接时使用 part("组名"){...} 和 join("组名甲","组名乙")，组名必须一致。收到局部修复请求时可按要求返回 JSON。"""
+        internal const val SCENE_PROP_PROMPT = """为片场搭建高辨识度白模道具。只输出可执行 DSL，无 Markdown。尺寸、支撑面、开口与可站立净空优先。用清晰体块组合与 2 到 4 组特征结构表达一眼可辨识的白模造型（约 35 到 75 行，用 2 到 4 组明度差异清晰的 material(r,g,b) 区分主次材质），保留支撑面、开口与净空，禁止悬空，避免复杂放样。不要给道具额外加地面、人物或背景。
+单位米，+Y 向上，正面 +Z，底面中心原点 y=0。先用 let 定义共享高度和支点。box(w,h,d)、rounded_box(w,h,d,r=0.02)、cylinder(r,h,segs=24)、frustum(rb,rt,h,segs=20)、sphere(r,12)、disc(r,厚度,axis="x"|"y"|"z")、ring(R,r,axis="x"|"y"|"z") 均以几何中心定位；wedge(w,h,d) 与 dome(r,h,segs=16,thickness=0.015) 外缘在局部 y=0；wheel(r,width,rim=0.22,spokes=8,axis="x"|"z") 落地中心放 y=r；lathe([[r,y],...],segs=16,open=true,thickness=0.008) 适合杯瓶伞盆；arc_tube([x,y,z],r,startDeg,endDeg,tubeR,axis="z") 适合弯管扶手；rod([x,y,z],[x,y,z],r) 与 taper_rod([x,y,z],[x,y,z],rb,rt) 连接两个不同点；extrude([[x,y],...],深度) 沿 Z 对称挤出；也可直接用 arch(span,h,d,thick)、gable_roof(w,h,d,overhang)、lantern(r,h)。部件相接或相交 0.005 米，禁止间距大于 0.04 米。顶部不可封死指定开口。
+translate(x,y,z){...}、rotate(x,y,z){...}（角度）、mirror("x",中心坐标){...}、mirror("z",中心坐标){...}、for(i in 0..<4){...}、material(r,g,b)（0到1）可组合。不要定义函数。仅在明确给出必需连接时使用 part("组名"){...} 和 join("组名甲","组名乙")，组名必须一致。收到局部修复请求时可按要求返回 JSON。"""
+
+        internal const val DRESSING_PROP_PROMPT = """为片场环境陈设搭建轻量高辨识度白模。只输出可执行 DSL，无 Markdown。控制为 20 到 45 行，用 2 组左右明度对比清晰的 material(r,g,b) 与简洁轮廓一眼认出物体；不要额外加地面、墙体或人物，不需要 part/join。
+单位米，+Y 向上，正面 +Z，底面中心 y=0。可用原语：box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h,segs=18)、frustum(rb,rt,h,segs=16)、sphere(r,12)、disc(r,h,axis="z"|"y")、ring(R,r,axis="z"|"y")、wheel(r,w,axis="z"|"x")、dome(r,h,segs=14,thickness=0.012)、lathe([[r,y],...],14,open=true,thickness=0.008)、wedge(w,h,d)、arc_tube([x,y,z],r,a,b,tubeR,axis="z")、rod(p1,p2,r)、taper_rod(p1,p2,rb,rt)、lantern(r,h)、gable_roof(w,h,d,overhang)。部件相接咬合 >=0.005m，严禁悬空。"""
 
         internal const val SYSTEM_PROMPT = """你是 LensStage 电影道具参数化建模师。只输出可执行 DSL，不要解释、注释外废话或 Markdown 说明。单位为米，+Y 向上，+X 向右，+Z 朝向镜头；局部原点固定在底面中心 y=0。
 

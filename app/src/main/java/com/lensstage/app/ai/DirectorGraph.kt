@@ -17,23 +17,25 @@ internal data class SetNode(
 internal data class DirectorGraph(
     val beat: String, val style: Style, val room: V3?, val nodes: List<SetNode>,
     val focus: Int, val relations: List<BlockingIntent>, val camera: CameraSetup,
-    val lights: JSONArray, val risks: List<String>
+    val lights: JSONArray, val risks: List<String>,
+    val setDressing: String = "",
 )
 
-internal const val DIRECTOR_PROMPT = """你是空间导演，听懂大白话，把故事变成能走进去、可独立调度的布景。只返回一个严格 JSON 对象。先分析谁在做什么、观众要看见什么、哪些通道或遮挡决定剧情，再给最小可行布景。遵守明确数量、位置、禁止事项。未提及的装饰从简；不凭空增加人物、建筑。无需用户会说摄影术语。
+internal const val DIRECTOR_PROMPT = """你是空间导演兼美术指导，听懂大白话，把故事变成能走进去、层次丰富的立体片场。只返回一个严格 JSON 对象。先锁定谁在做什么、观众要看见什么、哪些通道或遮挡决定剧情，再大胆给出完整且符合地点的核心结构与环境陈设。遵守明确数量、位置、禁止事项，不凭空增加剧情人物。
 先写 requirements 数组。逐项提取用户明确要出现的角色、独立物品、地点标志和背景结构，每项 {"text":"原文短语","ids":["节点ID"],"count":1}。数量按独立实例算。地点不能只写在 beat 里，须有可辨识的空间线索。不要把禁止项、比喻或尚未出现的人列入。单体的内部零件不另建节点。重试时保留所有需求原文及数量。
 整场先排戏再放道具。先确定人物和表演区、入口、视线目标、摄影方向，留出人的活动范围和前景负空间。按剧本明确的关系填写 relations，走动时用 path 留出约 0.8 米宽的路线。要看向某物时同时给 facing 和 visible。指定遮挡须给 hidden 或 occlude，不能让自动调整破坏它。重要人物和关键道具用 frame 关联，避免所有东西都挤进镜头。摄影机须看见主体，避开墙背和前景障碍。
-整场中的物件看清轮廓即可。次要布景优先用基础体，外形有叙事意义的物件用 mesh 表达两三个辨识特征。block 只会生成实心长方体，不能代表整个房间。部件已包含在主体中时，不要再生成独立的重复部件。每个 brief 用一两句话交代比例、标志性外形、必须留空的地方。忽略装饰和内部机构。仅在单品明确要求装配或连接影响表演时使用 joints 数组声明必须直接接触的组名对，如 [["轴","转子"],["转子","叶片"]]。
+禁止拿光板方盒糊弄特征物件：柜台/吧台、床榻、展台、栏杆、工具挂墙、凉棚顶架、车辆、招牌、沙发家具等有辨识外形的物体必须用 mesh 建模，绝不用 block 或空白 panel 凑数；block 仅用于石阶、平台、地台、路基等实心块体。一个物件的相连部件在同一个 mesh 内交代。每个 brief 用一两句话写清比例、2 到 4 个辨识轮廓特征及必须留空的地方，忽略微小装饰。仅在单品明确要求装配或连接影响表演时使用 joints 数组声明必须直接接触的组名对，如 [["轴","转子"],["转子","叶片"]]。
 有人在遮盖物下方时，演员节点必须写 under，遮盖物需要留出可站立空间。near/side 按参考物局部方向填写。明确“某物在某人背后”时必须写 {"kind":"behind","subject":"物件ID","target":"演员ID"}，按人物面向判断前后，不能按摄影机或房间的前后来代替。检查人物转身后，背后的物件仍在视线反方向。
 字段 beat 是一句给导演看的调度简报，risks 是最多三条待验证的疑问或冲突，style 为 RAIN/NEON/SUN 之一，仅决定氛围。默认空台（open），不要输出旧版 stage_shell、hero 或 props。
+字段 set_dressing 用简短一句中文概括适合本场室内或户外的 5 到 8 组氛围陈设（区分前景侧缘、中景桌面/地面、背景墙面或远景层次，不含人物与房间外壳），由美术组后续安全摆入空区；仅当用户做单品、几何练习或明确要求极简空台时留空串 ""。
 room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙，前侧敞开供摄影。室外或单品用 null。严禁再造套房。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
 nodes 是 1..22 个独立对象数组。每个节点格式 {"id":"短英文ID","name":"简短中文名","kind":"mesh","at":[x,底部y,z],"size":[宽,高,深],"yaw":0,"brief":"局部几何要求"}。at 是底面中心，yaw 绕 Y 轴的角度，零度正面朝 +Z。focus 填一个需突出的物件ID。演员必须独立建节点，绝不能画进物件网格。kind 仅可选：
 actor 另给 pose 为 STANDOFF、GLANCE、REACH、SPRINT、STOOP、SEATED 或 KNEEL。SEATED 自带座椅，只另建空椅子。人不需要 size。尺寸比喻不引入额外物件或人物，actor 总是完整演员，不能用来表示一只手。必须写 risks 数组，列出具体的拍摄难点，确无疑问可填 []。
-mesh 代表特殊物件（每场最多5种）。brief 只写局部几何。位置、朝向与邻接由 nodes 调度，不能写进几何代码。一个单品的相连部件作为同一 mesh 建模。相同物体另设独立节点，用 copyOf 填前一 mesh 的 ID，位置朝向分开，复用同样形状。
-block 矩形物体，column 圆柱，table 桌子，shelf 书架（可给 count 层数），panel 隔断，door 门，window 窗。基础体按 size 精确搭建。室内门窗必须另给 wall 为 back、left 或 right，程序按 at 投影到墙面并开洞，门窗不得重叠。门单独成节点，不能藏进墙里；需要留缝或半开时给 open_deg（例如 20）。靠墙摆放的桌柜/书架/吧台/床也可填 wall，自动贴齐墙面并朝向室内。物件可写 on 为另一支撑物 ID，自动贴合其顶面，at 的 X/Z 仍为世界坐标；写 near（目标ID）与 side（front/back/left/right）及可选 gap（米）可按真实包围盒贴靠摆位（如人和桌、并排道具）；演员站在凉棚/檐下时可写 under 填棚架ID。三面靠墙书架拆成三件，按房间尺寸分别沿墙排布；切勿把多件当一个缩小的组合模型。可选 tint 为 0..1 的 RGB。
+mesh 代表特色造型物件（每场最多 7 种，请充分用于家具、车辆、看板、门楼、特色器物）。brief 只写局部几何。位置、朝向与邻接由 nodes 调度，不能写进几何代码。相同物体另设独立节点，用 copyOf 填前一 mesh 的 ID，位置朝向分开，复用同样形状。
+block 矩形台基/石阶，column 圆柱，table 桌子，shelf 书架（可给 count 层数），panel 隔断，door 门，window 窗。基础体按 size 精确搭建。室内门窗必须另给 wall 为 back、left 或 right，程序按 at 投影到墙面并开洞，门窗不得重叠。门需要看出门扇和厚度时请给 open_deg（例如 25 到 55，形成微开或敞开门扇与把手）。靠墙摆放的桌柜/书架/吧台/床也可填 wall，自动贴齐墙面并朝向室内。物件可写 on 为另一支撑物 ID，自动贴合其顶面，at 的 X/Z 仍为世界坐标；写 near（目标ID）与 side（front/back/left/right）及可选 gap（米）可按真实包围盒贴靠摆位（如人和桌、并排道具）；演员站在凉棚/檐下时可写 under 填棚架ID。三面靠墙书架拆成三件，按房间尺寸分别沿墙排布。请为各主次物件分配协调的 tint（0..1 的 RGB），避免全场景单一灰白。
 relations 是可验证的关系数组，每条 {"kind":"visible","subject":"a","target":"b","via":"c"}，via 可选，引用节点 id。facing 表示 a 面向 b，visible 为 a 看见 b，hidden 为 a 看不见 b，peek 为 a 借 c 掩护偷看 b（必填 via，b 视线应朝别处），path 为 a 到 b 有通道，frame 为 a 和 b 同框，occlude 为镜头看去 a 遮住 b。visible/hidden 的 subject 也可填 camera。涉及对视、等门、躲藏或多人关系，务必给出关系和关键同框，先想好谁挡谁，不能让双方同时沿同一条视线单向穿墙。
 camera_preset 写 {"position":[0,1.7,6.5],"target":[0,1.2,-1],"focal":24}，按实际场景选 24/35/50/85。单品全景应完整入镜。lights 默认省略，用户明确要求布光才给 1..3 个 {"asset":"AMBER","position":[-3,4,3],"target":[0,1,0],"intensity":18000}，asset 选 AMBER、CYAN、SOFT，Y 2.5..5.5，X ±6，Z -6.5..4.5。
-按此结构输出 JSON，不要解释。例：{"requirements":[{"text":"旅人","ids":["traveler"],"count":1},{"text":"出口","ids":["exit"],"count":1}],"beat":"旅人看向出口","style":"SUN","room":[8,3.5,7],"focus":"traveler","nodes":[{"id":"traveler","name":"旅人","kind":"actor","pose":"SEATED","at":[-1,0,1]},{"id":"exit","name":"出口","kind":"door","wall":"back","at":[1,0,-4],"size":[1.4,2.3,0.2]}],"relations":[{"kind":"facing","subject":"traveler","target":"exit"},{"kind":"visible","subject":"traveler","target":"exit"},{"kind":"frame","subject":"traveler","target":"exit"}],"camera_preset":{"position":[2,2,5],"target":[0,1.2,-1],"focal":24}}
+按此结构输出 JSON，不要解释。例：{"requirements":[{"text":"旅人","ids":["traveler"],"count":1},{"text":"出口","ids":["exit"],"count":1}],"beat":"旅人看向出口","style":"SUN","room":[8,3.5,7],"focus":"traveler","set_dressing":"咖啡馆边柜与瓶罐、墙面挂画与壁灯、窗边绿植与角落衣帽架","nodes":[{"id":"traveler","name":"旅人","kind":"actor","pose":"SEATED","at":[-1,0,1]},{"id":"exit","name":"出口","kind":"door","wall":"back","open_deg":30,"at":[1,0,-4],"size":[1.4,2.3,0.2]}],"relations":[{"kind":"facing","subject":"traveler","target":"exit"},{"kind":"visible","subject":"traveler","target":"exit"},{"kind":"frame","subject":"traveler","target":"exit"}],"camera_preset":{"position":[2,2,5],"target":[0,1.2,-1],"focal":24}}
 只借鉴格式，不复制示例物件。输出前核对人数、禁止项、承托面、门窗、视线。只写叙事所需的关系，未要求走动不要写 path，未要求镜头遮挡不要写 occlude。peek 时把偷看者放在掩体背面的边缘，读者面向另一方向，不要再写反向 hidden。只做一个大物件时只需一个 mesh，所有相连附件在 brief 交代（例如吊舱、车轮），不再开副本。估计高度不超过 7.5m。座椅已随 SEATED 生成。地面已存在，无需重复建造。"""
 
 private fun invalid(reason: String): Nothing = throw CustomMeshUnavailable(reason)
@@ -174,7 +176,7 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         }
         if (duplicate != null) invalid("${actor.name} 已自带座椅，请移除重叠的 ${duplicate.key}，将其引用改为 ${actor.key}，保留独立空椅")
     }
-    if (nodes.count { it.kind == "mesh" && it.copyOf == null } > 5) invalid("独立复杂模型超过五种，可将相同物件设为复用")
+    if (nodes.count { it.kind == "mesh" && it.copyOf == null } > 7) invalid("独立复杂模型超过七种，可将相同物件设为复用")
     val focus = plan.key("focus")?.let { keys[it] } ?: nodes.indexOfFirst { it.kind == "mesh" }.coerceAtLeast(0)
     val primary = if (nodes[focus].kind != "actor") focus else nodes.indexOfFirst { it.kind != "actor" }
     if (primary >= 0) nodes[primary] = nodes[primary].copy(role=BuildRole.HERO)
@@ -252,5 +254,6 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
     return DirectorGraph(plan.key("beat")?.take(80) ?: nodes[focus].name,style,room,nodes,focus,relations + overhead,
         CameraSetup(Camera.aimed(eye,target).bounded(),focal),lights,
         List(minOf(3,risks?.length() ?: 0)) { risks!!.opt(it) }
-            .filterIsInstance<String>().map { it.trim().take(90) }.filter { it.isNotBlank() }.distinct())
+            .filterIsInstance<String>().map { it.trim().take(90) }.filter { it.isNotBlank() }.distinct(),
+        plan.key("set_dressing")?.take(360).orEmpty())
 }

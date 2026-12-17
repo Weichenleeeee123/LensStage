@@ -38,8 +38,8 @@ class DirectorGraphTest {
         assertNull(patch.value.refinementTarget(props.take(1)))
     }
 
-    @Test fun relativeSpatialFieldsNearUnderOpenDegFiveMeshesAndDuplicateChairRadius() {
-        val rich = """{"beat":"棚下等候","room":[8,3.5,7],
+    @Test fun relativeSpatialFieldsNearUnderOpenDegSevenMeshesAndSetDressing() {
+        val rich = """{"beat":"棚下等候","room":[8,3.5,7],"set_dressing":"咖啡馆墙面挂画、边柜瓶罐与绿植",
             "nodes":[
                 {"id":"kiosk","kind":"mesh","at":[0,0,0],"size":[2,2.5,2]},
                 {"id":"guest","kind":"actor","pose":"SEATED","near":"kiosk","side":"front","gap":0.2,"under":"kiosk","at":[0,0,1.2]},
@@ -47,7 +47,9 @@ class DirectorGraphTest {
                 {"id":"m2","kind":"mesh","at":[-2,0,0]},
                 {"id":"m3","kind":"mesh","at":[-1,0,0]},
                 {"id":"m4","kind":"mesh","at":[1,0,0]},
-                {"id":"m5","kind":"mesh","at":[2,0,0]}
+                {"id":"m5","kind":"mesh","at":[2,0,0]},
+                {"id":"m6","kind":"mesh","at":[3,0,0]},
+                {"id":"m7","kind":"mesh","at":[3.5,0,0]}
             ]}"""
         val graph = decodeDirectorGraph(JSONObject(rich), Style.SUN)
         assertEquals("kiosk", graph.nodes[1].near)
@@ -55,8 +57,10 @@ class DirectorGraphTest {
         assertEquals(0.2f, graph.nodes[1].gap!!, 1e-4f)
         assertEquals("kiosk", graph.nodes[1].under)
         assertEquals(25f, graph.nodes[2].openDeg, 1e-4f)
+        assertEquals("咖啡馆墙面挂画、边柜瓶罐与绿植", graph.setDressing)
+        assertEquals("", decodeDirectorGraph(JSONObject(plan), Style.SUN).setDressing)
 
-        val tooManyMeshes = rich.replace("]}", """,{"id":"m6","kind":"mesh","at":[3,0,0]}]}""")
+        val tooManyMeshes = rich.replace("]}", """,{"id":"m8","kind":"mesh","at":[4,0,0]}]}""")
         assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(JSONObject(tooManyMeshes), Style.SUN) }
 
         val badNear = rich.replace("\"near\":\"kiosk\"", "\"near\":\"missing\"")

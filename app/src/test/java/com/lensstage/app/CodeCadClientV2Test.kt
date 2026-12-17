@@ -159,4 +159,30 @@ class CodeCadClientV2Test {
         })
         assertNull(brokenClient.repairWithVisualFeedback(dsSettings, "机车", "box(1,1,1)", review))
     }
+
+    @Test
+    fun scenePropPromptRestoresV21PrimitivesAndDressingModeUsesCompactBudget() = runBlocking {
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("wheel("))
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("dome("))
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("lathe("))
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("taper_rod("))
+
+        val captured = mutableListOf<JSONObject>()
+        val client = CodeCadClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                captured += body
+                return JSONObject().put(
+                    "choices",
+                    JSONArray().put(
+                        JSONObject().put("finish_reason", "stop")
+                            .put("message", JSONObject().put("content", "box(0.5,0.6,0.5)")),
+                    ),
+                )
+            }
+        })
+        client.generate(AiSettings(llmKey = "sk-test", vision = "deepseek-flash"), "盆栽", requireGenerated = true, dressing = true)
+        val req = captured.single()
+        assertEquals(2560, req.getInt("max_tokens"))
+        assertTrue(req.getJSONArray("messages").getJSONObject(0).getString("content").startsWith(CodeCadClient.DRESSING_PROP_PROMPT))
+    }
 }
