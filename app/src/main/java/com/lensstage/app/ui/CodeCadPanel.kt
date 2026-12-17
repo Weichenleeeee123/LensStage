@@ -45,6 +45,8 @@ import com.lensstage.app.ai.shouldTriggerAutoRepair
 import com.lensstage.app.ai.shouldTriggerLayoutPatch
 import com.lensstage.app.ai.OfflineFilmSets
 import com.lensstage.app.ai.SceneBlueprintClient
+import com.lensstage.app.ai.SceneBuildDraft
+import com.lensstage.app.ai.DirectorPreview
 import com.lensstage.app.ai.ScenePhase
 import com.lensstage.app.domain.BuildRole
 import com.lensstage.app.domain.CameraSetup
@@ -97,6 +99,7 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
     var buildJob by remember { mutableStateOf<Job?>(null) }
     var brief by remember { mutableStateOf("") }
     var inspection by remember { mutableStateOf<Pair<Long, List<String>>?>(null) }
+    var pendingModels by remember { mutableStateOf<Pair<Long, SceneBuildDraft>?>(null) }
     var frame by remember { mutableStateOf<TablePreview?>(null) }
     var original by remember { mutableStateOf(false) }
     val previewVisible by rememberUpdatedState(visible && !original)
@@ -160,13 +163,17 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
         }
     }
 
-    fun executeScene(text: String, confirmedReplacement: Boolean = false) {
+    fun executeScene(text: String, confirmedReplacement: Boolean = false, retry: SceneBuildDraft? = null) {
         commitDirection()
         val instruction = text.trim()
         replaceRequest = null
         val baseline = store.state.value
+        if (retry != null && (pendingModels?.first != baseline.sceneRevision || pendingModels?.second !== retry)) {
+            report("片场已更新，已取消补建", error = true)
+            return
+        }
         val castFile = baseline.castImagePath?.let(::File)?.takeIf(File::isFile)
-        if (instruction.isEmpty() && castFile == null) return
+        if (instruction.isEmpty() && castFile == null && retry == null) return
         val config = store.config
         val allowRebuild = !baseline.hasScene || confirmedReplacement
         val intent = resolveSceneCommand(if (allowRebuild || instruction.isEmpty()) SceneIntent.Rebuild
@@ -198,20 +205,25 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                         return@runOperation
                     }
                     buildJob = currentCoroutineContext().job
-                    val image = withContext(Dispatchers.IO) { castFile?.readBytes() }
-                    val result = client.buildProgressive(config, instruction, image, baseline.style,
-                        useCustomDirection = baseline.customStylePrompt.isNotBlank() || castFile != null || baseline.builtInCastStyle != null,
-                        onProgress = { phase ->
-                            withContext(Dispatchers.Main.immediate) { progress = phase.label }
-                        },
-                        onPreview = { plan ->
-                            withContext(Dispatchers.Main.immediate) {
-                                if (previewVisible) frame?.awaitGrowth()
-                                ensureActive()
-                                if (frame == null) brief = plan.label
-                                frame = TablePreview(baseline, plan)
-                            }
-                        })
+                    val preview: suspend (DirectorPreview) -> Unit = { plan ->
+                        withContext(Dispatchers.Main.immediate) {
+                            if (previewVisible) frame?.awaitGrowth()
+                            ensureActive()
+                            if (frame == null) brief = plan.label
+                            frame = TablePreview(baseline, plan)
+                        }
+                    }
+                    val result = if (retry != null) {
+                        progress = "正在补建缺少的物件…"
+                        client.retryMissing(config, retry, preview)
+                    } else {
+                        val image = withContext(Dispatchers.IO) { castFile?.readBytes() }
+                        client.buildProgressive(config, instruction, image, baseline.style,
+                            useCustomDirection = baseline.customStylePrompt.isNotBlank() || castFile != null || baseline.builtInCastStyle != null,
+                            onProgress = { phase ->
+                                withContext(Dispatchers.Main.immediate) { progress = phase.label }
+                            }, onPreview = preview)
+                    }
                     if (config.canUseTrialLlm) store.refreshTrialQuotaAsync()
                     if (result.fallbackReason != null) {
                         report("已保留片场 · ${result.fallbackReason}，请重试或选灵感片场", error = true)
@@ -219,7 +231,9 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                     }
                     if (previewVisible) frame?.awaitGrowth()
                     currentCoroutineContext().ensureActive()
-                    val patched = autoPatchSceneLayout(
+                    val patched = if (result.draft != null || retry != null) {
+                        SceneLayoutPatchOutcome(result.props, result.warnings, result.source)
+                    } else autoPatchSceneLayout(
                         context = context,
                         config = config,
                         props = result.props,
@@ -235,6 +249,7 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                         return@runOperation
                     }
                     inspection = store.state.value.sceneRevision to patched.warnings
+                    pendingModels = result.draft?.let { store.state.value.sceneRevision to it }
                     report(patched.source)
                 }
                 is SceneIntent.Patch -> {
@@ -365,6 +380,14 @@ internal fun AiDirectorPanel(visible: Boolean, advanced: Boolean) {
                 busy || listening -> GlassCyan
                 else -> GlassMint
             }, pulsing = busy || listening || state.construction != null, modifier = Modifier.fillMaxWidth())
+            if (!busy) pendingModels?.takeIf { it.first == state.sceneRevision }?.let { (_, draft) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("保留已建模型，补建会联网", modifier = Modifier.weight(1f), color = GlassAmber, fontSize = 15.sp)
+                    Control("补建缺件（${draft.failures.size}）", fontSize = 15.sp) {
+                        executeScene(draft.script, confirmedReplacement = true, retry = draft)
+                    }
+                }
+            }
             if (!busy) inspection?.takeIf { it.first == state.sceneRevision && it.second.isNotEmpty() }?.let { (_, checks) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("生成时发现 ${checks.size} 处待检查", modifier = Modifier.weight(1f),
