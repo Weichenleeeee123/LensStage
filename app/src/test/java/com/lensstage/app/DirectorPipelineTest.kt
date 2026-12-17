@@ -299,4 +299,74 @@ class DirectorPipelineTest {
         SceneBlueprintClient(transport).planPatch(dsSettings, "稍微调亮一点", Style.SUN, result.props)
         assertEquals("disabled", bodies.last().getJSONObject("thinking").getString("type"))
     }
+
+    @Test fun pass2SetDressingRunsInParallelEnrichesSceneAndDropsSightlineBlockers(): Unit = runBlocking {
+        val pass1Plan = """{
+            "beat":"大厅对话与远景",
+            "room":[9,3.5,8],
+            "focus":"desk",
+            "set_dressing":"桌面台灯、墙角盆栽、边柜与壁挂陈设",
+            "nodes":[
+                {"id":"lead","name":"接待员","kind":"actor","pose":"STANDOFF","at":[-1.2,0,-1.0]},
+                {"id":"desk","name":"前桌","kind":"table","at":[-1.2,0,0.0],"size":[1.6,0.8,0.8]},
+                {"id":"door","name":"后门","kind":"door","wall":"back","open_deg":30,"at":[-1.2,0,-4.0],"size":[1.3,2.2,0.2]}
+            ],
+            "relations":[
+                {"kind":"visible","subject":"lead","target":"door"},
+                {"kind":"path","subject":"lead","target":"door"}
+            ],
+            "camera_preset":{"position":[2.2,1.8,5.0],"target":[-0.4,1.1,-1.0],"focal":35}
+        }"""
+        val pass2Plan = """{
+            "nodes":[
+                {"id":"lamp","name":"台灯","kind":"mesh","on":"desk","at":[-1.2,0,0.0],"size":[0.25,0.4,0.25],"brief":"小巧黄铜台灯"},
+                {"id":"blocker","name":"巨型屏风","kind":"mesh","at":[-1.2,0,-2.0],"size":[3.2,2.0,0.25],"brief":"宽大立式木屏风"},
+                {"id":"side_shelf","name":"边柜书架","kind":"shelf","wall":"right","at":[4.0,0,-1.5],"size":[1.6,2.0,0.4]}
+            ]
+        }"""
+        val transport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                val sys = body.getJSONArray("messages").getJSONObject(0).getString("content")
+                val user = body.getJSONArray("messages").getJSONObject(1).getString("content")
+                val reply = when {
+                    sys.contains("空间导演") -> pass1Plan
+                    sys.contains("片场置景师") -> pass2Plan
+                    user.contains("黄铜台灯") -> "material(0.8,0.6,0.3)\ntranslate(0,0.2,0){cylinder(0.12,0.4)}"
+                    user.contains("木屏风") -> "material(0.4,0.3,0.2)\ntranslate(0,1.0,0){box(3.2,2.0,0.25)}"
+                    else -> error("Unexpected request: $sys / $user")
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", reply))
+                ))
+            }
+        }
+        val result = SceneBlueprintClient(transport).buildProgressive(
+            AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
+            "旅店大堂接待台", null, Style.SUN, false, {}, {},
+        )
+        val keys = result.props.mapNotNull { it.direction?.key }
+        assertTrue("desk lamp must be dressed onto tabletop", "lamp" in keys)
+        assertTrue("right-wall shelf must be placed safely", "side_shelf" in keys)
+        assertFalse("sightline blocker must be dropped", "blocker" in keys)
+        assertEquals(result.props.size, result.props.map { it.id }.toSet().size)
+        assertTrue(result.warnings.isEmpty())
+
+        val failingDresserTransport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                val sys = body.getJSONArray("messages").getJSONObject(0).getString("content")
+                if (sys.contains("空间导演")) {
+                    return JSONObject().put("choices", JSONArray().put(
+                        JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", pass1Plan))
+                    ))
+                }
+                error("HTTP 500")
+            }
+        }
+        val resilient = SceneBlueprintClient(failingDresserTransport).buildProgressive(
+            AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
+            "旅店大堂接待台", null, Style.SUN, false, {}, {},
+        )
+        assertTrue(resilient.props.any { it.direction?.key == "desk" })
+        assertTrue(resilient.warnings.isEmpty())
+    }
 }

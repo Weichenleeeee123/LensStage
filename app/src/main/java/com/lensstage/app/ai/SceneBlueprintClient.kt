@@ -352,12 +352,18 @@ ${requirements.prompt()}"""
             if (existing != null) charge(existing, layout.instances(id).size)
             existing == null
         }
-        if (pending.isNotEmpty()) {
-            val copies = pending.sumOf { layout.instances(it).size }
-            val budget = MeshBudget(vertices / copies, triangles / copies)
-            if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
-            val gate = Semaphore(3)
-            coroutineScope {
+        val initialItems = items
+        val runDressing = previous == null && graph.setDressing.isNotBlank() && config.forLlm().llmReady
+        var dressingNodes = emptyList<DressingNode>()
+        coroutineScope {
+            val dressingDeferred = if (runDressing) {
+                async { requestDressingPlan(transport, config, graph, script, initialItems) }
+            } else null
+            if (pending.isNotEmpty()) {
+                val copies = pending.sumOf { layout.instances(it).size }
+                val budget = MeshBudget(vertices / copies, triangles / copies)
+                if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
+                val gate = Semaphore(3)
                 val jobs = pending.map { id ->
                     async {
                         gate.withPermit {
@@ -387,6 +393,8 @@ ${requirements.prompt()}"""
                     preview(snapshot("${i+1}/${pending.size} · ${n.name} 已搭好", instances.toSet()))
                 }
             }
+            if (failures.isNotEmpty()) dressingDeferred?.cancel()
+            else if (dressingDeferred != null) dressingNodes = dressingDeferred.await()
         }
         if (failures.isNotEmpty() && completed.size == cached.size &&
             (previous != null || graph.nodes.none { it.kind != "mesh" && it.pose == null }))
@@ -415,9 +423,16 @@ ${requirements.prompt()}"""
             addAll(finalLayout.notices)
             addAll(solved.warnings)
         }.distinct()
-        val props = solved.props + lights.mapIndexed { i, light -> light.copy(id = items.size + i) }
+        val maxDressedTotal = 36 - lights.size
+        val dressedBase = if (draft == null && dressingNodes.isNotEmpty() && solved.props.size < maxDressedTotal &&
+            vertices >= 3000 && triangles >= 4500) {
+            val compiledDressing = compileDressingModels(models, config, active, dressingNodes, vertices, triangles)
+            placeDressingSafely(solved.props, active, solved.camera, target, dressingNodes, compiledDressing,
+                vertices, triangles, maxDressedTotal)
+        } else solved.props
+        val props = dressedBase + lights.mapIndexed { i, light -> light.copy(id = dressedBase.size + i) }
         val status = if (draft != null) "部分完成 · ${graph.nodes.size-active.nodes.size} 件待补"
-            else warnings.firstOrNull()?.let { "请检查 · $it" } ?: "布景完成 · ${items.size} 件"
+            else warnings.firstOrNull()?.let { "请检查 · $it" } ?: "布景完成 · ${dressedBase.size} 件"
         preview(DirectorPreview(props,graph.style,solved.camera,status, emptySet(),graph.risks))
         return BlueprintResult(props,status,graph.style,solved.camera,warnings=warnings,draft=draft)
     }
