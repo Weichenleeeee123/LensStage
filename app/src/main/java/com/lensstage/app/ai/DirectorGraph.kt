@@ -69,14 +69,21 @@ private fun JSONObject.jointPairs(): Set<Set<String>> {
     }.toSet()
 }
 
-internal fun checkCoverage(requirements: JSONArray, keys: Set<String>, actors: Set<String> = emptySet()) {
+internal fun checkCoverage(
+    requirements: JSONArray,
+    keys: Set<String>,
+    actors: Set<String> = emptySet(),
+    hasRoom: Boolean = false,
+) {
     if (requirements.length() > 32) invalid("需求条目过多，请合并同类项")
+    val virtualRoomIds = setOf("room", "room_shell", "stage_shell", "hall_shell")
     for (i in 0 until requirements.length()) {
         val item = requirements.optJSONObject(i) ?: invalid("需求须包含 text 和 ids")
         val text = item.key("text")?.take(64) ?: invalid("缺少需求描述")
         val ids = item.optJSONArray("ids") ?: invalid("「$text」没有对应节点")
         val count = item.optInt("count", ids.length())
         val refs = List(ids.length()) { ids.optString(it) }
+        if (hasRoom && count == 1 && refs.singleOrNull() in virtualRoomIds) continue
         // A single action may reference the counted actors plus all their scenery.
         val groupAction = refs.size > count && refs.count { it in actors } == count
         if (count !in 1..22 || refs.size > 22 || (!groupAction && count != refs.size) ||
@@ -98,7 +105,8 @@ internal fun checkRetainedRequirements(original: JSONObject, revised: JSONObject
             val candidate = next.getJSONObject(j)
             candidate.key("text") == label && candidate.getJSONArray("ids").length() == count
         }
-        if (!replaced) checkCoverage(JSONArray().put(item), keys, graph.nodes.filter { it.pose != null }.map { it.key }.toSet())
+        if (!replaced) checkCoverage(JSONArray().put(item), keys,
+            graph.nodes.filter { it.pose != null }.map { it.key }.toSet(), graph.room != null)
     }
 }
 
@@ -154,7 +162,7 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         keys[id] = index
     }
     if (plan.has("requirements")) checkCoverage(plan.getJSONArray("requirements"), keys.keys,
-        nodes.filter { it.pose != null }.map { it.key }.toSet())
+        nodes.filter { it.pose != null }.map { it.key }.toSet(), room != null)
     for (node in nodes) {
         if (node.joints.isNotEmpty() && node.kind != "mesh") invalid("内部连接只适用于 mesh")
         if (node.on != null && (node.on !in keys || node.on == node.key)) invalid("${node.name} 缺少承托物")
@@ -209,6 +217,7 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         if (pair.any { id -> nodes[id].let { it.near != null || it.on != null || it.under != null } } ||
             nodes.any { it.near in pair.map { id -> nodes[id].key } } ||
             relations.any { it != link && it.kind != "frame" &&
+                !(it.subject == -1 && it.kind in setOf("visible", "frame")) &&
                 (it.subject in pair || it.target in pair) && !(it.subject in pair && it.target in pair) }) continue
         val first = nodes[a].at
         val second = nodes[b].at

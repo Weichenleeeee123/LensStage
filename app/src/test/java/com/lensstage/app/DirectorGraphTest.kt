@@ -79,4 +79,47 @@ class DirectorGraphTest {
         ]}"""
         assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(JSONObject(nearbyChair), Style.SUN) }
     }
+
+    @Test fun behindSwapsFacingActorsDespiteCameraVisibleLinksAndAcceptsRoomShellRequirement() {
+        val reception = JSONObject("""
+            {
+              "requirements": [
+                {"text": "旅店前台", "ids": ["room_shell"], "count": 1},
+                {"text": "接待员", "ids": ["clerk"], "count": 1},
+                {"text": "客人", "ids": ["guest"], "count": 1},
+                {"text": "入口", "ids": ["entrance"], "count": 1}
+              ],
+              "room": [9, 3.5, 8],
+              "nodes": [
+                {"id": "clerk", "kind": "actor", "pose": "STANDOFF", "at": [0.4, 0, -1.5]},
+                {"id": "guest", "kind": "actor", "pose": "STANDOFF", "at": [0.4, 0, 0.5]},
+                {"id": "entrance", "kind": "door", "wall": "back", "at": [0.4, 0, -4.0]}
+              ],
+              "relations": [
+                {"kind": "facing", "subject": "clerk", "target": "guest"},
+                {"kind": "facing", "subject": "guest", "target": "clerk"},
+                {"kind": "behind", "subject": "entrance", "target": "guest"},
+                {"kind": "visible", "subject": "camera", "target": "clerk"},
+                {"kind": "visible", "subject": "camera", "target": "guest"}
+              ]
+            }
+        """.trimIndent())
+        val graph = decodeDirectorGraph(reception, Style.SUN)
+        // clerk & guest positions should swap so guest (z < 0 -> back to entrance) satisfies behind(entrance, guest)
+        assertTrue(graph.nodes[0].at.z > graph.nodes[1].at.z)
+
+        val wrappedRoom = JSONObject("""
+            {
+              "room": [8, 3.5, 7],
+              "nodes": [
+                {"id": "hall", "kind": "mesh", "at": [0, 0, -0.75], "size": [8, 3.5, 7]},
+                {"id": "actor", "kind": "actor", "at": [0, 0, 0]}
+              ]
+            }
+        """.trimIndent())
+        val layout = DirectorLayout(decodeDirectorGraph(wrappedRoom, Style.SUN))
+        val hallProp = layout.snapshots().first()
+        assertEquals(BuildRole.SHELL, hallProp.buildRole)
+        assertTrue(propBounds(hallProp).max.y <= .02f)
+    }
 }

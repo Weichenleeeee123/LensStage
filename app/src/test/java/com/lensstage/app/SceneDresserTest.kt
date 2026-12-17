@@ -125,8 +125,8 @@ class SceneDresserTest {
               "room": null,
               "focus": "person",
               "nodes": [
-                {"id": "summit", "kind": "block", "at": [0, -0.3, 0], "size": [12, 0.3, 10]},
-                {"id": "person", "kind": "actor", "pose": "STANDOFF", "at": [0, 0, 1]}
+                {"id": "summit", "kind": "block", "at": [0, 0, 0], "size": [12, 0.35, 10]},
+                {"id": "person", "kind": "actor", "pose": "STANDOFF", "at": [0, 0.35, 1]}
               ],
               "relations": [{"kind": "visible", "subject": "camera", "target": "person"}],
               "camera_preset": {"position": [0, 1.8, 7.0], "target": [0, 1.0, 0], "focal": 24}
@@ -140,16 +140,23 @@ class SceneDresserTest {
         val dressing = listOf(
             DressingNode("rock_1", "岩块一", "mesh", V3(-3.5f, 0f, -2.0f), V3(.9f, .8f, .8f), 15f, "山石"),
             DressingNode("rock_2", "岩块二", "mesh", V3(3.5f, 0f, -2.2f), V3(.9f, .8f, .8f), 45f, "山石", copyOf = "rock_1"),
+            // Elevated at platform height y=0.35 but past slab edge z=-5.6: must clamp cleanly onto slab instead of hovering off cliff!
+            DressingNode("cliff_bush", "崖边灌木", "mesh", V3(0f, .35f, -5.6f), V3(.9f, .8f, .8f), 0f, "灌木", copyOf = "rock_1"),
         )
         val dressed = placeDressingSafely(
             items, graph, graph.camera, propBounds(items[1]).center,
             dressing, mapOf("rock_1" to rockMesh), remainingVertices = 8000, remainingTriangles = 12000, maxTotalProps = 33,
         )
-        val placedRocks = dressed.filter { it.direction?.key?.startsWith("rock_") == true }
-        assertEquals(2, placedRocks.size)
-        val groundMaxY = propBounds(dressed.first { it.direction?.key == "summit" }).max.y
+        val placedRocks = dressed.filter {
+            val k = it.direction?.key.orEmpty()
+            k.startsWith("rock_") || k == "cliff_bush"
+        }
+        assertEquals(3, placedRocks.size)
+        val summitBounds = propBounds(dressed.first { it.direction?.key == "summit" })
         for (rock in placedRocks) {
-            assertEquals(groundMaxY, propBounds(rock).min.y, .02f)
+            val rb = propBounds(rock)
+            assertEquals(summitBounds.max.y, rb.min.y, .02f)
+            assertTrue(rb.min.z >= summitBounds.min.z && rb.max.z <= summitBounds.max.z)
         }
     }
 }

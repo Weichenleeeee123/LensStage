@@ -287,7 +287,7 @@ material(0.62,0.48,0.34){ translate(0,b+m/2-0.01,0){ rounded_box(0.78,m,0.78,0.0
 material(0.84,0.78,0.70){ translate(0,b+m+t/2-0.02,0){ rounded_box(0.90,t,0.90,0.015) } }"""
 
         internal const val DRESSING_PROP_PROMPT = """为片场环境陈设搭建轻量高辨识度白模。只输出可执行 DSL，无 Markdown。控制为 20 到 45 行，用 2 组左右明度对比清晰的 material(r,g,b) 与简洁轮廓一眼认出物体；不要额外加地面、墙体或人物，不需要 part/join。
-语法铁律：translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁把 translate 写在 box/cylinder 后面！box/rounded_box/cylinder/frustum 以中心为原点，底面在 baseY 须外包 translate(x, baseY + h/2, z) { ... }；部件咬合 >= 0.005m，严禁悬空。
+语法铁律：translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁把 translate 写在 box/cylinder 后面！严禁把 material(...) 赋给 let 变量（如 let c=material(...)）。box/rounded_box/cylinder/frustum 以中心为原点，底面在 baseY 须外包 translate(x, baseY + h/2, z) { ... }；植物枝叶、灯罩、灯头、挂画内框等上部或侧向构件必须用 rod(底座内部点, 末端点, 半径) 或重叠坐标咬合 >= 0.02m，严禁叶子、树冠、灯头或装饰悬空！
 范式：let h=0.45; material(0.5,0.38,0.25){ translate(0,h/2,0){ rounded_box(0.5,h,0.4,0.02) } }
 可用原语：box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h,segs=18)、frustum(rb,rt,h,segs=16)、sphere(r,12)、disc(r,h,axis="z"|"y")、ring(R,r,axis="z"|"y")、wheel(r,w,axis="z"|"x")、dome(r,h,segs=14,thickness=0.012)、lathe([[r,y],...],14,open=true,thickness=0.008)、wedge(w,h,d)、arc_tube([x,y,z],r,a,b,tubeR,axis="z")、rod(p1,p2,r)、taper_rod(p1,p2,rb,rt)、lantern(r,h)、gable_roof(w,h,d,overhang)。"""
 

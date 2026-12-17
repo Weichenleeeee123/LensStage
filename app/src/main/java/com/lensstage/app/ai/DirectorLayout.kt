@@ -20,12 +20,12 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
         val r = room ?: return node
         // A room envelope duplicated as a solid would fill the entire acting area.
         // Keep the node ID as a thin floor, with the real walls supplied by makeWalls().
-        if (node.kind == "block" && node.wall == null && node.on == null &&
-            node.at.y <= .01f && kotlin.math.abs(node.at.x) < .1f &&
-            kotlin.math.abs(node.at.z - centerZ) < .1f &&
-            node.size.x >= r.x * .95f && node.size.z >= r.z * .95f && node.size.y >= r.y * .9f &&
+        if (node.kind in setOf("block", "mesh") && node.wall == null && node.on == null &&
+            node.at.y <= .01f && kotlin.math.abs(node.at.x) < .2f &&
+            kotlin.math.abs(node.at.z - centerZ) < .2f &&
+            node.size.x >= r.x * .90f && node.size.z >= r.z * .90f && node.size.y >= r.y * .85f &&
             graph.nodes.any { it.pose != null }) {
-            return node.copy(size = V3(r.x - .2f, .015f, r.z - .2f), yaw = 0f, role = BuildRole.SHELL)
+            return node.copy(kind = "block", size = V3(r.x - .2f, .015f, r.z - .2f), yaw = 0f, role = BuildRole.SHELL)
         }
         val wall = node.wall ?: if (node.kind == "window" || node.kind == "door") "back" else return node
         val opening = node.kind in setOf("window", "door")

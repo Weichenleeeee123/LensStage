@@ -219,4 +219,20 @@ class DirectorBlockingTest {
         val cleared = solveBlocking(listOf(actor, bench), emptyList(), initial, V3(0f, 1.5f, -1f))
         assertNotEquals(initial, cleared.camera)
     }
+
+    @Test fun actorUnderHollowCoverDoesNotBlockCameraVisibilityOrFramingOfCover() {
+        val pergola = mesh(1, """
+            mirror("x") { mirror("z") { translate(1.2, 1.4, 1.2) { box(0.2, 2.8, 0.2) } } }
+            translate(0, 2.75, 0) { box(2.8, 0.16, 2.8) }
+        """.trimIndent(), V3(0f, 0f, -1f))
+        val actor = stock(2, Asset.STANDOFF, V3(0f, 0f, -1f))
+        val cam = CameraSetup(Camera.aimed(V3(0f, 1.7f, 6.0f), V3(0f, 1.4f, -1f)), 24)
+        val intents = listOf(
+            BlockingIntent("under", 2, 1),
+            BlockingIntent("visible", -1, 1),
+            BlockingIntent("frame", 2, 1),
+        )
+        val solved = solveBlocking(listOf(pergola, actor), intents, cam, V3(0f, 1.4f, -1f))
+        assertTrue(solved.warnings.toString(), solved.warnings.isEmpty())
+    }
 }

@@ -333,8 +333,10 @@ internal fun placeDressingSafely(
         val b = propBounds(p)
         val w = b.max.x - b.min.x
         val d = b.max.z - b.min.z
+        val h = b.max.y - b.min.y
         return p.lamp == null && p.actorAsset == null &&
-            b.min.y <= .01f && b.max.y in .005f.. .22f && minOf(w, d) >= maxOf(1f, b.max.y * 8f)
+            b.min.y <= .04f && h in .005f.. .55f && b.max.y in -.02f.. .55f &&
+            minOf(w, d) >= maxOf(if (h <= .22f) 1f else 4f, h * 8f)
     }
 
     val floorLayers = baseProps.filter(::isFloorLayer).map { it to propBounds(it) }.sortedByDescending { it.second.max.y }
@@ -345,8 +347,16 @@ internal fun placeDressingSafely(
         p.lamp == null && !isFloorLayer(p) && !isRoomShellWall(p) && p.direction?.key !in openingKeys
     }.map { it.id to propCollisionBounds(it) }.toMutableList()
 
-    fun floorYAt(x: Float, z: Float): Float =
-        floorLayers.firstOrNull { (_, b) -> x in b.min.x..b.max.x && z in b.min.z..b.max.z }?.second?.max?.y ?: 0f
+    fun floorLayerAt(x: Float, z: Float) =
+        floorLayers.firstOrNull { (_, b) -> x in b.min.x..b.max.x && z in b.min.z..b.max.z }
+
+    fun floorYAt(x: Float, z: Float): Float = floorLayerAt(x, z)?.second?.max?.y ?: 0f
+
+    fun supportSlabFor(n: DressingNode): Bounds3? {
+        if (room != null || n.on != null) return null
+        return floorLayerAt(n.at.x, n.at.z)?.second
+            ?: floorLayers.firstOrNull { (_, fb) -> n.at.y in .04f..(fb.max.y + .20f) }?.second
+    }
 
     fun sideVector(anchorYaw: Float, side: String?, anchorCenter: V3, targetAt: V3): Pair<Float, Float> {
         val rad = Math.toRadians(anchorYaw.toDouble()).toFloat()
@@ -459,6 +469,15 @@ internal fun placeDressingSafely(
                 }.distinctBy { it.position }
             }
             else -> {
+                val slab = supportSlabFor(n)
+                fun clampToSlab(cx: Float, cy: Float, cz: Float): V3 {
+                    if (slab == null) return V3(cx, cy, cz)
+                    val hw = scaledSpan.x * .5f + .08f
+                    val hd = scaledSpan.z * .5f + .08f
+                    val x = if (slab.max.x - slab.min.x >= hw * 2f) cx.coerceIn(slab.min.x + hw, slab.max.x - hw) else slab.center.x
+                    val z = if (slab.max.z - slab.min.z >= hd * 2f) cz.coerceIn(slab.min.z + hd, slab.max.z - hd) else slab.center.z
+                    return V3(x, slab.max.y, z)
+                }
                 val initialCenter = if (anchor != null) {
                     val tb = propBounds(anchor)
                     val (dirX, dirZ) = sideVector(anchor.rotation.y, n.side, tb.center, n.at)
@@ -467,9 +486,9 @@ internal fun placeDressingSafely(
                     val gap = n.gap ?: .15f
                     val cx = tb.center.x + dirX * (anchorHalf + selfHalf + gap)
                     val cz = tb.center.z + dirZ * (anchorHalf + selfHalf + gap)
-                    V3(cx, floorYAt(cx, cz), cz)
+                    clampToSlab(cx, floorYAt(cx, cz), cz)
                 } else {
-                    V3(n.at.x, baseY, n.at.z)
+                    clampToSlab(n.at.x, baseY, n.at.z)
                 }
                 val dirs = listOf(
                     1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f,
@@ -481,9 +500,9 @@ internal fun placeDressingSafely(
                         val cx = initialCenter.x + ux * dist
                         val cz = initialCenter.z + uz * dist
                         val cy = if (n.at.y > .15f) baseY else floorYAt(cx, cz)
-                        add(propAtCenter(V3(cx, cy, cz)))
+                        add(propAtCenter(clampToSlab(cx, cy, cz)))
                     }
-                }
+                }.distinctBy { it.position }
             }
         }
 

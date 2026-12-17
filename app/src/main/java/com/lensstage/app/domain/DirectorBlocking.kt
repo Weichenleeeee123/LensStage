@@ -417,9 +417,23 @@ private class Composition(private val scene: BlockingScene, private val target: 
         if (includeSceneChecks) {
             if (scene.objects.values.any { it.nearCamera(eye) }) errors += proximity
             val mainId = subject?.prop?.id ?: -1
-            if (mainId !in hidden && (!contains(target) || !scene.clear(eye, target, -1, mainId))) errors += blocked
+            val mainOccupants = scene.intents.filter { it.kind == "under" && it.target == mainId }.mapTo(mutableSetOf()) { it.subject }
+            val mainBlocked = scene.objects.any { (otherId, obj) ->
+                otherId != mainId && otherId !in mainOccupants && obj.blocks(eye, target)
+            }
+            if (mainId !in hidden && (!contains(target) || mainBlocked)) errors += blocked
         }
-        fun seen(id: Int) = contains(scene[id].focus) && scene.clear(eye, scene[id].focus, -1, id)
+        fun seen(id: Int): Boolean {
+            val item = scene[id]
+            val occupants = scene.intents.filter { it.kind == "under" && it.target == id }.mapTo(mutableSetOf()) { it.subject }
+            val probe = if (occupants.isNotEmpty()) {
+                item.focus.copy(y = item.bounds.max.y - .08f)
+            } else item.focus
+            if (!contains(probe)) return false
+            return scene.objects.none { (otherId, obj) ->
+                otherId != id && otherId !in occupants && obj.blocks(eye, probe)
+            }
+        }
         for ((id, points) in framingPoints) {
             val item = scene[id]
             if (!points.all(::contains) || id !in hidden && !seen(id))
