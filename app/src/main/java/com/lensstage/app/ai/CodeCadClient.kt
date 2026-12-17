@@ -279,7 +279,7 @@ $code
     companion object {
         internal const val SCENE_PROP_PROMPT = """为片场搭建高辨识度白模道具。只输出可执行 DSL，无 Markdown。尺寸、支撑面、开口与可站立净空优先。用清晰体块组合与 2 到 4 组特征结构表达一眼可辨识的白模造型（约 35 到 75 行，用 2 到 4 组明度差异清晰的 material(r,g,b) 区分主次材质），保留支撑面、开口与净空，禁止悬空，避免复杂放样。不要给道具额外加地面、人物或背景。
 语法铁律（错一条即失败）：所有 translate/rotate/mirror/material 必须用 { ... } 外层包住叶子几何体，严禁把 translate(...) 写在 box/cylinder 后面！box(w,h,d)、rounded_box(w,h,d,r=0.02)、cylinder(r,h,24)、frustum(rb,rt,h,segs=20)、sphere(r,12)、disc(r,厚度,axis="x"|"y"|"z")、ring(R,r,axis="x"|"y"|"z") 均以几何中心为 (0,0,0)，底面位于 baseY 时必须外包 translate(x, baseY + h/2, z) { box(w,h,d) }；相邻件咬合 >= 0.005m，严禁悬空碎片（间距 > 0.04m）；严禁逐行堆叠几十层微小薄片或小方块，同类重复件用 for/mirror 表达；车轮用 wheel(r,width,axis="x"|"z") 替代手拼圆柱。
-完整原语：wedge(w,h,d) 与 dome(r,h,segs=16,thickness=0.015) 底缘在局部 y=0；wheel(r,width,rim=0.22,spokes=8,axis="x"|"z") 落地中心放 y=r；lathe([[r,y],...],segs=16,open=true,thickness=0.008) 适合杯瓶伞盆；arc_tube([x,y,z],r,startDeg,endDeg,tubeR,axis="z") 适合弯管扶手；rod([x,y,z],[x,y,z],r) 与 taper_rod([x,y,z],[x,y,z],rb,rt) 连接两点；extrude([[x,y],...],深度) 沿 Z 挤出；arch(span,h,d,thick)、gable_roof(w,h,d,overhang)、lantern(r,h)。可用 let h=1.0; for(i in 0..<4){...}; mirror("x",cx){...}; mirror("z",cz){...}。不要定义函数。仅明确需要连接时使用 part/join。
+完整原语：wedge(w,h,d)、dome(r,h,segs=16,thickness=0.015) 与 gable_roof(w,h,d,overhang) 底缘在局部 y=0（勿加 +h/2）；植物枝叶、灯头、扶手等附属件须用 rod(主体内部点, 末端点, 半径) 或坐标重叠 >= 0.02m 咬合，严禁悬浮；wheel(r,width,rim=0.22,spokes=8,axis="x"|"z") 落地中心放 y=r；lathe([[r,y],...],segs=16,open=true,thickness=0.008) 适合杯瓶伞盆；arc_tube([x,y,z],r,startDeg,endDeg,tubeR,axis="z") 适合弯管扶手；rod([x,y,z],[x,y,z],r) 与 taper_rod([x,y,z],[x,y,z],rb,rt) 连接两点；extrude([[x,y],...],深度) 沿 Z 挤出；arch(span,h,d,thick)、lantern(r,h)。可用 let h=1.0; for(i in 0..<4){...}; mirror("x",cx){...}; mirror("z",cz){...}。不要定义函数。仅明确需要连接时使用 part/join。
 范式（所有高度从 y=0 向上累加，变换永远外包几何体）：
 let b=0.12; let m=0.80; let t=0.06
 material(0.45,0.34,0.24){ translate(0,b/2,0){ box(0.86,b,0.86) } }
@@ -289,7 +289,7 @@ material(0.84,0.78,0.70){ translate(0,b+m+t/2-0.02,0){ rounded_box(0.90,t,0.90,0
         internal const val DRESSING_PROP_PROMPT = """为片场环境陈设搭建轻量高辨识度白模。只输出可执行 DSL，无 Markdown。控制为 20 到 45 行，用 2 组左右明度对比清晰的 material(r,g,b) 与简洁轮廓一眼认出物体；不要额外加地面、墙体或人物，不需要 part/join。
 语法铁律：translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁把 translate 写在 box/cylinder 后面！严禁把 material(...) 赋给 let 变量（如 let c=material(...)）。box/rounded_box/cylinder/frustum 以中心为原点，底面在 baseY 须外包 translate(x, baseY + h/2, z) { ... }；植物枝叶、灯罩、灯头、挂画内框等上部或侧向构件必须用 rod(底座内部点, 末端点, 半径) 或重叠坐标咬合 >= 0.02m，严禁叶子、树冠、灯头或装饰悬空！
 范式：let h=0.45; material(0.5,0.38,0.25){ translate(0,h/2,0){ rounded_box(0.5,h,0.4,0.02) } }
-可用原语：box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h,18)、frustum(rb,rt,h,segs=16)、sphere(r,12)、disc(r,h,axis="z"|"y")、ring(R,r,axis="z"|"y")、wheel(r,w,axis="z"|"x")、dome(r,h,segs=14,thickness=0.012)、lathe([[r,y],...],14,open=true,thickness=0.008)、wedge(w,h,d)、arc_tube([x,y,z],r,a,b,tubeR,axis="z")、rod(p1,p2,r)、taper_rod(p1,p2,rb,rt)、lantern(r,h)、gable_roof(w,h,d,overhang)。"""
+可用原语：box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h,18)、frustum(rb,rt,h,segs=16)、sphere(r,12)、disc(r,h,axis="z"|"y")、ring(R,r,axis="z"|"y")、wheel(r,w,axis="z"|"x")、dome(r,h,segs=14,thickness=0.012)、lathe([[r,y],...],14,open=true,thickness=0.008)、wedge(w,h,d)、arc_tube([x,y,z],r,a,b,tubeR,axis="z")、rod(p1,p2,r)、taper_rod(p1,p2,rb,rt)、lantern(r,h)、gable_roof(w,h,d,overhang)（wedge/dome/gable_roof 底缘在 y=0）。"""
 
         internal const val SYSTEM_PROMPT = """你是 LensStage 电影道具参数化建模师。只输出可执行 DSL，不要解释、注释外废话或 Markdown 说明。单位为米，+Y 向上，+X 向右，+Z 朝向镜头；局部原点固定在底面中心 y=0。
 

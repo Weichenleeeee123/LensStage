@@ -368,5 +368,46 @@ class DirectorPipelineTest {
         )
         assertTrue(resilient.props.any { it.direction?.key == "desk" })
         assertTrue(resilient.warnings.isEmpty())
+
+        val partialPlan = """{
+            "beat":"咖啡馆一角",
+            "style":"SUN",
+            "room":[8,3.5,7],
+            "focus":"lead",
+            "set_dressing":"桌上加台灯，右墙加边柜书架",
+            "nodes":[
+                {"id":"lead","name":"接待员","kind":"actor","pose":"STANDOFF","at":[-1.2,0,-1.0]},
+                {"id":"desk","name":"前桌","kind":"table","at":[-1.2,0,0.0],"size":[1.6,0.8,0.8]},
+                {"id":"door","name":"后门","kind":"door","wall":"back","open_deg":30,"at":[-1.2,0,-4.0],"size":[1.3,2.2,0.2]},
+                {"id":"broken_plant","name":"角盆栽","kind":"mesh","at":[2.5,0,1.5],"size":[0.5,1.2,0.5],"brief":"带浮空枝叶盆栽"}
+            ],
+            "relations":[{"kind":"visible","subject":"lead","target":"door"}],
+            "camera_preset":{"position":[2.2,1.8,5.0],"target":[-0.4,1.1,-1.0],"focal":35}
+        }"""
+        val partialTransport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                val sys = body.getJSONArray("messages").getJSONObject(0).getString("content")
+                val user = body.getJSONArray("messages").getJSONObject(1).getString("content")
+                val reply = when {
+                    sys.contains("空间导演") -> partialPlan
+                    sys.contains("片场置景师") -> pass2Plan
+                    user.contains("黄铜台灯") -> "material(0.8,0.6,0.3)\ntranslate(0,0.2,0){cylinder(0.12,0.4)}"
+                    user.contains("木屏风") -> "material(0.4,0.3,0.2)\ntranslate(0,1.0,0){box(3.2,2.0,0.25)}"
+                    user.contains("浮空枝叶") -> "invalid_syntax("
+                    else -> error("Unexpected request: $sys / $user")
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", reply))
+                ))
+            }
+        }
+        val partial = SceneBlueprintClient(partialTransport).buildProgressive(
+            AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
+            "咖啡馆一角", null, Style.SUN, false, {}, {},
+        )
+        val partialKeys = partial.props.mapNotNull { it.direction?.key }
+        assertNotNull(partial.draft)
+        assertTrue("Pass 2 lamp must survive 1-prop partial draft", "lamp" in partialKeys)
+        assertTrue("Pass 2 shelf must survive 1-prop partial draft", "side_shelf" in partialKeys)
     }
 }

@@ -25,7 +25,7 @@ internal const val DIRECTOR_PROMPT = """你是空间导演兼美术指导，听�
 先写 requirements 数组。逐项提取用户明确要出现的角色、独立物品、地点标志和背景结构，每项 {"text":"原文短语","ids":["节点ID"],"count":1}。数量按独立实例算；动作/视线/取景短语（如“互相看着”“从旁边拍”）与 room 自带围墙不要单独写成 requirements 项，也不要引用未出现在 nodes 中的 room_shell 虚拟 ID；绝不为镜头/取景/构图要求捏造“取景框/画框/透明板”实体节点；若某条关联多个角色，count 须等于其引用的演员人数。不要把禁止项、比喻或尚未出现的人列入。单体的内部零件不另建节点。重试时保留所有需求原文及数量。
 整场先排戏再放道具。先确定人物和表演区、入口、视线目标、摄影方向，留出人的活动范围和前景负空间。按剧本明确的关系填写 relations，走动时用 path 留出约 0.8 米宽的路线。要看向某物时同时给 facing 和 visible。指定遮挡须给 hidden 或 occlude，不能让自动调整破坏它。重要人物和关键道具用 frame 关联，避免所有东西都挤进镜头。摄影机须看见主体，避开墙背和前景障碍。
 禁止拿光板方盒糊弄特征物件：柜台/吧台、床榻、展台、栏杆、工具挂墙、凉棚顶架、车辆、招牌、沙发家具等有辨识外形的物体必须用 mesh 建模，绝不用 block 或空白 panel 凑数；block 仅用于石阶、平台、地台、路基等实心块体。一个物件的相连部件在同一个 mesh 内交代。每个 brief 用一两句话写清比例、2 到 4 个辨识轮廓特征及必须留空的地方，忽略微小装饰。仅在单品明确要求装配或连接影响表演时使用 joints 数组声明必须直接接触的组名对，如 [["轴","转子"],["转子","叶片"]]。
-有人在遮盖物下方时，演员节点必须写 under，遮盖物需要留出可站立空间。near/side 按参考物局部方向填写。明确“某物在某人背后”时必须写 {"kind":"behind","subject":"物件ID","target":"演员ID"}，按人物面向判断前后，不能按摄影机或房间的前后来代替。检查人物转身后，背后的物件仍在视线反方向。
+有人在遮盖物下方时，演员节点必须写 under，遮盖物需要留出可站立空间。有演员在下方（under）的凉棚、屋檐或雨棚，须把立柱与棚顶合建在同一个 mesh 内（总高 >= 2.3m、底部留空可站人），严禁把棚顶和立柱拆成独立节点。near/side 按参考物局部方向填写。明确“某物在某人背后”时必须写 {"kind":"behind","subject":"物件ID","target":"演员ID"}，按人物面向判断前后，不能按摄影机或房间的前后来代替。检查人物转身后，背后的物件仍在视线反方向。
 字段 beat 是一句给导演看的调度简报，risks 是最多三条待验证的疑问或冲突，style 为 RAIN/NEON/SUN 之一，仅决定氛围。默认空台（open），不要输出旧版 stage_shell、hero 或 props。
 字段 set_dressing 用简短一句中文概括适合本场室内或户外的 5 到 8 组氛围陈设（区分前景侧缘、中景桌面/地面、背景墙面或远景层次，不含人物与房间外壳），由美术组后续安全摆入空区；仅当用户做单品、几何练习或明确要求极简空台时留空串 ""。
 room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙，前侧敞开供摄影。室外或单品用 null。严禁再造套房。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
@@ -198,12 +198,23 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         val from = if (a == "camera" && kind in setOf("visible","hidden","path","frame")) -1 else ref(a)
         val to = ref(item.getString("target"))
         val via = item.key("via")?.let(::ref)
-        if (kind !in setOf("facing","visible","hidden","peek","path","frame","occlude","behind") ||
+        if (kind !in setOf("facing","visible","hidden","peek","path","frame","occlude","behind","under") ||
             (kind == "behind" && nodes[to].pose == null) ||
+            (kind == "under" && (from < 0 || nodes[from].pose == null || nodes[to].pose != null)) ||
             (kind == "peek" && via == null) || (from == to && kind != "frame") ||
             via == from || via == to) invalid("无效调度关系 $kind")
+        if (kind == "under" && nodes[from].under == null) {
+            nodes[from] = nodes[from].copy(under = nodes[to].key)
+        }
         if (from == -1 && kind in setOf("path","frame")) BlockingIntent("visible",-1,to)
         else BlockingIntent(kind,from,to,via)
+    }
+    for (node in nodes) {
+        val coverKey = node.under ?: continue
+        val cover = nodes[keys.getValue(coverKey)]
+        if (cover.kind == "mesh" && cover.size.y < 1.8f) {
+            invalid("${cover.name} 作为人物上方遮盖物须包含立柱且总高 >= 2.2m，请合并立柱与棚顶为同一个 mesh")
+        }
     }
     val style = Style.entries.find { it.name.equals(plan.key("style"),true) } ?: fallbackStyle
     // If two interchangeable facing marks were assigned in reverse, swap the marks
@@ -260,7 +271,7 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         node.under?.let { BlockingIntent("under", id, keys.getValue(it)) }
     }
     if (relations.size + overhead.size > 32) invalid("空间关系超过32条")
-    return DirectorGraph(plan.key("beat")?.take(80) ?: nodes[focus].name,style,room,nodes,focus,relations + overhead,
+    return DirectorGraph(plan.key("beat")?.take(80) ?: nodes[focus].name,style,room,nodes,focus,(relations + overhead).distinct(),
         CameraSetup(Camera.aimed(eye,target).bounded(),focal),lights,
         List(minOf(3,risks?.length() ?: 0)) { risks!!.opt(it) }
             .filterIsInstance<String>().map { it.trim().take(90) }.filter { it.isNotBlank() }.distinct(),

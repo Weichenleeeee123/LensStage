@@ -393,7 +393,7 @@ ${requirements.prompt()}"""
                     preview(snapshot("${i+1}/${pending.size} · ${n.name} 已搭好", instances.toSet()))
                 }
             }
-            if (failures.isNotEmpty()) dressingDeferred?.cancel()
+            if (failures.size > 1) dressingDeferred?.cancel()
             else if (dressingDeferred != null) dressingNodes = dressingDeferred.await()
         }
         if (failures.isNotEmpty() && completed.size == cached.size &&
@@ -424,8 +424,10 @@ ${requirements.prompt()}"""
             addAll(solved.warnings)
         }.distinct()
         val maxDressedTotal = 36 - lights.size
-        val dressedBase = if (draft == null && dressingNodes.isNotEmpty() && solved.props.size < maxDressedTotal &&
-            vertices >= 3000 && triangles >= 4500) {
+        val allowDressing = dressingNodes.isNotEmpty() && solved.props.size < maxDressedTotal &&
+            vertices >= 3000 && triangles >= 4500 &&
+            (draft == null || (failures.size == 1 && active.nodes.count { it.pose == null } >= 2))
+        val dressedBase = if (allowDressing) {
             val compiledDressing = compileDressingModels(models, config, active, dressingNodes, vertices, triangles)
             placeDressingSafely(solved.props, active, solved.camera, target, dressingNodes, compiledDressing,
                 vertices, triangles, maxDressedTotal)

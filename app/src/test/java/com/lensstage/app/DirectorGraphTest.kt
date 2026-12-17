@@ -134,5 +134,30 @@ class DirectorGraphTest {
                 setOf("stool"),
             )
         }
+
+        val underRelation = JSONObject("""
+            {
+              "nodes": [
+                {"id": "vendor", "kind": "actor", "pose": "STANDOFF", "at": [0, 0, 0]},
+                {"id": "canopy", "kind": "mesh", "at": [0, 0, 0], "size": [3.0, 2.5, 2.4]}
+              ],
+              "relations": [
+                {"kind": "under", "subject": "vendor", "target": "canopy"}
+              ]
+            }
+        """.trimIndent())
+        val underGraph = decodeDirectorGraph(underRelation, Style.SUN)
+        assertEquals("canopy", underGraph.nodes[0].under)
+        assertEquals(1, underGraph.relations.count { it.kind == "under" })
+
+        val splitRoof = JSONObject("""
+            {
+              "nodes": [
+                {"id": "person", "kind": "actor", "pose": "STANDOFF", "at": [0, 0, 0], "under": "canopy"},
+                {"id": "canopy", "kind": "mesh", "at": [0, 0, 0], "size": [4.2, 0.35, 3.6]}
+              ]
+            }
+        """.trimIndent())
+        assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(splitRoof, Style.SUN) }
     }
 }
