@@ -247,11 +247,22 @@ object CodeCadEngine {
             return advance()
         }
 
+        private fun appendStatement(list: MutableList<Stmt>) {
+            val stmt = parseStmt()
+            list.add(stmt)
+            if (stmt !is Stmt.VarDecl) return
+            while (match(TokType.COMMA)) {
+                val name = expect(TokType.IDENT, "逗号后需要变量名")
+                expect(TokType.ASSIGN, "变量声明需要 '='")
+                list.add(Stmt.VarDecl(name.text, parseExpr(), name.line))
+            }
+        }
+
         fun parseProgram(): List<Stmt> {
             val list = mutableListOf<Stmt>()
             while (peek().type != TokType.EOF) {
                 if (match(TokType.SEMI)) continue
-                list.add(parseStmt())
+                appendStatement(list)
             }
             return list
         }
@@ -262,7 +273,7 @@ object CodeCadEngine {
             while (peek().type != TokType.RBRACE) {
                 if (peek().type == TokType.EOF) throw CodeCadException("缺少闭合 '}'", peek().line)
                 if (match(TokType.SEMI)) continue
-                list.add(parseStmt())
+                appendStatement(list)
             }
             advance()
             return list
@@ -276,7 +287,6 @@ object CodeCadEngine {
                     val name = expect(TokType.IDENT, "需要变量名").text
                     expect(TokType.ASSIGN, "变量声明需要 '='")
                     val expr = parseExpr()
-                    match(TokType.SEMI)
                     Stmt.VarDecl(name, expr, t.line)
                 }
                 t.type == TokType.IDENT && t.text == "if" -> parseIf()

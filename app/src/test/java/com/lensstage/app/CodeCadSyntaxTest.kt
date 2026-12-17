@@ -7,6 +7,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CodeCadSyntaxTest {
+    @Test fun compactDeclarationsRespectScopeAndArrayCommas() {
+        val report = CodeCadEngine.compile("let a=1,b=a*2; translate(0,0,0){ let p=[a,b],c=p[1]+1; box(a,b,c) }")
+        val b = report.emissionBounds.single()
+        assertEquals(2f,b.max.y,.001f)
+        assertEquals(3f,b.max.z-b.min.z,.001f)
+        assertThrows(CodeCadException::class.java) { CodeCadEngine.compile("let a=1,; box(a,a,a)") }
+    }
+
     @Test fun generatedMirrorInfersOnlySharedTranslationAnchorsAndPersistsThem() {
         val code = """let p=1
             translate(0,0,p){ box(.1,.2,.1) }
