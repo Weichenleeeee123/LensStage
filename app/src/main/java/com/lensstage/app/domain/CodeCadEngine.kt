@@ -67,7 +67,7 @@ object CodeCadEngine {
         EOF
     }
 
-    private data class Token(val type: TokType, val text: String, val line: Int)
+    private data class Token(val type: TokType, val text: String, val line: Int, val offset: Int = -1)
 
     private fun tokenize(source: String): List<Token> {
         val tokens = mutableListOf<Token>()
@@ -139,7 +139,7 @@ object CodeCadEngine {
                     tokens.add(Token(TokType.IDENT, source.substring(start, i), line))
                 }
                 ch == '(' -> { tokens.add(Token(TokType.LPAREN, "(", line)); i++ }
-                ch == ')' -> { tokens.add(Token(TokType.RPAREN, ")", line)); i++ }
+                ch == ')' -> { tokens.add(Token(TokType.RPAREN, ")", line, i)); i++ }
                 ch == '{' -> { tokens.add(Token(TokType.LBRACE, "{", line)); i++ }
                 ch == '}' -> { tokens.add(Token(TokType.RBRACE, "}", line)); i++ }
                 ch == '[' -> { tokens.add(Token(TokType.LBRACK, "[", line)); i++ }
@@ -224,7 +224,8 @@ object CodeCadEngine {
             val name: String,
             val args: List<Pair<String?, Expr>>,
             val body: List<Stmt>?,
-            override val line: Int
+            override val line: Int,
+            val closeOffset: Int = -1
         ) : Stmt
     }
 
@@ -318,9 +319,10 @@ object CodeCadEngine {
                         val entity = Stmt.Command(name, args, null, t.line)
                         return Stmt.Command("material", listOf(null to brush), listOf(entity), t.line)
                     }
+                    val closeOffset = tokens[pos - 1].offset
                     val body = if (peek().type == TokType.LBRACE) parseBlock() else null
                     match(TokType.SEMI)
-                    Stmt.Command(name, args, body, t.line)
+                    Stmt.Command(name, args, body, t.line, closeOffset)
                 }
                 else -> throw CodeCadException("无法识别的语句 '${t.text}'", t.line)
             }
@@ -853,14 +855,15 @@ object CodeCadEngine {
                     pushTransform(Mat4.scale(sx, sy, sz), bodyOrThrow())
                 }
                 "mirror" -> {
-                    requireArgs(cmd.name, args, 1, 1, line)
+                    requireArgs(cmd.name, args, 1, 2, line)
+                    val pivot = if (args.size == 2) asDouble(args[1], line).toFloat() else 0f
                     val axis = (args[0] as? String ?: throw CodeCadException("mirror 参数应为 \"x\" 或 \"z\"", line)).lowercase()
                     val body = bodyOrThrow()
                     // Render original once, then mirrored copy along selected axis
                     pushTransform(Mat4.identity(), body)
                     val m = when (axis) {
-                        "x" -> Mat4.scale(-1f, 1f, 1f)
-                        "z" -> Mat4.scale(1f, 1f, -1f)
+                        "x" -> Mat4.translate(2f * pivot, 0f, 0f) * Mat4.scale(-1f, 1f, 1f)
+                        "z" -> Mat4.translate(0f, 0f, 2f * pivot) * Mat4.scale(1f, 1f, -1f)
                         else -> throw CodeCadException("mirror 仅支持 \"x\" 或 \"z\"", line)
                     }
                     pushTransform(m, body)
@@ -1268,10 +1271,74 @@ object CodeCadEngine {
     internal fun compileToModel(title: String, code: String, budget: MeshBudget): Pair<Model.CodeMesh, CompileReport> =
         modelReport(title, code, compile(code, budget))
 
+    // Only normalize newly generated source. A sibling translation establishes the local
+    // centre, and the mirrored placement must reuse that exact variable plus an offset.
+    private fun explicitPivots(code: String): String {
+        if ("mirror" !in code || code.length > 64_000) return code
+        val edits = sortedMapOf<Int,String>()
+        fun visit(block: List<Stmt>, inherited: Map<Int,String> = emptyMap()) {
+            val anchors = inherited.toMutableMap()
+            for (s in block) when (s) {
+                is Stmt.ForRange -> visit(s.body)
+                is Stmt.ForItems -> visit(s.body)
+                is Stmt.IfStmt -> { visit(s.thenBranch); visit(s.elseBranch) }
+                is Stmt.Assign -> anchors.values.removeAll { it == s.name }
+                is Stmt.VarDecl -> anchors.values.removeAll { it == s.name }
+                is Stmt.Command -> {
+                    val body = s.body ?: continue
+                    if (s.name == "translate") {
+                        for (axis in listOf(0,2)) {
+                            val coordinate = s.args.getOrNull(axis)?.second as? Expr.Var
+                            if (coordinate != null) anchors[axis] = coordinate.name
+                        }
+                    }
+                    if (s.name != "mirror") {
+                        visit(body)
+                        continue
+                    }
+                    visit(body, anchors)
+                    if (s.args.size != 1 || s.closeOffset < 0) continue
+                    val axis = when ((s.args.single().second as? Expr.Str)?.value) {
+                        "x" -> 0
+                        "z" -> 2
+                        else -> continue
+                    }
+                    val center = anchors[axis] ?: continue
+                    val placement = body.filterNot { it is Stmt.VarDecl }.singleOrNull() as? Stmt.Command ?: continue
+                    if (placement.name != "translate") continue
+                    val lets = body.filterIsInstance<Stmt.VarDecl>()
+                    if (lets.any { it.name == center }) continue
+                    val arg = placement.args.getOrNull(axis)?.second ?: continue
+                    var expr = lets.firstOrNull { it.name == (arg as? Expr.Var)?.name }?.expr ?: arg
+                    if (expr !is Expr.Binary) continue
+                    while (expr is Expr.Binary && (expr.op == "+" || expr.op == "-")) expr = expr.left
+                    if ((expr as? Expr.Var)?.name == center) edits[s.closeOffset] = center
+                }
+            }
+        }
+        try {
+            visit(Parser(tokenize(code), true).parseProgram())
+        } catch (_: StackOverflowError) {
+            throw CodeCadException("表达式或代码块嵌套过深")
+        }
+        if (edits.isEmpty()) return code
+        return buildString {
+            var start = 0
+            for ((at, name) in edits) {
+                append(code,start,at).append(", ").append(name)
+                start = at
+            }
+            append(code,start,code.length)
+        }
+    }
+
     /** Require unambiguous generation without changing the three-argument frusta in saved scripts. */
     internal fun compileGeneratedToModel(
         title: String, code: String, budget: MeshBudget = MeshBudget()
-    ): Pair<Model.CodeMesh, CompileReport> = modelReport(title, code, compile(code, budget, generated = true))
+    ): Pair<Model.CodeMesh, CompileReport> {
+        val normalized = explicitPivots(code)
+        return modelReport(title, normalized, compile(normalized, budget, generated = true))
+    }
 
     private fun modelReport(title: String, code: String, report: CompileReport): Pair<Model.CodeMesh, CompileReport> {
         val source = if (report.usedCylinderSegments && !code.startsWith(CYLINDER_HEADER)) {

@@ -7,6 +7,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CodeCadSyntaxTest {
+    @Test fun generatedMirrorInfersOnlySharedTranslationAnchorsAndPersistsThem() {
+        val code = """let p=1
+            translate(0,0,p){ box(.1,.2,.1) }
+            mirror("z"){ let end=p+.2+.1; translate(0,0,end){box(.1,.2,.1)} }
+        """.trimIndent()
+        val (model, report) = CodeCadEngine.compileGeneratedToModel("梁",code)
+        assertEquals(.7f, report.emissionBounds.last().center.z, .001f)
+        assertEquals(model.parts,CodeCadEngine.compile(model.code).parts)
+        assertEquals(-1.3f, CodeCadEngine.compile(code).emissionBounds.last().center.z,.001f)
+        val explicit = code.replace("mirror(\"z\")","mirror(\"z\",0)")
+        assertEquals(-1.3f, CodeCadEngine.compileGeneratedToModel("梁",explicit).second.emissionBounds.last().center.z,.001f)
+    }
+
+    @Test fun pivotLivesInParentFrameAndFollowsLoopVariables() {
+        val report = CodeCadEngine.compileGeneratedToModel("双列","""
+            translate(2,0,0) { for(i in 0..<2) {
+              let c = i + .5
+              translate(c,0,0) { box(.1,.1,.1) }
+              mirror("x") { translate(c-.2,0,0) { box(.1,.1,.1) } }
+            } }
+        """.trimIndent()).second
+        assertEquals(2.7f,report.emissionBounds[2].center.x,.001f)
+        assertEquals(3.7f,report.emissionBounds[5].center.x,.001f)
+    }
+
     @Test fun foldedSheetsKeepTheirHingeAndBothSurfaces() {
         val report = CodeCadEngine.compileGeneratedToModel("折面","""
             let a=[0,0,0]
