@@ -252,14 +252,41 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
         val halfX = (room?.x ?: studioDeck.size.x) * .5f - .09f
         val halfZ = (room?.z ?: studioDeck.size.z) * .5f - .09f
         val solids = nodes.indices.filter { nodes[it].pose == null && nodes[it].kind !in setOf("door", "window") }
-        val parent = nodes.map { it.on?.let(byKey::getValue) }
+        val parent = nodes.map { it.on?.let(byKey::getValue) }.toMutableList()
+        val children = dependents.mapValues { it.value.toMutableList() }.toMutableMap()
+        fun group(id: Int): List<Int> = listOf(id) + children[id].orEmpty().flatMap(::group)
+
+        // A broad ground layer can support a prop without an explicit "on" edge.
+        // Require a surface under its centre, not just an overlap with a hollow outline.
+        val layers = solids.filter { id ->
+            val b = bounds[id]
+            parent[id] == null && b.min.y <= .001f && b.max.y in .005f.. .22f &&
+                minOf(b.max.x - b.min.x, b.max.z - b.min.z) >= maxOf(1f, b.max.y * 8)
+        }.associateWith { SightProp(props[it]) }
+        for (id in solids) {
+            val b = bounds[id]
+            if (id in layers || parent[id] != null || nodes[id].wall != null || nodes[id].under != null) continue
+            val floor = layers.keys.filter { k ->
+                val top = bounds[k]
+                top.max.y > b.min.y + .001f && areaOf(top) > areaOf(b) &&
+                    layers.getValue(k).blocks(b.center.copy(y = -.01f), b.center.copy(y = top.max.y + .01f))
+            }.maxByOrNull { bounds[it].max.y } ?: continue
+            val lift = V3(y = bounds[floor].max.y - b.min.y)
+            val members = group(id)
+            if (members.any { bounds[it].max.y + lift.y > (room?.y ?: 8f) }) continue
+            for (m in members) {
+                props[m] = props[m].copy(position = props[m].position + lift)
+                bounds[m] = bounds[m].translated(lift)
+            }
+            parent[id] = floor
+            children.getOrPut(floor) { mutableListOf() }.add(id)
+        }
         fun unrelated(a: Int, b: Int) = parent[a] != b && parent[b] != a &&
             nodes[a].under != nodes[b].key && nodes[b].under != nodes[a].key
 
-        fun group(id: Int): List<Int> = listOf(id) + dependents[id].orEmpty().flatMap(::group)
         val groups = solids.associateWith(::group)
         fun priority(i: Int) = (if (props[i].buildRole == BuildRole.HERO) 4 else 0) +
-            (if (nodes[i].wall != null) 3 else 0) + (if (i in dependents) 2 else 0)
+            (if (nodes[i].wall != null) 3 else 0) + (if (i in children) 2 else 0)
 
         fun canMove(id: Int, shift: V3): Boolean {
             val members = groups.getValue(id)
@@ -279,6 +306,7 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
         }
 
         fun separate(id: Int, obstacle: Int): Boolean {
+            if (id in layers) return false
             val b = bounds[id]
             val a = bounds[obstacle]
             // Edge-to-edge offsets also clear a small object entirely enclosed by a large one.
@@ -301,12 +329,11 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
             return false
         }
 
-        fun area(b: Bounds3) = (b.max.x - b.min.x) * (b.max.z - b.min.z)
         fun clashes(i: Int, j: Int) = unrelated(i, j) && bounds[i].overlaps(bounds[j], -.005f)
         for (i in solids) for (j in solids) {
             if (j <= i || !clashes(i, j)) continue
             val moveFirst = priority(i) < priority(j) ||
-                (priority(i) == priority(j) && area(bounds[i]) < area(bounds[j]))
+                (priority(i) == priority(j) && areaOf(bounds[i]) < areaOf(bounds[j]))
             val target = if (moveFirst) i else j
             val other = if (moveFirst) j else i
             if (!separate(target, other)) separate(other, target)
@@ -315,6 +342,8 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
             if (j > i && clashes(i, j)) notices += "${nodes[i].name}与${nodes[j].name}可能重叠，请检查摆位"
         }
     }
+
+    private fun areaOf(b: Bounds3) = (b.max.x - b.min.x) * (b.max.z - b.min.z)
 
     fun arrangeActors(items: List<Prop>): List<Prop> {
         val actors = items.filter { it.actorAsset != null }

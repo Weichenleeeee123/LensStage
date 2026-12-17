@@ -18,6 +18,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectorLayoutSolverTest {
+    @Test fun aThinPlatformLiftsTheWholeSupportedStackWithoutMovingItSideways() {
+        val plan = """{"nodes":[
+            {"id":"stand","kind":"block","size":[0.8,0.7,0.5],"at":[0.6,0,-1]},
+            {"id":"vase","kind":"column","size":[0.2,0.4,0.2],"on":"stand","at":[0.6,0,-1]},
+            {"id":"base","kind":"block","size":[5,0.1,4],"at":[0,0,-1]}
+        ]}"""
+        val items = DirectorLayout(decodeDirectorGraph(JSONObject(plan), Style.SUN)).snapshots()
+        val (stand, vase, base) = items.map(::propBounds)
+        assertEquals(.6f,stand.center.x,.001f)
+        assertEquals(-1f,stand.center.z,.001f)
+        assertEquals(base.max.y,stand.min.y,.001f)
+        assertEquals(stand.max.y,vase.min.y,.001f)
+        assertEquals(stand.center.x,vase.center.x,.001f)
+    }
+
     @Test fun negativeMarginMeasuresPenetration() {
         val box = com.lensstage.app.domain.Bounds3(V3(), V3(1f, 1f, 1f))
         assertTrue(box.overlaps(box.translated(V3(x = .98f)), -.01f))
