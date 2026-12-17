@@ -205,6 +205,7 @@ fun HomeStage(studio: Boolean) {
             if (animation != null && preview.finished) {
                 scene.advanceConstruction(frame, animation.duration)
             } else if (animation != null) {
+                if (frame.buildSoundEnabled) StudioAudio.play(context, SoundCue.BUILD_RISE, scene.root)
                 val start = withFrameNanos { it }
                 while (isActive) {
                     val elapsed = (withFrameNanos { it } - start) * 1e-9f

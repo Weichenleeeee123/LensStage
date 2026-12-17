@@ -353,9 +353,10 @@ class DirectorPipelineTest {
                 ))
             }
         }
+        val waveFrames = mutableListOf<DirectorPreview>()
         val result = SceneBlueprintClient(transport).buildProgressive(
             AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
-            "旅店大堂接待台", null, Style.SUN, false, {}, {},
+            "旅店大堂接待台", null, Style.SUN, false, {}, { waveFrames += it },
         )
         // 1 plan + 1 Pass2 plan + 1 single batched Pass2 DSL call = 3 calls total
         assertEquals(3, httpCalls)
@@ -365,6 +366,10 @@ class DirectorPipelineTest {
         assertFalse("sightline blocker must be dropped", "blocker" in keys)
         assertEquals(result.props.size, result.props.map { it.id }.toSet().size)
         assertTrue(result.warnings.isEmpty())
+        assertTrue("Pass 2 must emit at least one rising dressing wave before settled final frame",
+            waveFrames.any { it.label.startsWith("正在陈设") && it.growingIds.isNotEmpty() })
+        assertTrue("final preview frame must settle with empty growingIds",
+            waveFrames.last().growingIds.isEmpty())
 
         // Outdoor actor scene with requirements + omitted set_dressing still triggers Pass 2 via beat fallback
         val outdoorNoDressingPlan = """{

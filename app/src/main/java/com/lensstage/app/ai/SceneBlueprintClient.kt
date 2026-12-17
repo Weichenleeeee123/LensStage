@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -358,9 +359,10 @@ ${requirements.prompt()}"""
             if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
             coroutineScope {
                 val gate = Semaphore(3)
-                val jobs = pending.map { id ->
+                val updates = Channel<Pair<Int, Result<Model.CodeMesh>>>(Channel.UNLIMITED)
+                for (id in pending) {
                     async {
-                        gate.withPermit {
+                        val res = gate.withPermit {
                             try {
                                 Result.success(generateMesh(id, budget).model)
                             } catch (e: CustomMeshUnavailable) {
@@ -369,22 +371,25 @@ ${requirements.prompt()}"""
                                 Result.failure(e)
                             }
                         }
+                        updates.send(id to res)
                     }
                 }
-                for ((i,id) in pending.withIndex()) {
+                var builtCount = 0
+                repeat(pending.size) {
+                    val (id, result) = updates.receive()
                     val n = layout.nodes[id]
-                    val result = jobs[i].await()
                     val model = result.getOrNull()
                     if (model == null) {
                         failures[n.key] = (result.exceptionOrNull() as CustomMeshUnavailable).reason
-                        continue
+                        return@repeat
                     }
+                    builtCount++
                     val instances = layout.instances(id)
                     charge(model, instances.size)
                     completed[n.key] = model
                     layout.install(id, model)
                     items = layout.snapshots()
-                    preview(snapshot("${i+1}/${pending.size} · ${n.name} 已搭好", instances.toSet()))
+                    preview(snapshot("$builtCount/${pending.size} · ${n.name} 已搭好", instances.toSet()))
                 }
             }
         }
@@ -429,8 +434,25 @@ ${requirements.prompt()}"""
                 val compiledDressing = compileDressingBatch(
                     transport, config, active, dressingNodes, vertices, triangles,
                 )
-                placeDressingSafely(solved.props, active, solved.camera, target, dressingNodes, compiledDressing,
-                    vertices, triangles, maxDressedTotal)
+                val nextBase = placeDressingSafely(
+                    solved.props, active, solved.camera, target, dressingNodes, compiledDressing,
+                    vertices, triangles, maxDressedTotal,
+                )
+                val waves = dressingWaves(nextBase.drop(solved.props.size))
+                if (waves.isNotEmpty()) {
+                    val staged = solved.props.toMutableList()
+                    for ((waveIndex, wave) in waves.withIndex()) {
+                        staged.addAll(wave)
+                        val waveLights = lights.mapIndexed { i, light -> light.copy(id = staged.size + i) }
+                        val summary = wave.take(2).joinToString("、") { it.label }
+                        preview(DirectorPreview(
+                            staged + waveLights, graph.style, solved.camera,
+                            "正在陈设 (${waveIndex + 1}/${waves.size}) · $summary",
+                            wave.mapTo(mutableSetOf()) { it.id }, graph.risks,
+                        ))
+                    }
+                }
+                nextBase
             } else solved.props
         } else solved.props
         val props = dressedBase + lights.mapIndexed { i, light -> light.copy(id = dressedBase.size + i) }

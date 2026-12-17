@@ -95,4 +95,21 @@ class M8BuildAnimationTest {
             store.resetSet()
         }
     }
+
+    @Test fun previewWaveStaggersMultiplePropsSequentiallyBeforeSettling() {
+        val playback = BuildPlayback(1, setOf(10, 11, 12), fullSet = false, staggerOrder = listOf(10, 11, 12))
+        assertTrue(playback.duration > 1.2f)
+        val early = playback.copy(elapsed = .12f)
+        val firstEarly = buildGrowth(early, BuildRole.DRESSING, 0, propIndex = 0)
+        val thirdEarly = buildGrowth(early, BuildRole.DRESSING, 0, propIndex = 2)
+        assertTrue(firstEarly.visible && firstEarly.scaleY > .01f)
+        assertFalse(thirdEarly.visible)
+
+        val end = playback.copy(elapsed = playback.duration)
+        for (idx in 0..2) {
+            val done = buildGrowth(end, BuildRole.DRESSING, BUILD_LAST_TIER, propIndex = idx)
+            assertTrue(done.visible)
+            assertEquals(1f, done.scaleY, 1e-6f)
+        }
+    }
 }

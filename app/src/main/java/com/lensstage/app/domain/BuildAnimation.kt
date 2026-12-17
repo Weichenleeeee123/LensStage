@@ -7,9 +7,14 @@ data class BuildPlayback(
     val generation: Int,
     val ids: Set<Int>,
     val fullSet: Boolean,
-    val elapsed: Float = 0f
+    val elapsed: Float = 0f,
+    val staggerOrder: List<Int> = emptyList(),
 ) {
-    val duration: Float get() = if (fullSet) 1.7f else 1.2f
+    val duration: Float get() = when {
+        fullSet -> 1.7f
+        staggerOrder.size > 1 -> 1.15f + (staggerOrder.size - 1).coerceAtMost(5) * .14f
+        else -> 1.2f
+    }
 }
 
 internal data class BuildGrowth(val scaleY: Float, val scaleXZ: Float, val visible: Boolean) {
@@ -21,9 +26,13 @@ internal fun easeBuild(progress: Float): Float {
     return 1f - remaining * remaining * remaining
 }
 
-internal fun buildGrowth(playback: BuildPlayback, role: BuildRole, tier: Int): BuildGrowth {
+internal fun buildGrowth(playback: BuildPlayback, role: BuildRole, tier: Int, propIndex: Int = 0): BuildGrowth {
     val (start, end) = when {
-        !playback.fullSet -> 0f to playback.duration
+        !playback.fullSet && propIndex > 0 -> {
+            val s = propIndex.coerceAtMost(5) * .14f
+            s to (s + 1.05f).coerceAtMost(playback.duration)
+        }
+        !playback.fullSet -> 0f to (if (playback.staggerOrder.size > 1) minOf(1.15f, playback.duration) else playback.duration)
         role == BuildRole.SHELL -> 0f to .90f
         role == BuildRole.HERO -> .35f to 1.45f
         else -> 1f to 1.50f

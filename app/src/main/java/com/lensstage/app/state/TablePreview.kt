@@ -21,8 +21,10 @@ internal fun SetState.numberBlueprint(items: List<Prop>): List<Prop> {
 /** One complete, read-only replacement for the tabletop renderer. Never installed in the draft. */
 internal class TablePreview(val baseline: SetState, val plan: DirectorPreview) {
     private val items = baseline.numberBlueprint(plan.props)
-    private val growing = items.indices.filter { plan.props[it].id in plan.growingIds }
-        .mapTo(mutableSetOf()) { items[it].id }
+    private val growingOrder = items.indices
+        .filter { plan.props[it].id in plan.growingIds }
+        .map { items[it].id }
+    private val growing = growingOrder.toSet()
     private val settled = CompletableDeferred<Unit>()
     val scene = baseline.copy(
         props = items, style = plan.style, camera = plan.camera.camera, focal = plan.camera.focal,
@@ -30,7 +32,7 @@ internal class TablePreview(val baseline: SetState, val plan: DirectorPreview) {
         anchorShotId = null, recalledShotId = null, activeMotionPlayback = null,
         axisGuideVisible = false, mrPipVisible = false,
         construction = growing.takeIf { it.isNotEmpty() }?.let {
-            BuildPlayback(sequence.decrementAndGet(), it, fullSet = false)
+            BuildPlayback(sequence.decrementAndGet(), it, fullSet = false, staggerOrder = growingOrder)
         }
     )
 

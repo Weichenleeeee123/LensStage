@@ -1343,8 +1343,9 @@ internal class FilmSetRenderer(
                     syncLampGuide(prop, gain)
                 }
             } else {
+                val propIndex = playback?.staggerOrder?.indexOf(prop.id)?.coerceAtLeast(0) ?: 0
                 for (node in buildNodes[prop.id].orEmpty()) {
-                    val growth = playback?.let { buildGrowth(it, prop.buildRole, node.tier) } ?: BuildGrowth(1f, 1f, true)
+                    val growth = playback?.let { buildGrowth(it, prop.buildRole, node.tier, propIndex) } ?: BuildGrowth(1f, 1f, true)
                     if (growth == node.growth) continue
                     node.entity.pose.setPosition(Vector3(0f, growth.offsetY(node.pivotY), 0f))
                     node.entity.pose.setScaleVector(Vector3(growth.scaleXZ, growth.scaleY, growth.scaleXZ))
