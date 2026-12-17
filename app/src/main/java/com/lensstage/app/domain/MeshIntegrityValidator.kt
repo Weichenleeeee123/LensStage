@@ -111,7 +111,17 @@ internal object MeshIntegrityValidator {
         val details = if (strict) {
             "（" + detached.take(4).joinToString("; ") { part ->
                 val minGap = main.minOfOrNull { it.distance(part.bounds) } ?: part.bounds.min.y
-                "第${part.line}行 距主体=${fmt(minGap)}m"
+                val nearest = main.minByOrNull { it.distance(part.bounds) }
+                val deltaHint = when {
+                    nearest == null -> "→全体未接地，外包 grounded { ... } 或将底部 y 下移${fmt(part.bounds.min.y)}m 至 y=0"
+                    part.bounds.min.y > nearest.max.y + .001f ->
+                        "，高出最近主体顶y=${fmt(nearest.max.y)}→y下移约${fmt(part.bounds.min.y - nearest.max.y + .02f)}m"
+                    part.bounds.max.y < nearest.min.y - .001f ->
+                        "，低于最近主体底y=${fmt(nearest.min.y)}→y上移约${fmt(nearest.min.y - part.bounds.max.y + .02f)}m"
+                    else ->
+                        "→向(${fmt(nearest.center.x)},${fmt(nearest.center.y)},${fmt(nearest.center.z)})靠拢约${fmt(minGap + .02f)}m"
+                }
+                "第${part.line}行(底y=${fmt(part.bounds.min.y)})距主体=${fmt(minGap)}m$deltaHint"
             } + "，间距须 <= 0.04m）"
         } else ""
         val hint = if (strict) {

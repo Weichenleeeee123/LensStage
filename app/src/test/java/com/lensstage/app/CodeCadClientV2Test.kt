@@ -6,8 +6,11 @@ import com.lensstage.app.ai.ArkTransport
 import com.lensstage.app.ai.CodeCadClient
 import com.lensstage.app.ai.ScoredMeshReview
 import com.lensstage.app.ai.MeshRepair
+import com.lensstage.app.domain.Bounds3
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CodeCadException
+import com.lensstage.app.domain.MeshIntegrityValidator
+import com.lensstage.app.domain.V3
 import org.junit.Assert.assertThrows
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -185,6 +188,23 @@ class CodeCadClientV2Test {
         val req = captured.single()
         assertEquals(2560, req.getInt("max_tokens"))
         assertTrue(req.getJSONArray("messages").getJSONObject(0).getString("content").startsWith(CodeCadClient.DRESSING_PROP_PROMPT))
+    }
+
+    @Test
+    fun validatorReportsDirectionalFloatingDeltasAndScenePromptTeachesStructuralHelpers() {
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("stack("))
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("grounded"))
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("extrude("))
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("along("))
+
+        val base = MeshIntegrityValidator.Part(Bounds3(V3(-.5f, 0f, -.5f), V3(.5f, .74f, .5f)), floating = false, line = 2)
+        val upper = MeshIntegrityValidator.Part(Bounds3(V3(-.3f, .82f, -.3f), V3(.3f, 1.1f, .3f)), floating = false, line = 15)
+        val err = assertThrows(CodeCadException::class.java) {
+            MeshIntegrityValidator.validate(listOf(base, upper), strict = true)
+        }
+        val msg = err.message.orEmpty()
+        assertTrue(msg, "高出最近主体顶y=0.74" in msg)
+        assertTrue(msg, "y下移约0.100m" in msg)
     }
 
     @Test
