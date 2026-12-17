@@ -290,7 +290,8 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
             parent[id] = floor
             children.getOrPut(floor) { mutableListOf() }.add(id)
         }
-        fun unrelated(a: Int, b: Int) = parent[a] != b && parent[b] != a &&
+        fun unrelated(a: Int, b: Int) = nodes[a].role != BuildRole.SHELL && nodes[b].role != BuildRole.SHELL &&
+            parent[a] != b && parent[b] != a &&
             nodes[a].under != nodes[b].key && nodes[b].under != nodes[a].key
 
         val groups = solids.associateWith(::group)

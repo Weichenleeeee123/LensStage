@@ -31,13 +31,14 @@ private val SightProp.focus: V3 get() {
 
 private fun Prop.face(point: V3): Prop {
     val (head, turn) = heads[actorAsset] ?: return this
-    var yaw = rotation.y
-    // Iterate because the eye is off the pivot in a seated or leaning pose.
-    repeat(3) {
-        val d = point + (position + head.turn(yaw) * scale) * -1f
-        if (hypot(d.x, d.z) > .02f) yaw = SliderMath.normalizeYaw(Math.toDegrees(atan2(d.x, d.z).toDouble()).toFloat() - turn)
-    }
-    return copy(rotation = rotation.copy(y = yaw))
+    // In gaze coordinates the target and the off-centre eye have the same lateral
+    // offset. Solve directly: iteration oscillates for a leaning actor at close range.
+    val d = point + position * -1f
+    val distance = hypot(d.x,d.z)
+    if (distance < .02f) return this
+    val lateral = head.turn(-turn).x * scale
+    val angle = atan2(d.x,d.z) - asin((lateral / distance).coerceIn(-1f,1f))
+    return copy(rotation = rotation.copy(y = SliderMath.normalizeYaw(Math.toDegrees(angle.toDouble()).toFloat() - turn)))
 }
 
 private val kinds = setOf("facing", "visible", "hidden", "peek", "path", "frame", "occlude", "under")
@@ -65,15 +66,27 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
     fun clear(start: V3, end: V3, from: Int, to: Int) =
         objects.none { (id, obj) -> id != from && id != to && obj.blocks(start, end) }
 
-    private fun routeEnd(start: V3, target: SightProp): V3 {
-        val end = target.bounds.center.copy(y = target.bounds.min.y)
-        val d = end + start * -1f
-        val length = hypot(d.x, d.z)
-        if (length < .01f) return end
-        // Walk up to the destination. At an oblique doorway the outer shoulder
-        // must stop inside the room instead of continuing beyond the wall.
-        val retreat = minOf(.38f, length * .35f)
-        return end + V3(d.x,0f,d.z) * (-retreat / length)
+    private fun approach(start: V3, target: SightProp, scale: Float): List<Pair<V3,V3>> {
+        val bounds = target.bounds
+        val end = bounds.center.copy(y = target.bounds.min.y)
+        val width = bounds.max.x - bounds.min.x
+        val depth = bounds.max.z - bounds.min.z
+        // Approach a thin portal squarely for the final stride. Test both legs,
+        // including the threshold, so diagonal arrivals do not run through a jamb.
+        val normal = when {
+            target.prop.actorAsset != null -> null
+            width > depth * 3f -> V3(z = sign(start.z - end.z))
+            depth > width * 3f -> V3(x = sign(start.x - end.x))
+            else -> null
+        }
+        if (normal != null) {
+            val run = (start.x - end.x)*normal.x + (start.z - end.z)*normal.z
+            if (run > .65f * scale) {
+                val turn = end + normal * (.6f * scale)
+                return corridor(start,turn,scale) + corridor(turn,end,scale)
+            }
+        }
+        return corridor(start,end,scale)
     }
 
     private fun corridor(p: V3, q: V3, scale: Float): List<Pair<V3,V3>> = buildList {
@@ -86,17 +99,18 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
 
     private fun path(a: SightProp, b: SightProp): Boolean {
         val start = a.prop.position
-        val end = routeEnd(start, b)
-        fun walk(p: V3, q: V3) = corridor(p,q,a.prop.scale).all { (from,to) ->
+        val end = b.bounds.center.copy(y = b.bounds.min.y)
+        fun walk(lines: List<Pair<V3,V3>>) = lines.all { (from,to) ->
             clear(from,to,a.prop.id,b.prop.id)
         }
-        if (walk(start, end)) return true
+        if (walk(approach(start,b,a.prop.scale))) return true
         // A concealed actor can step out from cover before walking towards the reader.
         if (relations.none { it.kind == "peek" && it.subject == a.prop.id && it.target == b.prop.id }) return false
         val side = (end + start * -1f).side()
         return listOf(.5f, -.5f, .9f, -.9f).any {
             val corner = start + side * it
-            insideStageDeck(a.prop.copy(position = corner)) && walk(start, corner) && walk(corner, end)
+            insideStageDeck(a.prop.copy(position = corner)) &&
+                walk(corridor(start,corner,a.prop.scale)) && walk(approach(corner,b,a.prop.scale))
         }
     }
 
@@ -254,7 +268,7 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
             val a = this[link.subject]
             val b = this[link.target]
             val start = a.prop.position
-            return if (link.kind == "path") corridor(start,routeEnd(start,b),a.prop.scale)
+            return if (link.kind == "path") approach(start,b,a.prop.scale)
                 else listOf(a.focus to b.focus)
         }
         val all = routes.associateWith(::rays)

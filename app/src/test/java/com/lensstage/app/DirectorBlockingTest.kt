@@ -5,6 +5,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorBlockingTest {
+    @Test fun diagonalArrivalTurnsAtPortalButStillChecksTheThreshold() {
+        val person = stock(1,Asset.STANDOFF,V3(-4f,0f,2.5f))
+        val portal = mesh(2,"box(1,2,.12)")
+        val wall = mesh(3,"panel(10,3,.14,[[0,0,1,2.2]])")
+        val path = listOf(BlockingIntent("path",1,2))
+        fun blocked(props: List<Prop>) = inspectBlocking(props,path,camera,V3(y=1f)).any { "走位" in it }
+        assertFalse(blocked(listOf(person,portal,wall)))
+        assertTrue(blocked(listOf(person,portal,wall,mesh(4,"box(.9,.5,.1)",V3(z=.28f)))))
+    }
+
+    @Test fun closeLeaningPoseFacesTargetWithoutOscillation() {
+        val person = stock(1,Asset.STOOP,V3(x=1.15f),-85f)
+        val target = mesh(2,"box(.2,.4,.2)",V3(z=.45f))
+        val links = listOf(BlockingIntent("facing",1,2))
+        val shot = solveBlocking(listOf(person,target),links,camera,V3(y=.5f))
+        assertFalse(shot.warnings.toString(),shot.warnings.any { "朝向" in it })
+        assertTrue(shot.props[0].rotation.y in -85f..-35f)
+    }
+
     @Test fun clearWalkwayWithoutChangingIntentionalCoverOrNamedTargets() {
         val start = stock(1,Asset.STANDOFF,V3(z=2f))
         val exit = mesh(2,"box(1,2,.1)",V3(z=-2f))
