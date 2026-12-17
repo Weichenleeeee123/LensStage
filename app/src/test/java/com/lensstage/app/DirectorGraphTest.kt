@@ -2,6 +2,7 @@ package com.lensstage.app
 
 import com.lensstage.app.ai.*
 import com.lensstage.app.domain.*
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -121,5 +122,17 @@ class DirectorGraphTest {
         val hallProp = layout.snapshots().first()
         assertEquals(BuildRole.SHELL, hallProp.buildRole)
         assertTrue(propBounds(hallProp).max.y <= .02f)
+
+        checkCoverage(
+            JSONArray("""[{"text":"远一点拍，两个全身和棚顶都要在画面里","ids":["person_a","person_b","canopy"],"count":1}]"""),
+            setOf("person_a", "person_b", "canopy"),
+            setOf("person_a", "person_b"),
+        )
+        assertThrows(CustomMeshUnavailable::class.java) {
+            checkCoverage(
+                JSONArray("""[{"text":"小凳子","ids":["stool"],"count":3}]"""),
+                setOf("stool"),
+            )
+        }
     }
 }

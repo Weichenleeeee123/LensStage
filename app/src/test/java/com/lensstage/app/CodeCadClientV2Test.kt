@@ -6,6 +6,7 @@ import com.lensstage.app.ai.ArkTransport
 import com.lensstage.app.ai.CodeCadClient
 import com.lensstage.app.ai.ScoredMeshReview
 import com.lensstage.app.ai.MeshRepair
+import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CodeCadException
 import org.junit.Assert.assertThrows
 import kotlinx.coroutines.runBlocking
@@ -184,5 +185,58 @@ class CodeCadClientV2Test {
         val req = captured.single()
         assertEquals(2560, req.getInt("max_tokens"))
         assertTrue(req.getJSONArray("messages").getJSONObject(0).getString("content").startsWith(CodeCadClient.DRESSING_PROP_PROMPT))
+    }
+
+    @Test
+    fun compilerSupportsTernaryAndNamedSegsAndFloatingRepairIsNotShadowed() = runBlocking {
+        val code = """
+            material(0.4, 0.35, 0.3) {
+              translate(0, 0.36, 0) { box(0.9, 0.06, 0.9) }
+              for(i in 0..<2) {
+                for(j in 0..<2) {
+                  let sx = (i==0) ? -1 : 1
+                  let sz = (j==0) ? -1 : 1
+                  translate(sx * 0.35, 0.18, sz * 0.35) { cylinder(0.04, 0.36, segs=12) }
+                }
+              }
+              translate(0, 0.45, 0) { sphere(0.08, segs=12) }
+            }
+        """.trimIndent()
+        val (model, report) = CodeCadEngine.compileGeneratedToModel("圆腿茶几", code)
+        assertTrue(model.parts.isNotEmpty() && report.triangleCount > 0)
+
+        var calls = 0
+        var repairPrompt = ""
+        val floatingClient = CodeCadClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                calls++
+                return if (calls == 1) {
+                    JSONObject().put("choices", JSONArray().put(
+                        JSONObject().put("finish_reason", "stop").put(
+                            "message",
+                            JSONObject().put(
+                                "content",
+                                "translate(0,0.2,0){box(0.4,0.4,0.4)}\ntranslate(0,1.2,0){box(0.4,0.4,0.4)}",
+                            ),
+                        ),
+                    ))
+                } else {
+                    repairPrompt = body.getJSONArray("messages").getJSONObject(3).getString("content")
+                    JSONObject().put("choices", JSONArray().put(
+                        JSONObject().put("finish_reason", "stop").put(
+                            "message",
+                            JSONObject().put(
+                                "content",
+                                "translate(0,0.2,0){box(0.4,0.4,0.4)}\ntranslate(0,0.58,0){box(0.4,0.4,0.4)}",
+                            ),
+                        ),
+                    ))
+                }
+            }
+        })
+        floatingClient.generate(AiSettings(llmKey = "sk-test", vision = "deepseek-flash"), "叠箱", requireGenerated = true)
+        assertEquals(2, calls)
+        assertTrue(repairPrompt, "存在悬空碎片" in repairPrompt)
+        assertFalse(repairPrompt, "保留所有 part 和 join" in repairPrompt)
     }
 }

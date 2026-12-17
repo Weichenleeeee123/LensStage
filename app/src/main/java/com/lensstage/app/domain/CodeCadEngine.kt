@@ -63,7 +63,7 @@ object CodeCadEngine {
         COMMA, SEMI, ASSIGN, DOT,
         DOTDOT, DOTDOTLT,
         PLUS, MINUS, STAR, SLASH, PERCENT,
-        LT, LE, GT, GE, EQ, NE, AND, OR, BANG,
+        LT, LE, GT, GE, EQ, NE, AND, OR, BANG, QUESTION, COLON,
         EOF
     }
 
@@ -145,7 +145,9 @@ object CodeCadEngine {
                 ch == '[' -> { tokens.add(Token(TokType.LBRACK, "[", line)); i++ }
                 ch == ']' -> { tokens.add(Token(TokType.RBRACK, "]", line)); i++ }
                 ch == ',' -> { tokens.add(Token(TokType.COMMA, ",", line)); i++ }
+                ch == ':' -> { tokens.add(Token(TokType.COLON, ":", line)); i++ }
                 ch == ';' -> { tokens.add(Token(TokType.SEMI, ";", line)); i++ }
+                ch == '?' -> { tokens.add(Token(TokType.QUESTION, "?", line)); i++ }
                 ch == '+' -> { tokens.add(Token(TokType.PLUS, "+", line)); i++ }
                 ch == '-' -> { tokens.add(Token(TokType.MINUS, "-", line)); i++ }
                 ch == '*' -> { tokens.add(Token(TokType.STAR, "*", line)); i++ }
@@ -203,6 +205,7 @@ object CodeCadEngine {
         data class Prop(val target: Expr, val field: String, override val line: Int) : Expr
         data class Unary(val op: String, val inner: Expr, override val line: Int) : Expr
         data class Binary(val op: String, val left: Expr, val right: Expr, override val line: Int) : Expr
+        data class Ternary(val cond: Expr, val thenExpr: Expr, val elseExpr: Expr, override val line: Int) : Expr
         data class Call(val name: String, val args: List<Expr>, override val line: Int) : Expr
     }
 
@@ -374,7 +377,14 @@ object CodeCadEngine {
             return Stmt.ForRange(varName, start, end, inclusive, body, kw.line)
         }
 
-        private fun parseExpr(): Expr = parseOr()
+        private fun parseExpr(): Expr {
+            val cond = parseOr()
+            if (!match(TokType.QUESTION)) return cond
+            val line = tokens[pos - 1].line
+            val thenExpr = parseExpr()
+            expect(TokType.COLON, "三元表达式 '?' 缺少 ':'")
+            return Expr.Ternary(cond, thenExpr, parseExpr(), line)
+        }
 
         private fun parseOr(): Expr {
             var left = parseAnd()
@@ -595,9 +605,13 @@ object CodeCadEngine {
             val args = cmd.args.mapIndexed { index, (name, expr) ->
                 val value = evalExpr(expr, scope)
                 if (name != null || parameters.isNotEmpty()) {
-                    val key = name ?: parameters.getOrNull(index)
-                    if (key == null || key !in parameters || values.put(key, value) != null) {
-                        throw CodeCadException("'${cmd.name}' 参数无效或重复：${key ?: index + 1}", line)
+                    val trailingSegs = cmd.name in setOf("cylinder", "cone", "sphere", "torus") &&
+                        name == "segs" && index == cmd.args.lastIndex && index >= 1
+                    if (!trailingSegs) {
+                        val key = name ?: parameters.getOrNull(index)
+                        if (key == null || key !in parameters || values.put(key, value) != null) {
+                            throw CodeCadException("'${cmd.name}' 参数无效或重复：${key ?: index + 1}", line)
+                        }
                     }
                 }
                 value
@@ -941,8 +955,8 @@ object CodeCadEngine {
                         2 -> listOf(posDim(args[0], line), posDim(args[0], line), posDim(args[1], line), 24f)
                         3 -> {
                             val c = asDouble(args[2], line)
-                            if (cylinderSegments && c >= 6.0 && c == floor(c)) {
-                                usedCylinderSegments = true
+                            if ((cylinderSegments || cmd.args[2].first == "segs") && c >= 6.0 && c == floor(c)) {
+                                usedCylinderSegments = cylinderSegments
                                 val r = posDim(args[0], line)
                                 listOf(r, r, posDim(args[1], line), c.toFloat())
                             } else {
@@ -1104,6 +1118,11 @@ object CodeCadEngine {
                         else -> throw CodeCadException("未知二元运算符 '${expr.op}'", expr.line)
                     }
                 }
+            }
+            is Expr.Ternary -> if (asBool(evalExpr(expr.cond, scope), expr.line)) {
+                evalExpr(expr.thenExpr, scope)
+            } else {
+                evalExpr(expr.elseExpr, scope)
             }
             is Expr.Call -> evalFunc(expr.name, expr.args.map { evalExpr(it, scope) }, expr.line)
         }
