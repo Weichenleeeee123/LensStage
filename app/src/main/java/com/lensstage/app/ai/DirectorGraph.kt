@@ -24,7 +24,7 @@ internal const val DIRECTOR_PROMPT = """你是空间导演，听懂大白话，�
 先写 requirements 数组。逐项提取用户明确要出现的角色、独立物品、地点标志和背景结构，每项 {"text":"原文短语","ids":["节点ID"],"count":1}。数量按独立实例算。地点不能只写在 beat 里，须有可辨识的空间线索。不要把禁止项、比喻或尚未出现的人列入。单体的内部零件不另建节点。重试时保留所有需求原文及数量。
 整场先排戏再放道具。先确定人物和表演区、入口、视线目标、摄影方向，留出人的活动范围和前景负空间。按剧本明确的关系填写 relations，走动时用 path 留出约 0.8 米宽的路线。要看向某物时同时给 facing 和 visible。指定遮挡须给 hidden 或 occlude，不能让自动调整破坏它。重要人物和关键道具用 frame 关联，避免所有东西都挤进镜头。摄影机须看见主体，避开墙背和前景障碍。
 整场中的物件看清轮廓即可。次要布景优先用基础体，外形有叙事意义的物件用 mesh 表达两三个辨识特征。block 只会生成实心长方体，不能代表整个房间。部件已包含在主体中时，不要再生成独立的重复部件。每个 brief 用一两句话交代比例、标志性外形、必须留空的地方。忽略装饰和内部机构。仅在单品明确要求装配或连接影响表演时使用 joints 数组声明必须直接接触的组名对，如 [["轴","转子"],["转子","叶片"]]。
-有 under 关系时，遮盖物需要留出可站立空间，优先把挡路的实体与遮盖结构拆为独立节点。near/side 按参考物局部方向填写，使用者应能面向操作面，检查最终朝向是否与其他视线要求相容。
+有人在遮盖物下方时，演员节点必须写 under，遮盖物需要留出可站立空间。near/side 按参考物局部方向填写。明确“某物在某人背后”时必须写 {"kind":"behind","subject":"物件ID","target":"演员ID"}，按人物面向判断前后，不能按摄影机或房间的前后来代替。检查人物转身后，背后的物件仍在视线反方向。
 字段 beat 是一句给导演看的调度简报，risks 是最多三条待验证的疑问或冲突，style 为 RAIN/NEON/SUN 之一，仅决定氛围。默认空台（open），不要输出旧版 stage_shell、hero 或 props。
 room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙，前侧敞开供摄影。室外或单品用 null。严禁再造套房。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
 nodes 是 1..22 个独立对象数组。每个节点格式 {"id":"短英文ID","name":"简短中文名","kind":"mesh","at":[x,底部y,z],"size":[宽,高,深],"yaw":0,"brief":"局部几何要求"}。at 是底面中心，yaw 绕 Y 轴的角度，零度正面朝 +Z。focus 填一个需突出的物件ID。演员必须独立建节点，绝不能画进物件网格。kind 仅可选：
@@ -67,7 +67,7 @@ private fun JSONObject.jointPairs(): Set<Set<String>> {
     }.toSet()
 }
 
-internal fun checkCoverage(requirements: JSONArray, keys: Set<String>) {
+internal fun checkCoverage(requirements: JSONArray, keys: Set<String>, actors: Set<String> = emptySet()) {
     if (requirements.length() > 32) invalid("需求条目过多，请合并同类项")
     for (i in 0 until requirements.length()) {
         val item = requirements.optJSONObject(i) ?: invalid("需求须包含 text 和 ids")
@@ -75,7 +75,10 @@ internal fun checkCoverage(requirements: JSONArray, keys: Set<String>) {
         val ids = item.optJSONArray("ids") ?: invalid("「$text」没有对应节点")
         val count = item.optInt("count", ids.length())
         val refs = List(ids.length()) { ids.optString(it) }
-        if (count !in 1..22 || count != refs.size || refs.distinct().size != count || !keys.containsAll(refs))
+        // A single action may reference the counted actors plus all their scenery.
+        val groupAction = refs.size > count && refs.count { it in actors } == count
+        if (count !in 1..22 || refs.size > 22 || (!groupAction && count != refs.size) ||
+            refs.distinct().size != refs.size || !keys.containsAll(refs))
             invalid("「$text」应有 $count 个独立节点，检查遗漏、重复或无效引用：$refs")
     }
 }
@@ -93,7 +96,7 @@ internal fun checkRetainedRequirements(original: JSONObject, revised: JSONObject
             val candidate = next.getJSONObject(j)
             candidate.key("text") == label && candidate.getJSONArray("ids").length() == count
         }
-        if (!replaced) checkCoverage(JSONArray().put(item), keys)
+        if (!replaced) checkCoverage(JSONArray().put(item), keys, graph.nodes.filter { it.pose != null }.map { it.key }.toSet())
     }
 }
 
@@ -148,7 +151,8 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
             original?.joints ?: obj.jointPairs())
         keys[id] = index
     }
-    if (plan.has("requirements")) checkCoverage(plan.getJSONArray("requirements"), keys.keys)
+    if (plan.has("requirements")) checkCoverage(plan.getJSONArray("requirements"), keys.keys,
+        nodes.filter { it.pose != null }.map { it.key }.toSet())
     for (node in nodes) {
         if (node.joints.isNotEmpty() && node.kind != "mesh") invalid("内部连接只适用于 mesh")
         if (node.on != null && (node.on !in keys || node.on == node.key)) invalid("${node.name} 缺少承托物")
@@ -184,13 +188,36 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         val from = if (a == "camera" && kind in setOf("visible","hidden","path","frame")) -1 else ref(a)
         val to = ref(item.getString("target"))
         val via = item.key("via")?.let(::ref)
-        if (kind !in setOf("facing","visible","hidden","peek","path","frame","occlude") ||
+        if (kind !in setOf("facing","visible","hidden","peek","path","frame","occlude","behind") ||
+            (kind == "behind" && nodes[to].pose == null) ||
             (kind == "peek" && via == null) || (from == to && kind != "frame") ||
             via == from || via == to) invalid("无效调度关系 $kind")
         if (from == -1 && kind in setOf("path","frame")) BlockingIntent("visible",-1,to)
         else BlockingIntent(kind,from,to,via)
     }
     val style = Style.entries.find { it.name.equals(plan.key("style"),true) } ?: fallbackStyle
+    // If two interchangeable facing marks were assigned in reverse, swap the marks
+    // (not the actor IDs). Do not move a constrained actor or change a third person's blocking.
+    for (link in relations.filter { it.kind == "behind" }) {
+        val a = link.target
+        val b = relations.singleOrNull { it.kind == "facing" && it.subject == a }?.target ?: continue
+        if (nodes[a].pose != nodes[b].pose || nodes[link.subject].pose != null ||
+            relations.none { it.kind == "facing" && it.subject == b && it.target == a }) continue
+        val pair = setOf(a,b)
+        if (pair.any { id -> nodes[id].let { it.near != null || it.on != null || it.under != null } } ||
+            nodes.any { it.near in pair.map { id -> nodes[id].key } } ||
+            relations.any { it != link && it.kind != "frame" &&
+                (it.subject in pair || it.target in pair) && !(it.subject in pair && it.target in pair) }) continue
+        val first = nodes[a].at
+        val second = nodes[b].at
+        if (kotlin.math.abs(first.y - second.y) > .01f) continue
+        val d = second + first * -1f
+        val beyond = nodes[link.subject].at + second * -1f
+        if (d.x*beyond.x + d.z*beyond.z > 0f) {
+            nodes[a] = nodes[a].copy(at = second)
+            nodes[b] = nodes[b].copy(at = first)
+        }
+    }
     val camera = plan.optJSONObject("camera_preset") ?: JSONObject()
     val eye = camera.vec("position",V3(0f,1.8f,7.5f))
     val target = camera.vec("target",nodes[focus].at + V3(y=nodes[focus].size.y*.5f))
@@ -204,6 +231,19 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
             "COOL" -> light.put("asset","CYAN")
             "WHITE" -> light.put("asset","SOFT")
         }
+    }
+    // When the plan specifies a suspended slab and places a performer directly
+    // below it, preserve that geometry through placement even without an under ID.
+    for ((i, actor) in nodes.withIndex()) {
+        if (actor.pose == null || actor.under != null || actor.near != null || actor.on != null) continue
+        val roof = nodes.singleOrNull { n ->
+            n.kind == "block" && n.wall == null && n.on == null && n.at.y >= actor.at.y + 1.9f &&
+                n.size.y < .6f && minOf(n.size.x,n.size.z) >= 1f &&
+                kotlin.math.abs(n.at.x - actor.at.x) + .25f < n.size.x / 2 &&
+                kotlin.math.abs(n.at.z - actor.at.z) + .25f < n.size.z / 2 &&
+                n.yaw == 0f
+        }
+        if (roof != null) nodes[i] = actor.copy(under = roof.key)
     }
     val overhead = nodes.mapIndexedNotNull { id, node ->
         node.under?.let { BlockingIntent("under", id, keys.getValue(it)) }

@@ -12,6 +12,11 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
     private val walls = makeWalls()
 
     private fun adjusted(node: SetNode): SetNode {
+        if (node.kind == "block" && node.at.y < 0f && node.at.y + node.size.y <= .02f &&
+            minOf(node.size.x,node.size.z) >= 1f && node.on == null && node.wall == null) {
+            // The deck clips geometry below zero. Preserve its surface, not the buried volume.
+            return node.copy(at = node.at.copy(y = 0f), size = node.size.copy(y = .015f), role = BuildRole.SHELL)
+        }
         val r = room ?: return node
         // A room envelope duplicated as a solid would fill the entire acting area.
         // Keep the node ID as a thin floor, with the real walls supplied by makeWalls().
@@ -367,7 +372,8 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
 
     /** Only free-standing dressing can yield to an explicit route or sightline. */
     fun movableDressing(): Set<Int> {
-        val fixed = graph.relations.flatMap { listOfNotNull(it.subject, it.target, it.via) }.toSet() + graph.focus
+        val fixed = graph.relations.filterNot { it.kind == "frame" }
+            .flatMap { listOfNotNull(it.subject, it.target, it.via) }.toSet() + graph.focus
         val anchors = nodes.flatMap { listOfNotNull(it.on, it.near, it.under) }.toSet()
         return nodes.indices.filterTo(mutableSetOf()) { id ->
             val n = nodes[id]

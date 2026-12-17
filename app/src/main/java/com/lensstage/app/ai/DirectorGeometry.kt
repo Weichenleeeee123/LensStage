@@ -2,6 +2,7 @@ package com.lensstage.app.ai
 
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.Model
+import com.lensstage.app.domain.BuildRole
 
 /** Local, floor-anchored geometry. Placement, wall alignment and duplication belong to the graph. */
 internal fun basicSetModel(node: SetNode): Model.CodeMesh {
@@ -13,7 +14,7 @@ internal fun basicSetModel(node: SetNode): Model.CodeMesh {
     val (red, green, blue) = node.tint
     val params = """
         let w = ${decimal(width.coerceAtLeast(.04f))}
-        let h = ${decimal(height.coerceAtLeast(.04f))}
+        let h = ${decimal(if (node.role == BuildRole.SHELL && node.kind == "block") height else height.coerceAtLeast(.04f))}
         let d = ${decimal(depth.coerceAtLeast(.04f))}
         let r = ${channel(red)}; let g = ${channel(green)}; let b = ${channel(blue)}
         material(r,g,b)

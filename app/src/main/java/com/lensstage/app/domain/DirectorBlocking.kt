@@ -41,7 +41,7 @@ private fun Prop.face(point: V3): Prop {
     return copy(rotation = rotation.copy(y = SliderMath.normalizeYaw(Math.toDegrees(angle.toDouble()).toFloat() - turn)))
 }
 
-private val kinds = setOf("facing", "visible", "hidden", "peek", "path", "frame", "occlude", "under")
+private val kinds = setOf("facing", "visible", "hidden", "peek", "path", "frame", "occlude", "under", "behind")
 
 private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, context: BlockingScene? = null) {
     val objects: MutableMap<Int, SightProp> = context?.objects ?:
@@ -273,7 +273,8 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
         }
         val all = routes.associateWith(::rays)
         val half = (room ?: studioDeck.size) * .5f
-        val fixed = intents.flatMap { listOfNotNull(it.subject,it.target,it.via) }.toSet()
+        val fixed = intents.filterNot { it.kind == "frame" }
+            .flatMap { listOfNotNull(it.subject,it.target,it.via) }.toSet()
         fun protected(a: SightProp) = intents.any { link ->
             link.kind == "hidden" && link.subject >= 0 &&
                 a.blocks(this[link.subject].focus,this[link.target].focus)
@@ -284,14 +285,20 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
                     lines.any { (p,q) -> item.blocks(p,q) }
             }
             if (blockers.isEmpty() || blockers.any { it.prop.id !in movable || it.prop.id in fixed ||
-                    it.prop.actorAsset != null || it.bounds.min.y > .02f || protected(it) }) continue
+                    it.prop.actorAsset != null || it.bounds.min.y > .22f || protected(it) }) continue
             val normal = (lines.first().second + lines.first().first * -1f).side()
             for (item in blockers) {
                 val id = item.prop.id
+                val base = if (item.bounds.min.y > .005f) objects.values.firstOrNull { other ->
+                    abs(other.bounds.max.y - item.bounds.min.y) < .005f &&
+                        other.bounds.overlaps(item.bounds,.005f)
+                } ?: break else null
                 val delta = (1..16).asSequence().flatMap { step ->
                     sequenceOf(normal * (step * .125f),normal * (-step * .125f))
                 }.firstOrNull { shift ->
                     val b = item.bounds.translated(shift)
+                    if (base != null && !base.blocks(b.center.copy(y=b.min.y+.02f), b.center.copy(y=b.min.y-.02f)))
+                        return@firstOrNull false
                     if (b.min.x < -half.x || b.max.x > half.x ||
                         b.min.z < studioDeck.center.z - half.z || b.max.z > studioDeck.center.z + half.z)
                         return@firstOrNull false
@@ -350,6 +357,12 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
                 if (from.prop.actorAsset !in heads || abs(diff) > 6f) warnings += "${pair}未满足指定朝向"
             }
             when (kind) {
+                "behind" -> {
+                    val gaze = V3(z=1f).turn(to.prop.rotation.y + (heads[to.prop.actorAsset]?.second ?: 0f))
+                    val d = from.bounds.center + to.focus * -1f
+                    if (d.x*gaze.x + d.z*gaze.z >= -.05f)
+                        warnings += "${from.prop.label}未在${to.prop.label}背后"
+                }
                 "under" -> if (!to.covers(from.bounds)) warnings += "${from.prop.label}未处于${to.prop.label}下方"
                 "visible" -> if (!clear(from.focus, to.focus, a, b)) warnings += "${pair}之间的视线受阻"
                 "hidden" -> if ((via?.let { !this[it].blocks(from.focus, to.focus) }

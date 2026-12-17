@@ -54,7 +54,9 @@ class DirectorBlockingTest {
         assertEquals(case,solve(case,listOf(path),.8f).props.last())
         val curtain = mesh(3,"box(.4,2,.6)")
         assertEquals(curtain,solve(curtain,listOf(path,BlockingIntent("hidden",1,2))).props.last())
-        assertEquals(curtain,solve(curtain,listOf(path,BlockingIntent("frame",1,3))).props.last())
+        assertEquals(curtain,solve(curtain,listOf(path,BlockingIntent("facing",1,3))).props.last())
+        val framed = solve(curtain,listOf(path,BlockingIntent("frame",1,3)))
+        assertTrue(framed.warnings.toString(),framed.warnings.none { "走位" in it || "同框" in it })
     }
 
     @Test fun noticeThinBarrierBetweenOldSamplingHeights() {

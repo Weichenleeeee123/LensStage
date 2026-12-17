@@ -10,6 +10,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorPipelineTest {
+    @Test fun behindUsesActorGazeAndPreservesSpeakerIdentity() {
+        val plan = JSONObject("""{"nodes":[
+            {"id":"a","kind":"actor","at":[1,0,0]},
+            {"id":"b","kind":"actor","at":[-1,0,0]},
+            {"id":"sign","kind":"panel","at":[-3,0,0],"yaw":90}],
+            "relations":[{"kind":"facing","subject":"a","target":"b"},
+            {"kind":"facing","subject":"b","target":"a"},
+            {"kind":"behind","subject":"sign","target":"a"}]}""")
+        val graph = decodeDirectorGraph(plan,Style.SUN)
+        val layout = DirectorLayout(graph)
+        val placed = layout.arrangeActors(layout.snapshots())
+        val solved = solveBlocking(placed,graph.relations,graph.camera,V3(y=1f))
+        assertEquals("a",solved.props.first().direction?.key)
+        assertTrue(solved.props.first().position.x < 0)
+        assertFalse(solved.warnings.any { "背后" in it })
+        val turned = solved.props.map { if (it.id == 0) it.copy(rotation=V3(y=-90f)) else it }
+        assertTrue(inspectBlocking(turned,graph.relations,solved.camera,V3(y=1f)).any { "背后" in it })
+    }
+
     @Test fun partialBuildRemapsRelationsAndRetriesOnlyFailedSources(): Unit = runBlocking {
         val plan = """{"focus":"bad","nodes":[
             {"id":"bad","kind":"mesh","brief":"base","at":[-3,0,0],"size":[1,1,1]},

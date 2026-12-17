@@ -18,6 +18,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectorLayoutSolverTest {
+    @Test fun mixedActionReferencesKeepTheActorUnderAnElevatedSurface() {
+        val plan = """{"requirements":[{"text":"一人站在挑台下","count":1,"ids":["a","overhang"]}],
+            "nodes":[{"id":"ground","kind":"block","at":[0,-0.45,0],"size":[7,0.45,6]},
+            {"id":"overhang","kind":"block","at":[0,2.4,0],"size":[3,0.18,3]},
+            {"id":"a","kind":"actor","at":[0,0,0]}]}"""
+        val graph = decodeDirectorGraph(JSONObject(plan),Style.SUN)
+        assertEquals("overhang",graph.nodes.last().under)
+        val layout = DirectorLayout(graph)
+        val props = layout.arrangeActors(layout.snapshots())
+        assertEquals(0f,props.last().position.x,.01f)
+        assertTrue(props.last().position.y < .03f)
+    }
+
     @Test fun roomEnvelopeLeavesInteriorUsableAndPreservesActualPartitions() {
         val plan = """{"room":[8,3,6],"focus":"p","nodes":[
             {"id":"space","kind":"block","size":[8,3,6],"at":[0,0,-0.75]},
