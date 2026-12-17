@@ -297,13 +297,14 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
     internal suspend fun retryMissing(config: AiSettings, draft: SceneBuildDraft,
         preview: suspend (DirectorPreview) -> Unit = {}
     ): BlueprintResult = withContext(Dispatchers.Default) {
-        assembleGraph(draft.graph, config, preview, draft.script, draft.completed)
+        assembleGraph(draft.graph, config, preview, draft.script, draft)
     }
 
     private suspend fun assembleGraph(
         graph: DirectorGraph, config: AiSettings, preview: suspend (DirectorPreview) -> Unit, script: String,
-        cached: Map<String, Model.CodeMesh> = emptyMap()
+        previous: SceneBuildDraft? = null
     ): BlueprintResult {
+        val cached = previous?.completed.orEmpty()
         val layout = DirectorLayout(graph)
         for (id in layout.custom) cached[layout.nodes[id].key]?.let { layout.install(id,it) }
         val models = CodeCadClient(transport)
@@ -337,7 +338,10 @@ ${requirements.prompt()}"""
             // A single-object plan must not lose functional details during prompt summarization.
             val brief = if (graph.nodes.size == 1 && script.isNotBlank() && script.trim() != n.brief)
                 "导演原话：${script.take(1800)}\n局部方案：${n.brief}\n保留原话要求的全部功能部件与传递路径。" else n.brief
-            return models.generate(config, brief, title = n.name, budget = budget, stageContext = context,
+            val diagnostic = previous?.failures?.get(n.key)
+            val request = if (diagnostic == null) brief else
+                "$brief\n上次校验未通过：$diagnostic\n请重新计算相关尺寸和挂点，改用更简单可靠的结构。"
+            return models.generate(config, request, title = n.name, budget = budget, stageContext = context,
                 requireGenerated = true, validate = requirements::validate)
         }
         val completed = cached.toMutableMap()
@@ -383,12 +387,15 @@ ${requirements.prompt()}"""
                 }
             }
         }
-        if (failures.isNotEmpty() && completed.size == cached.size)
+        if (failures.isNotEmpty() && completed.size == cached.size &&
+            (previous != null || graph.nodes.none { it.kind != "mesh" && it.pose == null }))
             throw CustomMeshUnavailable(failures.values.first())
 
         // Do not commit the temporary guide boxes as generated props.
         val draft = if (failures.isEmpty()) null else SceneBuildDraft(graph, script, completed.toMap(), failures.toMap())
         val active = if (draft == null) graph else graph.availableSubset(failures.keys)
+        if (draft != null && active.nodes.none { it.pose == null })
+            throw CustomMeshUnavailable(failures.values.first())
         val finalLayout = if (draft == null) layout else DirectorLayout(active).also { reduced ->
             for (id in reduced.custom) reduced.install(id, completed.getValue(reduced.nodes[id].key))
             items = reduced.snapshots()

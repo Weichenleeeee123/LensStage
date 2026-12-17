@@ -39,6 +39,12 @@ object MeshBench {
         val setup = requireNotNull(scene.camera) { "缺少机位" }
         val c = setup.camera
         val result = JSONObject().put("prompt", prompt).put("source", scene.source)
+            .put("checks", JSONArray().apply {
+                scene.draft?.let { draft ->
+                    put(JSONObject().put("name","全部模型已完成").put("ok",false)
+                        .put("detail",draft.failures.keys.joinToString()))
+                }
+            })
             .put("camera", JSONObject().put("position", c.position.json()).put("yaw", c.yaw)
                 .put("pitch", c.pitch).put("roll", c.roll).put("focal", setup.focal))
             .put("actors", props.count { it.actorAsset != null })

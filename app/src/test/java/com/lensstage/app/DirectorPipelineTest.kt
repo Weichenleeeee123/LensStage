@@ -23,7 +23,9 @@ class DirectorPipelineTest {
         var retry = false
         val client = SceneBlueprintClient(object : AiTransport by ArkTransport {
             override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
-                val request = body.getJSONArray("messages").getJSONObject(1).getString("content")
+                val message = body.getJSONArray("messages").getJSONObject(1).getString("content")
+                if (retry) assertTrue(message.contains("上次校验未通过"))
+                val request = message.substringBefore('\n')
                 calls += request
                 val answer = when (request) {
                     "build" -> plan
@@ -186,6 +188,14 @@ class DirectorPipelineTest {
                 JSONObject().put("content", replies[calls++]))))
         }
     }
+    @Test fun builtInScenerySurvivesFailureOfTheOnlyCustomShape(): Unit = runBlocking {
+        val client = SceneBlueprintClient(Replies(cafe,"box(1,)","box(1,)"))
+        val partial = client.buildProgressive(AiSettings(key="fixture"),"布景",null,Style.SUN,false,{},{})
+        assertEquals(setOf("low"),partial.draft?.failures?.keys)
+        assertTrue(partial.props.any { it.direction?.key == "table" })
+        assertFalse(partial.props.any { it.direction?.key in setOf("low","high") })
+    }
+
     @Test fun stagingKeepsIndependentIdsAndBuildsOneCopySource(): Unit = runBlocking {
         val replies = Replies(cafe,"stack { cylinder(.35,.15); cylinder(.06,1.5); sphere(.26,16) }")
         val frames = mutableListOf<DirectorPreview>()
