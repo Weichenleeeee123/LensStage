@@ -5,6 +5,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorBlockingTest {
+    @Test fun clearWalkwayWithoutChangingIntentionalCoverOrNamedTargets() {
+        val start = stock(1,Asset.STANDOFF,V3(z=2f))
+        val exit = mesh(2,"box(1,2,.1)",V3(z=-2f))
+        val case = mesh(3,"box(.4,.55,.6)")
+        val path = BlockingIntent("path",1,2)
+        val room = V3(6f,3f,7f)
+        fun solve(obstacle:Prop, links:List<BlockingIntent>, width:Float=6f) =
+            solveBlocking(listOf(start,exit,obstacle),links,camera,V3(y=1f),setOf(3),room.copy(x=width))
+        val result = solve(case,listOf(path))
+        assertTrue(result.warnings.toString(),result.warnings.none { "走位" in it })
+        assertTrue(kotlin.math.abs(result.props.last().position.x) > .5f)
+        assertEquals(listOf(start,exit),result.props.take(2))
+        assertEquals(case,solve(case,listOf(path),.8f).props.last())
+        val curtain = mesh(3,"box(.4,2,.6)")
+        assertEquals(curtain,solve(curtain,listOf(path,BlockingIntent("hidden",1,2))).props.last())
+        assertEquals(curtain,solve(curtain,listOf(path,BlockingIntent("frame",1,3))).props.last())
+    }
+
+    @Test fun noticeThinBarrierBetweenOldSamplingHeights() {
+        val props = listOf(stock(1,Asset.STANDOFF,V3(z=2f)),mesh(2,"box(1,2,.1)",V3(z=-2f)),
+            mesh(3,"box(2,.1,.1)",V3(y=.38f)))
+        val issues = inspectBlocking(props,listOf(BlockingIntent("path",1,2)),camera,V3(y=1f))
+        assertTrue(issues.any { "走位" in it })
+    }
+
     private fun mesh(id: Int, code: String, position: V3 = V3(), yaw: Float = 0f) =
         Prop(id, CodeCadEngine.compileToModel("物件$id", code).first, position, V3(y = yaw))
 

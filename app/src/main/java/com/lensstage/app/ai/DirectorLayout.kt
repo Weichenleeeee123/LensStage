@@ -13,6 +13,15 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
 
     private fun adjusted(node: SetNode): SetNode {
         val r = room ?: return node
+        // A room envelope duplicated as a solid would fill the entire acting area.
+        // Keep the node ID as a thin floor, with the real walls supplied by makeWalls().
+        if (node.kind == "block" && node.wall == null && node.on == null &&
+            node.at.y <= .01f && kotlin.math.abs(node.at.x) < .1f &&
+            kotlin.math.abs(node.at.z - centerZ) < .1f &&
+            node.size.x >= r.x * .95f && node.size.z >= r.z * .95f && node.size.y >= r.y * .9f &&
+            graph.nodes.any { it.pose != null }) {
+            return node.copy(size = V3(r.x - .2f, .015f, r.z - .2f), yaw = 0f, role = BuildRole.SHELL)
+        }
         val wall = node.wall ?: if (node.kind == "window" || node.kind == "door") "back" else return node
         val opening = node.kind in setOf("window", "door")
         val span = if (wall == "back") r.x else r.z
@@ -344,6 +353,18 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
     }
 
     private fun areaOf(b: Bounds3) = (b.max.x - b.min.x) * (b.max.z - b.min.z)
+
+    /** Only free-standing dressing can yield to an explicit route or sightline. */
+    fun movableDressing(): Set<Int> {
+        val fixed = graph.relations.flatMap { listOfNotNull(it.subject, it.target, it.via) }.toSet() + graph.focus
+        val anchors = nodes.flatMap { listOfNotNull(it.on, it.near, it.under) }.toSet()
+        return nodes.indices.filterTo(mutableSetOf()) { id ->
+            val n = nodes[id]
+            id !in fixed && n.key !in anchors && n.role == BuildRole.DRESSING && n.pose == null &&
+                n.wall == null && n.on == null && n.near == null && n.at.y <= .01f &&
+                n.kind !in setOf("door","window","panel") && n.size.y > .22f
+        }
+    }
 
     fun arrangeActors(items: List<Prop>): List<Prop> {
         val actors = items.filter { it.actorAsset != null }

@@ -65,17 +65,30 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
     fun clear(start: V3, end: V3, from: Int, to: Int) =
         objects.none { (id, obj) -> id != from && id != to && obj.blocks(start, end) }
 
+    private fun routeEnd(start: V3, target: SightProp): V3 {
+        val end = target.bounds.center.copy(y = target.bounds.min.y)
+        val d = end + start * -1f
+        val length = hypot(d.x, d.z)
+        if (length < .01f) return end
+        // Walk up to the destination. At an oblique doorway the outer shoulder
+        // must stop inside the room instead of continuing beyond the wall.
+        val retreat = minOf(.38f, length * .35f)
+        return end + V3(d.x,0f,d.z) * (-retreat / length)
+    }
+
+    private fun corridor(p: V3, q: V3, scale: Float): List<Pair<V3,V3>> = buildList {
+        val side = (q + p * -1f).side()
+        for (height in listOf(.12f,.42f,.84f,1.22f,1.63f)) for (offset in -2..2) {
+            val d = (V3(y = height) + side * (.16f * offset)) * scale
+            add(p + d to q + d)
+        }
+    }
+
     private fun path(a: SightProp, b: SightProp): Boolean {
         val start = a.prop.position
-        val end = b.bounds.center.copy(y = b.bounds.min.y)
-        fun walk(p: V3, q: V3): Boolean {
-            val side = (q + p * -1f).side()
-            // Sample shoulder width at shin, hip and head heights.
-            for (height in listOf(.16f, .84f, 1.63f)) for (offset in -1..1) {
-                val delta = (V3(y = height) + side * (.28f * offset)) * a.prop.scale
-                if (!clear(p + delta, q + delta, a.prop.id, b.prop.id)) return false
-            }
-            return true
+        val end = routeEnd(start, b)
+        fun walk(p: V3, q: V3) = corridor(p,q,a.prop.scale).all { (from,to) ->
+            clear(from,to,a.prop.id,b.prop.id)
         }
         if (walk(start, end)) return true
         // A concealed actor can step out from cover before walking towards the reader.
@@ -95,13 +108,20 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
     }
 
     private fun placePeek(a: SightProp, b: SightProp, cover: SightProp): SightProp {
-        if (peeking(a, b, cover) || a.prop.position.y > .02f || a.prop.actorAsset !in heads) return a
+        if (peeking(a, b, cover) || a.prop.actorAsset !in heads) return a
+        // Allow movement on raised floors, without stepping off the supported surface.
+        val floor = if (a.bounds.min.y > .02f) objects.values.firstOrNull {
+            it.prop.id != a.prop.id && abs(it.bounds.max.y - a.bounds.min.y) < .01f &&
+                it.blocks(a.prop.position + V3(y = .02f), a.prop.position + V3(y = -.03f))
+        } ?: return a else null
+        fun supported(p: Prop) = floor == null ||
+            floor.blocks(p.position + V3(y = .02f), p.position + V3(y = -.03f))
         val side = (b.focus + a.prop.position * -1f).side()
         // Slide only the grounded observer, within half a metre.
         for (step in 1..10) for (sign in listOf(-1, 1)) {
             val delta = side * (.05f * sign * step)
             val prop = a.prop.copy(position = a.prop.position + delta).face(b.focus)
-            if (!insideStageDeck(prop)) continue
+            if (!insideStageDeck(prop) || !supported(prop)) continue
             val candidate = SightProp(prop)
             if (!peeking(candidate, b, cover)) continue
             val center = prop.position + V3(y = prop.scale * .85f)
@@ -132,7 +152,7 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
                 val travel = origin.distance(at)
                 if (travel > distance) continue
                 val prop = a.prop.copy(position = at).face(b.focus)
-                if (!insideStageDeck(prop)) continue
+                if (!insideStageDeck(prop) || !supported(prop)) continue
                 val candidate = SightProp(prop)
                 if (!peeking(candidate, b, cover) || !fitsByCover(candidate, cover, origin)) continue
                 best = candidate
@@ -147,6 +167,7 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
         val at = prop.position
         val hip = V3(y = .9f * prop.scale)
         if (objects.any { (id, obj) -> id != prop.id && id != cover.prop.id &&
+                obj.bounds.max.y > candidate.bounds.min.y + .01f &&
                 (obj.bounds.distance(candidate.bounds) < .01f || obj.blocks(origin + hip, at + hip)) }) return false
         if (cover.bounds.distance(candidate.bounds) > 0f) return true
         // The turned GLANCE pose has a wide, empty corner in its world AABB.
@@ -220,6 +241,57 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
         for ((kind, a, b, via) in intents) if (kind == "peek") {
             val candidate = placePeek(this[a], this[b], this[checkNotNull(via)])
             if (covered(candidate)) objects[a] = candidate
+        }
+    }
+
+    /** Shift only loose dressing, after actor turns. Roll back if a route remains
+     * blocked or the change sacrifices an existing intentional occlusion. */
+    fun clearRoutes(movable: Set<Int>, room: V3?) {
+        if (movable.isEmpty()) return
+        val routes = intents.filter { it.subject >= 0 && it.kind in setOf("path","visible","peek") }
+        if (routes.isEmpty()) return
+        fun rays(link: BlockingIntent): List<Pair<V3,V3>> {
+            val a = this[link.subject]
+            val b = this[link.target]
+            val start = a.prop.position
+            return if (link.kind == "path") corridor(start,routeEnd(start,b),a.prop.scale)
+                else listOf(a.focus to b.focus)
+        }
+        val all = routes.associateWith(::rays)
+        val half = (room ?: studioDeck.size) * .5f
+        val fixed = intents.flatMap { listOfNotNull(it.subject,it.target,it.via) }.toSet()
+        fun protected(a: SightProp) = intents.any { link ->
+            link.kind == "hidden" && link.subject >= 0 &&
+                a.blocks(this[link.subject].focus,this[link.target].focus)
+        }
+        for ((link, lines) in all) {
+            val blockers = objects.values.filter { item ->
+                item.prop.id != link.subject && item.prop.id != link.target &&
+                    lines.any { (p,q) -> item.blocks(p,q) }
+            }
+            if (blockers.isEmpty() || blockers.any { it.prop.id !in movable || it.prop.id in fixed ||
+                    it.prop.actorAsset != null || it.bounds.min.y > .02f || protected(it) }) continue
+            val normal = (lines.first().second + lines.first().first * -1f).side()
+            for (item in blockers) {
+                val id = item.prop.id
+                val delta = (1..16).asSequence().flatMap { step ->
+                    sequenceOf(normal * (step * .125f),normal * (-step * .125f))
+                }.firstOrNull { shift ->
+                    val b = item.bounds.translated(shift)
+                    if (b.min.x < -half.x || b.max.x > half.x ||
+                        b.min.z < studioDeck.center.z - half.z || b.max.z > studioDeck.center.z + half.z)
+                        return@firstOrNull false
+                    if (objects.any { (key,other) -> key != id && other.bounds.max.y > b.min.y + .02f &&
+                            other.bounds.overlaps(b,.045f) }) return@firstOrNull false
+                    // Query the original triangle tree in translated coordinates.
+                    val inverse = shift * -1f
+                    all.values.none { route -> route.any { (p,q) -> item.blocks(p + inverse,q + inverse) } }
+                } ?: break
+                objects[id] = SightProp(item.prop.copy(position = item.prop.position + delta))
+            }
+            if (blockers.any { objects[it.prop.id] === it }) {
+                for (item in blockers) objects[item.prop.id] = item
+            }
         }
     }
 
@@ -469,10 +541,12 @@ internal fun inspectRelations(
 }
 
 internal fun solveBlocking(
-    props: List<Prop>, intents: List<BlockingIntent>, initial: CameraSetup, target: V3
+    props: List<Prop>, intents: List<BlockingIntent>, initial: CameraSetup, target: V3,
+    movable: Set<Int> = emptySet(), room: V3? = null
 ): BlockingResult {
     val scene = BlockingScene(props, intents)
     scene.arrange()
+    scene.clearRoutes(movable,room)
     scene.checkActors()
     val shots = Composition(scene, target)
     val camera = shots.choose(initial)

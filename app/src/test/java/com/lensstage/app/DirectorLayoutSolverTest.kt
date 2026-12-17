@@ -18,6 +18,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectorLayoutSolverTest {
+    @Test fun roomEnvelopeLeavesInteriorUsableAndPreservesActualPartitions() {
+        val plan = """{"room":[8,3,6],"focus":"p","nodes":[
+            {"id":"space","kind":"block","size":[8,3,6],"at":[0,0,-0.75]},
+            {"id":"partition","kind":"block","size":[1,2,0.2],"at":[2,0,0]},
+            {"id":"p","kind":"actor","at":[0,0,0]}]}"""
+        val layout = DirectorLayout(decodeDirectorGraph(JSONObject(plan),Style.SUN))
+        val props = layout.arrangeActors(layout.snapshots())
+        assertTrue(propBounds(props[0]).max.y < .05f)
+        assertTrue(propBounds(props[1]).max.y >= 2f)
+        assertEquals(0f,props[2].position.x,.001f)
+        assertEquals(propBounds(props[0]).max.y,propBounds(props[2]).min.y,.001f)
+    }
+
     @Test fun aThinPlatformLiftsTheWholeSupportedStackWithoutMovingItSideways() {
         val plan = """{"nodes":[
             {"id":"stand","kind":"block","size":[0.8,0.7,0.5],"at":[0.6,0,-1]},
