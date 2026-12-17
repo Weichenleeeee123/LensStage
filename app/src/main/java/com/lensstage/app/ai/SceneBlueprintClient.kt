@@ -18,7 +18,8 @@ import org.json.JSONObject
 data class BlueprintResult(
     val props: List<Prop>, val source: String, val style: Style, val camera: CameraSetup? = null,
     val fallbackReason: String? = null,
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val draft: SceneBuildDraft? = null
 )
 
 internal enum class ScenePhase(val label: String) {
@@ -293,10 +294,18 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         else -> style
     }
 
+    internal suspend fun retryMissing(config: AiSettings, draft: SceneBuildDraft,
+        preview: suspend (DirectorPreview) -> Unit = {}
+    ): BlueprintResult = withContext(Dispatchers.Default) {
+        assembleGraph(draft.graph, config, preview, draft.script, draft.completed)
+    }
+
     private suspend fun assembleGraph(
-        graph: DirectorGraph, config: AiSettings, preview: suspend (DirectorPreview) -> Unit, script: String
+        graph: DirectorGraph, config: AiSettings, preview: suspend (DirectorPreview) -> Unit, script: String,
+        cached: Map<String, Model.CodeMesh> = emptyMap()
     ): BlueprintResult {
         val layout = DirectorLayout(graph)
+        for (id in layout.custom) cached[layout.nodes[id].key]?.let { layout.install(id,it) }
         val models = CodeCadClient(transport)
         var items = layout.snapshots()
         val initialTarget = propBounds(items[graph.focus]).center
@@ -331,52 +340,77 @@ ${requirements.prompt()}"""
             return models.generate(config, brief, title = n.name, budget = budget, stageContext = context,
                 requireGenerated = true, validate = requirements::validate)
         }
-        if (layout.custom.size <= 1) {
-            for ((i, id) in layout.custom.withIndex()) {
-                val n = layout.nodes[id]
-                val copies = layout.instances(id)
-                val remaining = layout.custom.drop(i + 1).sumOf { layout.instances(it).size }
-                val budget = MeshBudget((vertices - remaining * 1024) / copies.size, (triangles - remaining * 1536) / copies.size)
-                if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
-                val result = generateMesh(id, budget)
-                charge(result.model, copies.size)
-                layout.install(id, result.model)
-                items = layout.snapshots()
-                preview(snapshot("${i + 1}/${layout.custom.size} · ${n.name} 已搭好", copies.toSet()))
-            }
-        } else {
-            val totalCopies = layout.custom.sumOf { layout.instances(it).size }
-            val perCopyV = vertices / totalCopies
-            val perCopyT = triangles / totalCopies
-            if (perCopyV < 24 || perCopyT < 12) throw CustomMeshUnavailable("整场建模预算不足")
+        val completed = cached.toMutableMap()
+        val failures = linkedMapOf<String,String>()
+        val pending = layout.custom.filter { id ->
+            val existing = cached[layout.nodes[id].key]
+            if (existing != null) charge(existing, layout.instances(id).size)
+            existing == null
+        }
+        if (pending.isNotEmpty()) {
+            val copies = pending.sumOf { layout.instances(it).size }
+            val budget = MeshBudget(vertices / copies, triangles / copies)
+            if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
             val gate = Semaphore(3)
-            val generated = coroutineScope {
-                layout.custom.map { id ->
-                    val budget = MeshBudget(perCopyV, perCopyT)
+            coroutineScope {
+                val jobs = pending.map { id ->
                     async {
                         gate.withPermit {
-                            generateMesh(id, budget)
+                            try {
+                                Result.success(generateMesh(id, budget).model)
+                            } catch (e: CustomMeshUnavailable) {
+                                // Authentication, quota and service-wide failures still cancel the batch.
+                                if (!e.localToModel) throw e
+                                Result.failure(e)
+                            }
                         }
                     }
-                }.mapIndexed { idx, deferred -> layout.custom[idx] to deferred.await() }
-            }
-            for ((i, pair) in generated.withIndex()) {
-                val (id, result) = pair
-                val copies = layout.instances(id)
-                charge(result.model, copies.size)
-                layout.install(id, result.model)
-                items = layout.snapshots()
-                preview(snapshot("${i + 1}/${layout.custom.size} · ${layout.nodes[id].name} 已搭好", copies.toSet()))
+                }
+                for ((i,id) in pending.withIndex()) {
+                    val n = layout.nodes[id]
+                    val result = jobs[i].await()
+                    val model = result.getOrNull()
+                    if (model == null) {
+                        failures[n.key] = (result.exceptionOrNull() as CustomMeshUnavailable).reason
+                        continue
+                    }
+                    val instances = layout.instances(id)
+                    charge(model, instances.size)
+                    completed[n.key] = model
+                    layout.install(id, model)
+                    items = layout.snapshots()
+                    preview(snapshot("${i+1}/${pending.size} · ${n.name} 已搭好", instances.toSet()))
+                }
             }
         }
-        val placed = layout.arrangeActors(items)
-        val target = propBounds(placed[graph.focus]).center
-        val solved = solveBlocking(placed,graph.relations,graph.camera,target)
-        val warnings = (layout.notices + solved.warnings).toList()
-        val props = solved.props + lights
-        val status = warnings.firstOrNull()?.let { "请检查 · $it" } ?: "布景完成 · ${items.size} 件"
+        if (failures.isNotEmpty() && completed.size == cached.size)
+            throw CustomMeshUnavailable(failures.values.first())
+
+        // Do not commit the temporary guide boxes as generated props.
+        val draft = if (failures.isEmpty()) null else SceneBuildDraft(graph, script, completed.toMap(), failures.toMap())
+        val active = if (draft == null) graph else graph.availableSubset(failures.keys)
+        val finalLayout = if (draft == null) layout else DirectorLayout(active).also { reduced ->
+            for (id in reduced.custom) reduced.install(id, completed.getValue(reduced.nodes[id].key))
+            items = reduced.snapshots()
+        }
+        val placed = finalLayout.arrangeActors(items)
+        val target = propBounds(placed[active.focus]).center
+        val solved = solveBlocking(placed,active.relations,active.camera,target)
+        val warnings = buildList {
+            if (draft != null) {
+                val kept = active.nodes.mapTo(mutableSetOf()) { it.key }
+                for (n in graph.nodes) if (n.key !in kept) {
+                    add("待补 · ${n.name} · ${failures[n.key] ?: "依赖的物件未完成"}")
+                }
+            }
+            addAll(finalLayout.notices)
+            addAll(solved.warnings)
+        }.distinct()
+        val props = solved.props + lights.mapIndexed { i, light -> light.copy(id = items.size + i) }
+        val status = if (draft != null) "部分完成 · ${graph.nodes.size-active.nodes.size} 件待补"
+            else warnings.firstOrNull()?.let { "请检查 · $it" } ?: "布景完成 · ${items.size} 件"
         preview(DirectorPreview(props,graph.style,solved.camera,status, emptySet(),graph.risks))
-        return BlueprintResult(props,status,graph.style,solved.camera,warnings=warnings)
+        return BlueprintResult(props,status,graph.style,solved.camera,warnings=warnings,draft=draft)
     }
 
     private suspend fun assemble(

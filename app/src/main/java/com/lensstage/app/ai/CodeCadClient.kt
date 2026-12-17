@@ -8,6 +8,7 @@ import com.lensstage.app.domain.Model
 import com.lensstage.app.domain.MeshBudget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.TimeoutCancellationException
@@ -20,7 +21,7 @@ data class CodeCadResult(val model: Model.CodeMesh, val report: CompileReport, v
 }
 data class CodePreset(val title: String, val shortLabel: String, val prompt: String, val code: String)
 
-internal class CustomMeshUnavailable(val reason: String) :
+internal class CustomMeshUnavailable(val reason: String, val localToModel: Boolean = false) :
     IllegalStateException("已保留片场 · $reason，请重试或选用灵感片场")
 
 internal class CodeCadClient(private val transport: AiTransport = ArkTransport) {
@@ -46,6 +47,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         val cleanPrompt = prompt.trim().ifBlank { "造一座精致 3D 电影布景道具" }
         val derivedTitle = title ?: deriveTitle(cleanPrompt)
         var reason = "无 Key"
+        var localFailure = false
         if (llm.llmReady) {
             try {
                 val supportsVision = !llm.base.contains("deepseek.com", ignoreCase = true)
@@ -61,14 +63,17 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                     validate = validate
                 )
             } catch (e: TimeoutCancellationException) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                localFailure = true
                 reason = "40 秒超时"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                localFailure = e is CodeCadException || e is org.json.JSONException
                 reason = failureReason(e, config)
             }
         }
-        if (requireGenerated) throw CustomMeshUnavailable(reason)
+        if (requireGenerated) throw CustomMeshUnavailable(reason, localFailure)
         val preset = fallback ?: matchPreset(cleanPrompt)
         val (model, report) = CodeCadEngine.compileToModel(preset.title, preset.code, budget)
         CodeCadResult(model, report, "离线示范代码 · $reason", fallbackReason = reason)

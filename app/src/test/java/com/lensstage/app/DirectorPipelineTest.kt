@@ -10,6 +10,50 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorPipelineTest {
+    @Test fun partialBuildRemapsRelationsAndRetriesOnlyFailedSources(): Unit = runBlocking {
+        val plan = """{"focus":"bad","nodes":[
+            {"id":"bad","kind":"mesh","brief":"base","at":[-3,0,0],"size":[1,1,1]},
+            {"id":"copy","copyOf":"bad","at":[3,0,0]},
+            {"id":"child","kind":"block","on":"bad","at":[-3,0,0],"size":[0.2,0.1,0.2]},
+            {"id":"actor","kind":"actor","at":[0,0,2]},
+            {"id":"good","kind":"mesh","brief":"post","at":[0,0,-1]}
+        ],"relations":[{"kind":"visible","subject":"actor","target":"bad"},
+            {"kind":"facing","subject":"actor","target":"good"}]}"""
+        val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var retry = false
+        val client = SceneBlueprintClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings,route: String,body: JSONObject): JSONObject {
+                val request = body.getJSONArray("messages").getJSONObject(1).getString("content")
+                calls += request
+                val answer = when (request) {
+                    "build" -> plan
+                    "base" -> if (retry) "box(1,1,1)" else "box(1,)"
+                    "post" -> "box(.3,1,.3)"
+                    else -> error("Unexpected request")
+                }
+                return JSONObject().put("choices",JSONArray().put(JSONObject().put("message",
+                    JSONObject().put("content",answer))))
+            }
+        })
+        val config = AiSettings(key="fixture")
+        val partial = client.buildProgressive(config,"build",null,Style.SUN,false,{},{})
+        assertTrue(partial.source.contains("部分完成"))
+        assertEquals(listOf("actor","good"),partial.props.mapNotNull { it.direction?.key })
+        assertEquals(listOf(BlockingIntent("facing",0,1)),directionIntents(partial.props))
+        assertEquals(partial.props.size,partial.props.map { it.id }.toSet().size)
+        assertEquals(3,partial.warnings.count { it.startsWith("待补") })
+        val draft = checkNotNull(partial.draft)
+        val cached = draft.completed.getValue("good")
+        val before = calls.size
+        retry = true
+        val restored = client.retryMissing(config,draft)
+        assertEquals(listOf("base"),calls.drop(before))
+        assertNull(restored.draft)
+        assertSame(cached,restored.props[4].model)
+        assertEquals(5, restored.props.count { it.direction != null })
+        assertEquals(2,directionIntents(restored.props).size)
+    }
+
     @Test fun removingAContactOnRetryCannotHideADisconnectedAssembly(): Unit = runBlocking {
         val bad = """part("rail") { box(1,.1,.1) }
             part("leg") { translate(2,0,0) { box(.1,1,.1) } } join("rail","leg")"""
