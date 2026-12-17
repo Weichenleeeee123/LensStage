@@ -679,7 +679,7 @@ object CodeCadEngine {
                     val end = parseVec3(param("end"), line)
                     val dx = end.x - start.x; val dy = end.y - start.y; val dz = end.z - start.z
                     val length = sqrt(dx * dx + dy * dy + dz * dz)
-                    if (length < 1e-5f) throw CodeCadException("${cmd.name} 的 start、end 应为两个不同的点", line)
+                    if (length < 1e-5f) throw degenerateSpan(cmd.name, start, end, line)
                     val rb = if (cmd.name == "rod") posDim(param("r"), line) else nonNegDim(param("rb"), line)
                     val rt = if (cmd.name == "rod") rb else nonNegDim(param("rt"), line)
                     if (rb < 1e-4f && rt < 1e-4f) throw CodeCadException("${cmd.name} 半径不能同时为 0", line)
@@ -873,7 +873,7 @@ object CodeCadEngine {
                     val end = parseVec3(param("end"), line)
                     val delta = end + start * -1f
                     val length = sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z)
-                    if (length < 1e-5f) throw CodeCadException("${cmd.name} 的 start、end 应为两个不同的点", line)
+                    if (length < 1e-5f) throw degenerateSpan(cmd.name, start, end, line)
                     if (cmd.name == "along") {
                         val count = amount("count", 2..64)
                         if (asDouble(param("count"), line) != count.toDouble()) {
@@ -1018,6 +1018,9 @@ object CodeCadEngine {
             collector.emit(raw, transform, brush.shade, brush.color, brush.emissive, line, floatingDepth > 0)
         }
 
+        private fun degenerateSpan(name: String, start: V3, end: V3, line: Int) =
+            CodeCadException("$name 的 start、end 应为两个不同的点，实际 start=$start，end=$end，长度小于 0.00001m", line)
+
         private fun evalExpr(expr: Expr, scope: Scope): Any = when (expr) {
             is Expr.Num -> expr.value
             is Expr.Str -> expr.value
@@ -1039,14 +1042,16 @@ object CodeCadEngine {
                 step(expr.line)
                 val array = evalExpr(expr.target, scope) as? List<*>
                     ?: throw CodeCadException("只能对三维点/数组访问 .${expr.field}", expr.line)
-                val idx = when (expr.field) {
-                    "x", "r" -> 0
-                    "y", "g" -> 1
-                    "z", "b" -> 2
-                    else -> throw CodeCadException("不支持的属性 '.${expr.field}'（仅支持 .x / .y / .z）", expr.line)
+                if (expr.field == "length" || expr.field == "size") array.size.toDouble() else {
+                    val idx = when (expr.field) {
+                        "x", "r" -> 0
+                        "y", "g" -> 1
+                        "z", "b" -> 2
+                        else -> throw CodeCadException("不支持的属性 '.${expr.field}'（可用 .x / .y / .z / .length）", expr.line)
+                    }
+                    if (idx >= array.size) throw CodeCadException("数组长度 ${array.size} 不足以读取 .${expr.field}", expr.line)
+                    array[idx]!!
                 }
-                if (idx >= array.size) throw CodeCadException("数组长度 ${array.size} 不足以读取 .${expr.field}", expr.line)
-                array[idx]!!
             }
             is Expr.Unary -> {
                 val v = evalExpr(expr.inner, scope)

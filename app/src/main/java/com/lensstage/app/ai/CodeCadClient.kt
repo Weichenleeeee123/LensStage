@@ -126,6 +126,8 @@ $currentCode
     private fun appendRepair(messages: JSONArray, code: String, error: CodeCadException) {
         val detail = error.message.orEmpty()
         val guidance = when {
+            "实际 start=" in detail -> "两端表达式求值后重合。修改锚点，连接到不同的支撑点；不要仅改半径或分段数。"
+            "=>" in code && "无法识别" in detail -> "DSL 不支持定义函数或箭头函数。直接在调用处用 let 展开计算。"
             "连接" in detail || "净空" in detail -> "按指出的装配约束修正真实几何，保留所有 part 和 join，不得删掉约束。"
             "截断" in detail || "EOF" in detail -> "已有代码过长。请从头写紧凑版本，保留关键轮廓和装配约束，控制在 110 行内；用 mirror/along/for 替代重复件，避免逐行列点。不要接着残缺语句续写。"
             "loft" in detail -> "尖端、薄面、褶皱、非平行截面请直接换成共享边的 facet(a,b,c) 三角面拼接或 dome()/extrude()，勿再使用重合点或扭曲截面。如确实需要实心放样，沿 Z 轴时第一圈所有 z=0，第二圈所有 z=1，每圈按一致绕序排列。"
@@ -134,9 +136,14 @@ $currentCode
             "超出" in detail || "上限" in detail -> "保持数量和主轮廓，优先减少圆周分段和重复装饰。"
             else -> "按语法逐项核对参数数量及变换的嵌套顺序。"
         }
-        messages.put(JSONObject().put("role", "assistant").put("content", code))
+        // Retain the original brief and only the latest failed source, never a chain of stale versions.
+        while (messages.length() > 2) messages.remove(messages.length() - 1)
+        val format = if (error.line > 0 && "截断" !in detail) {
+            """优先返回 JSON {"find":"唯一匹配的原文片段","replace":"替换后的完整片段"}，不含行号。多处独立错误可返回完整 DSL。"""
+        } else "仅输出完整可执行建模代码。"
+        messages.put(JSONObject().put("role", "assistant").put("content", code.take(64000)))
         messages.put(JSONObject().put("role", "user").put(
-            "content", "建模代码编译失败：${detail.take(600)}。$guidance 保留主体特征与比例，勿用 floating 逃避检查。仅输出完整可执行建模代码。"
+            "content", "建模检查未通过：${detail.take(600)}\n${MeshRepair.location(code,error.line)}\n$guidance 保留主体特征与比例，勿用 floating 逃避检查。$format"
         ))
     }
 
@@ -193,6 +200,8 @@ $code
     ): CodeCadResult {
         val isDeepSeek = config.base.contains("deepseek.com", ignoreCase = true)
         val requiredJoints = mutableSetOf<Set<String>>()
+        var previous = messages.optJSONObject(2)?.optString("content")
+        val failed = mutableSetOf<String>()
         for (attempt in 0..repairs) {
             val choice = withTimeout(40_000L) {
                 val body = JSONObject().put("model", config.vision).put("messages", messages)
@@ -204,9 +213,11 @@ $code
                 val reply = transport.post(config, "chat/completions", body)
                 reply.getJSONArray("choices").getJSONObject(0)
             }
-            val code = stripCodeFence(choice.getJSONObject("message").getString("content"))
+            val response = stripCodeFence(choice.getJSONObject("message").getString("content"))
+            var code = previous ?: response
             try {
                 if (choice.optString("finish_reason") == "length") throw CodeCadException("模型输出被截断")
+                code = previous?.let { MeshRepair.apply(it, response) } ?: response
                 val (model, report) = CodeCadEngine.compileGeneratedToModel(title, code, budget)
                 requiredJoints.addAll(report.joints)
                 if (!report.joints.containsAll(requiredJoints))
@@ -215,22 +226,15 @@ $code
                 return CodeCadResult(model, report, if (attempt == 0) source else repairedSource)
             } catch (error: CodeCadException) {
                 requiredJoints.addAll(error.requiredJoints)
-                if (attempt == repairs) throw error
+                if (attempt == repairs || !failed.add(response)) throw error
+                previous = code
                 appendRepair(messages, code, error)
             }
         }
         error("建模请求未执行")
     }
 
-    internal fun stripCodeFence(raw: String): String {
-        val trimmed = raw.trim()
-        if (!trimmed.startsWith("```")) return trimmed
-        val nl = trimmed.indexOf('\n')
-        if (nl < 0) return trimmed
-        val rest = trimmed.substring(nl + 1)
-        val end = rest.lastIndexOf("```")
-        return if (end >= 0) rest.substring(0, end).trim() else rest.trim()
-    }
+    internal fun stripCodeFence(raw: String): String = MeshRepair.source(raw)
 
     private fun deriveTitle(prompt: String): String {
         val compact = prompt.replace(Regex("[\\s，。！？,.!?]+"), "")
@@ -248,6 +252,7 @@ $code
         internal const val SYSTEM_PROMPT = """你是 LensStage 电影道具参数化建模师。只输出可执行 DSL，不要解释、注释外废话或 Markdown 说明。单位为米，+Y 向上，+X 向右，+Z 朝向镜头；局部原点固定在底面中心 y=0。
 
 ## 空间装配铁律（写代码前必须逐项心算对齐）
+只使用 DSL 内置命令，不定义函数，不使用箭头函数或 HTML。数组长度用 .length。连接杆的两个端点求值后须不同。修复回合若明确要求 JSON 局部替换，按修复指令输出。
 复杂物体先理清功能传递路径。用 part("名称") { ... } 分组关键构件，末尾用 join("名称甲","名称乙") 逐对声明直接接触。part 不嵌套，内部可用任意变换、循环和材质。只接触底座不代表构件彼此接触。跨接件两端都要有 join。沿同一轴的构件共用轴线坐标，接头让表面相交约 0.005 米。不要把分离物件、空腔或仅视觉相邻的物体声明为接触。有指定连接表时须逐字沿用组名并列出全部 join。简单物体可不用分组。
 1. **共享基准坐标变量**：先用 `let` 声明关键高程、跨距与轴心（如 `let seatY = 0.45; let wheelR = 0.34; let topY = 0.76`），所有相邻部件引用同一组变量并咬合 `0.005..0.02` 米。禁止任意独立零件浮空（编译器会严格拦截间距 > 0.04m 的悬空件）。
 2. **禁止穿模刺穿**：腿/立柱用 `rod([x,0,z], [xTop, topY-0.01, zTop], r)`，终点必须停在台面/座板**内部或下沿**，严禁穿出座面上表面！

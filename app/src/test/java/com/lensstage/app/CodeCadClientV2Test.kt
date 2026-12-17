@@ -5,6 +5,9 @@ import com.lensstage.app.ai.AiTransport
 import com.lensstage.app.ai.ArkTransport
 import com.lensstage.app.ai.CodeCadClient
 import com.lensstage.app.ai.ScoredMeshReview
+import com.lensstage.app.ai.MeshRepair
+import com.lensstage.app.domain.CodeCadException
+import org.junit.Assert.assertThrows
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +19,51 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CodeCadClientV2Test {
+    @Test fun syntaxCleanupAndExactRepairsUseOnlyTheCurrentSource(): Unit = runBlocking {
+        val source = "let pts=[[0,0,0],[1,0,0]]\nrod(pts[0],pts[pts.length-2],.02)"
+        var calls = 0
+        val client = CodeCadClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                val messages = body.getJSONArray("messages")
+                val reply = when (++calls) {
+                    1 -> "```dsl\n$source\n```\n</answer>"
+                    2 -> {
+                        assertEquals(source,messages.getJSONObject(2).getString("content"))
+                        val diagnostic = messages.getJSONObject(3).getString("content")
+                        assertTrue(diagnostic.contains("start=V3"))
+                        assertTrue(diagnostic.contains("2 | rod("))
+                        JSONObject().put("find","pts.length-2").put("replace","pts.length-1").toString()
+                    }
+                    else -> error("Unexpected retry")
+                }
+                return JSONObject().put("choices",JSONArray().put(JSONObject()
+                    .put("message",JSONObject().put("content",reply))))
+            }
+        })
+        val result = client.generate(AiSettings(key="fixture"),"横杆",requireGenerated=true)
+        assertEquals(2,calls)
+        assertEquals(source.replace("length-2","length-1"),result.model.code)
+        assertThrows(CodeCadException::class.java) {
+            MeshRepair.apply(source,"""{"find":"pts","replace":"other"}""")
+        }
+        assertThrows(CodeCadException::class.java) {
+            MeshRepair.apply(source,"""{"find":"missing","replace":"x"}""")
+        }
+    }
+
+    @Test fun unchangedInvalidResponseEndsRetryLoop(): Unit = runBlocking {
+        var calls = 0
+        val client = CodeCadClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                calls++
+                return JSONObject().put("choices",JSONArray().put(JSONObject()
+                    .put("message",JSONObject().put("content","box(1,)"))))
+            }
+        })
+        assertTrue(runCatching { client.generate(AiSettings(key="fixture"),"无效",requireGenerated=true) }.isFailure)
+        assertEquals(2,calls)
+    }
+
     @Test
     fun deepSeekRequestsDisableThinkingAndUse6144TokensWhileArkStaysCompatible() = runBlocking {
         val captured = mutableListOf<JSONObject>()

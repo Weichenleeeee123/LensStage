@@ -31,7 +31,8 @@ class SceneRecoveryTest {
             SceneBlueprintClient(replies).build(online, "大风车", null, Style.SUN)
         }.exceptionOrNull()
         assertTrue(invalid is CustomMeshUnavailable && invalid.reason.contains("第 1 行"))
-        assertEquals(4, replies.requests)
+        // Plan, first model, one identical failure. A duplicate must not consume another repair.
+        assertEquals(3, replies.requests)
     }
 
     @Test fun unknownInvalidOrUnplaceableDressingCannotDisappearFromAnOnlinePlan() = runBlocking {
