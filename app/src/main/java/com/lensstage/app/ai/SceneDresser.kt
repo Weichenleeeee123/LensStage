@@ -56,7 +56,7 @@ internal const val DRESSER_SYSTEM_PROMPT = """你是电影美术指导与片场�
    - 前景侧缘：在镜头左右边缘留出有层次的局部轮廓（避免挡住中心主体与视线走廊）；
    - 中景生活/动作痕迹：借助现有桌面/台面（on 填已有物件 ID）或家具旁（near+side+gap）放器物、灯具、工具、座椅等；
    - 背景墙面与周界锚点：室内贴三面墙补挂画/壁灯/边柜/书架（避开门窗），室外在周边空地补树木、岩块、路灯、石阶、招牌、围栏或远景轮廓。
-3. 最多使用 5 种独立 "kind":"mesh"，同类多件（如树木、岩块、椅子、灯笼、画框、货箱）务必用 "copyOf" 复用，轻松组出 8–12 件集群与节奏变化；也可用 "table"/"shelf"/"column"/"panel"（不建造多余空白大 block）。
+3. 最多使用 7 种独立 "kind":"mesh"，同类多件（如树木、岩块、椅子、灯笼、画框、货箱）务必用 "copyOf" 复用，并将最撑起画面结构的大中件排在数组前面；也可用 "table"/"shelf"/"column"/"panel"（不建造多余空白大 block）。
 4. 绝对禁止创建 actor、door、window，绝对禁止新建包围全场的房间墙壁或超大地面板；严禁违背用户明确提出的“不要某物/极简/只要这几件”要求（若用户要求空旷极简，返回 {"nodes":[]}）。
 5. 为各件分配协调且有明暗对比的 "tint"（[r,g,b]，0.08..0.92），让桌面物、墙饰、建筑与自然陈设层次分明。
 
@@ -68,7 +68,7 @@ internal fun buildDressingPrompt(
     script: String,
     layoutItems: List<Prop>,
     maxNodes: Int = 12,
-    maxMeshes: Int = 5,
+    maxMeshes: Int = 7,
 ): String = buildString {
     fun fmt(v: Float) = String.format(Locale.US, "%.2f", v)
     fun vec(v: V3) = "(${fmt(v.x)},${fmt(v.y)},${fmt(v.z)})"
@@ -122,7 +122,7 @@ internal fun decodeDressingPlan(
     raw: String,
     existingKeys: Set<String>,
     maxNodes: Int = 12,
-    maxMeshes: Int = 5,
+    maxMeshes: Int = 7,
 ): List<DressingNode> {
     val clean = MeshRepair.source(raw)
     val root = try {
@@ -204,7 +204,7 @@ internal suspend fun requestDressingPlan(
     script: String,
     layoutItems: List<Prop>,
     maxNodes: Int = 12,
-    maxMeshes: Int = 5,
+    maxMeshes: Int = 7,
 ): List<DressingNode> = withContext(Dispatchers.Default) {
     val llm = config.forLlm()
     if (!llm.llmReady) return@withContext emptyList()
@@ -250,7 +250,7 @@ internal suspend fun compileDressingModels(
     val perT = minOf(remainingTriangles / totalMeshInstances, 5200)
     if (perV < 120 || perT < 120) return emptyMap()
     val budget = MeshBudget(perV, perT)
-    val gate = Semaphore(5)
+    val gate = Semaphore(7)
     return coroutineScope {
         val jobs = unique.map { n ->
             async {

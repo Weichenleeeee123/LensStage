@@ -150,6 +150,7 @@ $currentCode
     private fun appendRepair(messages: JSONArray, code: String, error: CodeCadException) {
         val detail = error.message.orEmpty()
         val guidance = when {
+            "代码块" in detail -> "所有 translate/rotate/mirror/material 都必须用 { ... } 外层包住几何体，严禁写成 box(...) translate(...)，请整篇修正所有同类行。"
             "实际 start=" in detail -> "两端表达式求值后重合。修改锚点，连接到不同的支撑点；不要仅改半径或分段数。"
             "=>" in code && "无法识别" in detail -> "DSL 不支持定义函数或箭头函数。直接在调用处用 let 展开计算。"
             "连接" in detail || "净空" in detail -> "按指出的装配约束修正真实几何，保留所有 part 和 join，不得删掉约束。"
@@ -162,7 +163,8 @@ $currentCode
         }
         // Retain the original brief and only the latest failed source, never a chain of stale versions.
         while (messages.length() > 2) messages.remove(messages.length() - 1)
-        val format = if (error.line > 0 && "截断" !in detail) {
+        val multiLineIssue = "代码块" in detail || "检测到 " in detail
+        val format = if (error.line > 0 && "截断" !in detail && !multiLineIssue) {
             """优先返回 JSON {"find":"唯一匹配的原文片段","replace":"替换后的完整片段"}，不含行号。多处独立错误可返回完整 DSL。"""
         } else "仅输出完整可执行建模代码。"
         messages.put(JSONObject().put("role", "assistant").put("content", code.take(64000)))
@@ -276,11 +278,18 @@ $code
 
     companion object {
         internal const val SCENE_PROP_PROMPT = """为片场搭建高辨识度白模道具。只输出可执行 DSL，无 Markdown。尺寸、支撑面、开口与可站立净空优先。用清晰体块组合与 2 到 4 组特征结构表达一眼可辨识的白模造型（约 35 到 75 行，用 2 到 4 组明度差异清晰的 material(r,g,b) 区分主次材质），保留支撑面、开口与净空，禁止悬空，避免复杂放样。不要给道具额外加地面、人物或背景。
-单位米，+Y 向上，正面 +Z，底面中心原点 y=0。先用 let 定义共享高度和支点。box(w,h,d)、rounded_box(w,h,d,r=0.02)、cylinder(r,h,segs=24)、frustum(rb,rt,h,segs=20)、sphere(r,12)、disc(r,厚度,axis="x"|"y"|"z")、ring(R,r,axis="x"|"y"|"z") 均以几何中心定位；wedge(w,h,d) 与 dome(r,h,segs=16,thickness=0.015) 外缘在局部 y=0；wheel(r,width,rim=0.22,spokes=8,axis="x"|"z") 落地中心放 y=r；lathe([[r,y],...],segs=16,open=true,thickness=0.008) 适合杯瓶伞盆；arc_tube([x,y,z],r,startDeg,endDeg,tubeR,axis="z") 适合弯管扶手；rod([x,y,z],[x,y,z],r) 与 taper_rod([x,y,z],[x,y,z],rb,rt) 连接两个不同点；extrude([[x,y],...],深度) 沿 Z 对称挤出；也可直接用 arch(span,h,d,thick)、gable_roof(w,h,d,overhang)、lantern(r,h)。部件相接或相交 0.005 米，禁止间距大于 0.04 米。顶部不可封死指定开口。
-translate(x,y,z){...}、rotate(x,y,z){...}（角度）、mirror("x",中心坐标){...}、mirror("z",中心坐标){...}、for(i in 0..<4){...}、material(r,g,b)（0到1）可组合。不要定义函数。仅在明确给出必需连接时使用 part("组名"){...} 和 join("组名甲","组名乙")，组名必须一致。收到局部修复请求时可按要求返回 JSON。"""
+语法铁律（错一条即失败）：所有 translate/rotate/mirror/material 必须用 { ... } 外层包住叶子几何体，严禁把 translate(...) 写在 box/cylinder 后面！box(w,h,d)、rounded_box(w,h,d,r=0.02)、cylinder(r,h,segs=24)、frustum(rb,rt,h,segs=20)、sphere(r,12)、disc(r,厚度,axis="x"|"y"|"z")、ring(R,r,axis="x"|"y"|"z") 均以几何中心为 (0,0,0)，底面位于 baseY 时必须外包 translate(x, baseY + h/2, z) { box(w,h,d) }；相邻件咬合 >= 0.005m，严禁悬空碎片（间距 > 0.04m）。
+完整原语：wedge(w,h,d) 与 dome(r,h,segs=16,thickness=0.015) 底缘在局部 y=0；wheel(r,width,rim=0.22,spokes=8,axis="x"|"z") 落地中心放 y=r；lathe([[r,y],...],segs=16,open=true,thickness=0.008) 适合杯瓶伞盆；arc_tube([x,y,z],r,startDeg,endDeg,tubeR,axis="z") 适合弯管扶手；rod([x,y,z],[x,y,z],r) 与 taper_rod([x,y,z],[x,y,z],rb,rt) 连接两点；extrude([[x,y],...],深度) 沿 Z 挤出；arch(span,h,d,thick)、gable_roof(w,h,d,overhang)、lantern(r,h)。可用 let h=1.0; for(i in 0..<4){...}; mirror("x",cx){...}; mirror("z",cz){...}。不要定义函数。仅明确需要连接时使用 part/join。
+范式（所有高度从 y=0 向上累加，变换永远外包几何体）：
+let b=0.12; let m=0.80; let t=0.06
+material(0.45,0.34,0.24){ translate(0,b/2,0){ box(0.86,b,0.86) } }
+material(0.62,0.48,0.34){ translate(0,b+m/2-0.01,0){ rounded_box(0.78,m,0.78,0.02) } }
+material(0.84,0.78,0.70){ translate(0,b+m+t/2-0.02,0){ rounded_box(0.90,t,0.90,0.015) } }"""
 
         internal const val DRESSING_PROP_PROMPT = """为片场环境陈设搭建轻量高辨识度白模。只输出可执行 DSL，无 Markdown。控制为 20 到 45 行，用 2 组左右明度对比清晰的 material(r,g,b) 与简洁轮廓一眼认出物体；不要额外加地面、墙体或人物，不需要 part/join。
-单位米，+Y 向上，正面 +Z，底面中心 y=0。可用原语：box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h,segs=18)、frustum(rb,rt,h,segs=16)、sphere(r,12)、disc(r,h,axis="z"|"y")、ring(R,r,axis="z"|"y")、wheel(r,w,axis="z"|"x")、dome(r,h,segs=14,thickness=0.012)、lathe([[r,y],...],14,open=true,thickness=0.008)、wedge(w,h,d)、arc_tube([x,y,z],r,a,b,tubeR,axis="z")、rod(p1,p2,r)、taper_rod(p1,p2,rb,rt)、lantern(r,h)、gable_roof(w,h,d,overhang)。部件相接咬合 >=0.005m，严禁悬空。"""
+语法铁律：translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁把 translate 写在 box/cylinder 后面！box/rounded_box/cylinder/frustum 以中心为原点，底面在 baseY 须外包 translate(x, baseY + h/2, z) { ... }；部件咬合 >= 0.005m，严禁悬空。
+范式：let h=0.45; material(0.5,0.38,0.25){ translate(0,h/2,0){ rounded_box(0.5,h,0.4,0.02) } }
+可用原语：box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h,segs=18)、frustum(rb,rt,h,segs=16)、sphere(r,12)、disc(r,h,axis="z"|"y")、ring(R,r,axis="z"|"y")、wheel(r,w,axis="z"|"x")、dome(r,h,segs=14,thickness=0.012)、lathe([[r,y],...],14,open=true,thickness=0.008)、wedge(w,h,d)、arc_tube([x,y,z],r,a,b,tubeR,axis="z")、rod(p1,p2,r)、taper_rod(p1,p2,rb,rt)、lantern(r,h)、gable_roof(w,h,d,overhang)。"""
 
         internal const val SYSTEM_PROMPT = """你是 LensStage 电影道具参数化建模师。只输出可执行 DSL，不要解释、注释外废话或 Markdown 说明。单位为米，+Y 向上，+X 向右，+Z 朝向镜头；局部原点固定在底面中心 y=0。
 
