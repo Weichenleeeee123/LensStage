@@ -3,10 +3,6 @@ package com.lensstage.app.ai
 import com.lensstage.app.domain.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -15,6 +11,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -47,21 +44,21 @@ private val dressingDefaultSizes = mapOf(
     "panel" to V3(1.4f, 1.8f, .10f),
 )
 
-internal const val DRESSER_SYSTEM_PROMPT = """你是电影美术指导与片场置景师。第一阶段已完成主演站位、核心结构、门窗、视线通道与推荐机位；你的任务是在不破坏任何通道、视线与核心表演区的前提下，为当前室内或户外片场自由补充 6 到 12 件贴合地点与时代的生活/工作/自然陈设，让画面从“空毛坯”变成真实可拍的立体片场。
+internal const val DRESSER_SYSTEM_PROMPT = """你是电影美术指导与片场置景师。第一阶段已完成主演站位、核心建筑/地貌、门窗、视线通道与真实摄影机机位；你的任务是在绝不挡住任何通道、视线与核心表演区的前提下，严格结合已给出的人眼视锥分区与支撑面坐标，为当前室内或户外片场自由补充 6 到 12 件贴合剧本与时代的立体陈设，让画面从“毛坯白模”成为丰富真实的立体片场。
 只返回一个严格 JSON 对象：{"nodes":[...]}。
 
 创作原则：
-1. 无论室内房间还是室外山野/街巷/庭院/码头/废墟，都要根据剧本地点构思真正有辨识度的层次物件，不要套用千篇一律的模板。
-2. 构建前中后三层景深：
-   - 前景侧缘：在镜头左右边缘留出有层次的局部轮廓（避免挡住中心主体与视线走廊）；
-   - 中景生活/动作痕迹：借助现有桌面/台面（on 填已有物件 ID）或家具旁（near+side+gap）放器物、灯具、工具、座椅等；
-   - 背景墙面与周界锚点：室内贴三面墙补挂画/壁灯/边柜/书架（避开门窗），室外在周边空地补树木、岩块、路灯、石阶、招牌、围栏或远景轮廓。
-3. 最多使用 7 种独立 "kind":"mesh"，同类多件（如树木、岩块、椅子、灯笼、画框、货箱）务必用 "copyOf" 复用，并将最撑起画面结构的大中件排在数组前面；也可用 "table"/"shelf"/"column"/"panel"（不建造多余空白大 block）。
-4. 绝对禁止创建 actor、door、window，绝对禁止新建包围全场的房间墙壁或超大地面板；严禁违背用户明确提出的“不要某物/极简/只要这几件”要求（若用户要求空旷极简，返回 {"nodes":[]}）。
-5. 为各件分配协调且有明暗对比的 "tint"（[r,g,b]，0.08..0.92），让桌面物、墙饰、建筑与自然陈设层次分明。
+1. 无论室内房间还是室外山野/街巷/庭院/码头/废墟，都要围绕已有物体、承托台面和真实机位视锥设计有故事感的层次陈设，绝不套模板、绝不与已锁定物件抢中央表演区。
+2. 用好提示词给出的景深三层分区：
+   - 前景左右翼构图区：在提示词给出的前景左右侧翼坐标附近摆局部衬景或绿植/路桩/灯具（只做边缘衬托，切勿堵在机位中心视线线上）；
+   - 中景桌面/邻接陈设：优先利用提示词列出的可承托台面（on 填已有台面 ID）或锚点旁（near+side+gap）放置器物、台灯、工具、杂物、座椅；
+   - 背景墙面/户外周界远景：室内沿 left/right/back 三面墙补挂画/壁灯/边柜/书架（避开门窗洞口）；室外在台面周边与远景地平线补山石、树木、灌木、路灯、围栏或屋舍剪影。
+3. 最多使用 7 种独立 "kind":"mesh"，同类多件（如树木、山石、椅凳、灯笼、画框、货箱、草丛）务必用 "copyOf" 复用，并将最撑起画面骨架的大中件排在数组前面；也可用 "table"/"shelf"/"column"/"panel"（禁止建造空白大 block）。
+4. 绝对禁止创建 actor、door、window，绝对禁止新建包围全场的墙壁或超大地面板；严禁违背用户“极简/空荡/只要这些”的要求（满足该条件返回 {"nodes":[]}）。
+5. 为各件分配协调且有明暗层次的 "tint"（[r,g,b]，0.08..0.92），让前景、中景台面、墙饰与远景层次分明。
 
 节点格式：
-{"id":"短英文ID","name":"简短中文名","kind":"mesh|table|shelf|column|panel|block","at":[x,y,z],"size":[w,h,d],"yaw":0,"brief":"清晰的白模造型、部件比例与2组配色要求","copyOf":"可选复用ID","on":"可选已有支撑物ID","wall":"可选back|left|right","near":"可选已有目标ID","side":"可选front|back|left|right","gap":0.15,"tint":[0.5,0.4,0.3],"count":4}"""
+{"id":"短英文ID","name":"简短中文名","kind":"mesh|table|shelf|column|panel|block","at":[x,y,z],"size":[w,h,d],"yaw":0,"brief":"清晰的白模造型、2~3个特征构件与2组配色","copyOf":"可选复用ID","on":"可选已有台面ID","wall":"可选back|left|right","near":"可选已有目标ID","side":"可选front|back|left|right","gap":0.15,"tint":[0.5,0.4,0.3],"count":4}"""
 
 internal fun buildDressingPrompt(
     graph: DirectorGraph,
@@ -69,27 +66,48 @@ internal fun buildDressingPrompt(
     layoutItems: List<Prop>,
     maxNodes: Int = 12,
     maxMeshes: Int = 7,
+    solvedCamera: CameraSetup = graph.camera,
 ): String = buildString {
     fun fmt(v: Float) = String.format(Locale.US, "%.2f", v)
     fun vec(v: V3) = "(${fmt(v.x)},${fmt(v.y)},${fmt(v.z)})"
 
     appendLine("剧本指令：${script.trim().take(240)}")
     appendLine("导演简报：${graph.beat}")
-    if (graph.setDressing.isNotBlank()) appendLine("重点美术方向：${graph.setDressing}")
+    appendLine("重点美术方向：${graph.setDressing.ifBlank { graph.beat }}")
     appendLine("氛围风格：${graph.style.name}")
     val r = graph.room
+    val boundsMinX = if (r != null) -r.x * .5f + .35f else -6.3f
+    val boundsMaxX = if (r != null) r.x * .5f - .35f else 6.3f
+    val boundsMinZ = if (r != null) studioDeck.center.z - r.z * .5f + .35f else -6.2f
+    val boundsMaxZ = if (r != null) studioDeck.center.z + r.z * .5f - .35f else 4.6f
     if (r != null) {
         val minZ = studioDeck.center.z - r.z * .5f
         val maxZ = studioDeck.center.z + r.z * .5f
         appendLine("室内空间范围：X [${fmt(-r.x * .5f)}, ${fmt(r.x * .5f)}], Y [0.00, ${fmt(r.y)}], Z [${fmt(minZ)}, ${fmt(maxZ)}]（前侧 +Z 敞开供摄影机）")
     } else {
-        appendLine("室外片场范围：X [-6.50, 6.50], Y [0.00, 7.20], Z [-6.40, 4.80]（无围墙，可在中远景、两侧和背景构图区自由造景）")
+        appendLine("室外片场范围：X [-6.50, 6.50], Y [0.00, 7.20], Z [-6.40, 4.80]（无围墙，可在两侧、台面边缘与远景构图区自由造景）")
     }
-    val cam = graph.camera.camera
-    appendLine("主摄影机：pos=${vec(cam.position)} yaw=${fmt(cam.yaw)} pitch=${fmt(cam.pitch)} focal=${graph.camera.focal}mm")
-    appendLine("已锁定物件（请勿重叠、勿堵门窗与通道）：")
+
+    val cam = solvedCamera.camera
+    val yawRad = Math.toRadians(cam.yaw.toDouble()).toFloat()
+    val fwdX = -sin(yawRad)
+    val fwdZ = -cos(yawRad)
+    val rightX = cos(yawRad)
+    val rightZ = -sin(yawRad)
+    val fgDist = if (r != null) min(3.2f, r.z * .38f) else 3.4f
+    val latOff = if (r != null) min(2.9f, r.x * .38f) else 3.2f
+    val leftWingX = (cam.position.x + fwdX * fgDist - rightX * latOff).coerceIn(boundsMinX, boundsMaxX)
+    val leftWingZ = (cam.position.z + fwdZ * fgDist - rightZ * latOff).coerceIn(boundsMinZ, boundsMaxZ)
+    val rightWingX = (cam.position.x + fwdX * fgDist + rightX * latOff).coerceIn(boundsMinX, boundsMaxX)
+    val rightWingZ = (cam.position.z + fwdZ * fgDist + rightZ * latOff).coerceIn(boundsMinZ, boundsMaxZ)
+
+    appendLine("真实最终机位：pos=${vec(cam.position)} yaw=${fmt(cam.yaw)} pitch=${fmt(cam.pitch)} focal=${solvedCamera.focal}mm")
+    appendLine("推荐前景左右翼参考坐标（严禁遮挡中心主视线）：左翼=(${fmt(leftWingX)},0.00,${fmt(leftWingZ)})，右翼=(${fmt(rightWingX)},0.00,${fmt(rightWingZ)})")
+
+    val supportRows = mutableListOf<String>()
+    appendLine("已锁定物件（请勿碰撞、勿堵门窗与通道）：")
     for (prop in layoutItems) {
-        if (prop.lamp != null || prop.buildRole == BuildRole.SHELL && prop.direction == null) continue
+        if (prop.lamp != null || (prop.buildRole == BuildRole.SHELL && prop.direction == null)) continue
         val key = prop.direction?.key ?: "item_${prop.id}"
         val b = propBounds(prop)
         val kindTag = when {
@@ -98,6 +116,18 @@ internal fun buildDressingPrompt(
             else -> "prop"
         }
         appendLine("- id=$key ($kindTag) 「${prop.label}」 pos=${vec(prop.position)} min=${vec(b.min)} max=${vec(b.max)}")
+        val w = b.max.x - b.min.x
+        val d = b.max.z - b.min.z
+        val h = b.max.y - b.min.y
+        if (prop.actorAsset == null && prop.buildRole != BuildRole.SHELL &&
+            b.max.y in .35f..1.45f && w >= .45f && d >= .35f && h >= .3f
+        ) {
+            supportRows += "- 台面 id=$key 「${prop.label}」 顶y=${fmt(b.max.y)} X[${fmt(b.min.x)}..${fmt(b.max.x)}] Z[${fmt(b.min.z)}..${fmt(b.max.z)}]"
+        }
+    }
+    if (supportRows.isNotEmpty()) {
+        appendLine("可摆放桌面物支撑台面（推荐用 on 填以下 ID 摆放小道具）：")
+        supportRows.forEach(::appendLine)
     }
     val openings = graph.nodes.filter { it.wall != null && it.kind in setOf("door", "window") }
     if (openings.isNotEmpty()) {
@@ -107,7 +137,7 @@ internal fun buildDressingPrompt(
         }
     }
     if (graph.relations.isNotEmpty()) {
-        appendLine("已锁定调度关系（切勿遮挡以下演员朝向、视线、行进路径或同框）：")
+        appendLine("已锁定调度关系禁区（切勿挡住以下演员朝向、视线、行进路径或同框）：")
         for (link in graph.relations) {
             val sName = if (link.subject < 0) "camera" else graph.nodes.getOrNull(link.subject)?.key ?: "${link.subject}"
             val tName = graph.nodes.getOrNull(link.target)?.key ?: "${link.target}"
@@ -197,6 +227,30 @@ internal fun decodeDressingPlan(
     return accepted
 }
 
+private val sectionHeaderRegex = Regex("""^\s*(?:[*_`#]+\s*)?={2,}\s*([A-Za-z0-9_.\-]+)\s*={2,}(?:\s*[*_`#]+)?\s*$""")
+
+internal fun parseBatchedDsl(raw: String, validIds: Set<String>): Map<String, String> {
+    if (validIds.isEmpty()) return emptyMap()
+    val sections = linkedMapOf<String, MutableList<String>>()
+    var currentId: String? = null
+    for (line in raw.replace("\r\n", "\n").lines()) {
+        val m = sectionHeaderRegex.matchEntire(line)
+        if (m != null) {
+            val id = m.groupValues[1]
+            currentId = if (id in validIds) id.also { sections.getOrPut(it) { mutableListOf() } } else null
+            continue
+        }
+        currentId?.let { sections.getValue(it) += line }
+    }
+    val parsed = sections.mapValues { (_, lines) -> MeshRepair.source(lines.joinToString("\n")) }
+        .filterValues { it.isNotBlank() }
+    if (parsed.isEmpty() && validIds.size == 1) {
+        val singleClean = MeshRepair.source(raw)
+        if (singleClean.isNotBlank()) return mapOf(validIds.single() to singleClean)
+    }
+    return parsed
+}
+
 internal suspend fun requestDressingPlan(
     transport: AiTransport,
     config: AiSettings,
@@ -205,11 +259,12 @@ internal suspend fun requestDressingPlan(
     layoutItems: List<Prop>,
     maxNodes: Int = 12,
     maxMeshes: Int = 7,
+    solvedCamera: CameraSetup = graph.camera,
 ): List<DressingNode> = withContext(Dispatchers.Default) {
     val llm = config.forLlm()
     if (!llm.llmReady) return@withContext emptyList()
     try {
-        val userPrompt = buildDressingPrompt(graph, script, layoutItems, maxNodes, maxMeshes)
+        val userPrompt = buildDressingPrompt(graph, script, layoutItems, maxNodes, maxMeshes, solvedCamera)
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", DRESSER_SYSTEM_PROMPT))
             .put(JSONObject().put("role", "user").put("content", userPrompt))
@@ -235,50 +290,115 @@ internal suspend fun requestDressingPlan(
     }
 }
 
-internal suspend fun compileDressingModels(
-    models: CodeCadClient,
+internal suspend fun compileDressingBatch(
+    transport: AiTransport,
     config: AiSettings,
     graph: DirectorGraph,
     nodes: List<DressingNode>,
     remainingVertices: Int,
     remainingTriangles: Int,
-): Map<String, Model.CodeMesh> {
+): Map<String, Model.CodeMesh> = withContext(Dispatchers.Default) {
     val unique = nodes.filter { it.kind == "mesh" && it.copyOf == null }
-    if (unique.isEmpty()) return emptyMap()
+    if (unique.isEmpty()) return@withContext emptyMap()
+    val llm = config.forLlm()
+    if (!llm.llmReady) return@withContext emptyMap()
+
     val totalMeshInstances = nodes.count { it.kind == "mesh" }.coerceAtLeast(1)
     val perV = minOf(remainingVertices / totalMeshInstances, 3200)
     val perT = minOf(remainingTriangles / totalMeshInstances, 5200)
-    if (perV < 120 || perT < 120) return emptyMap()
+    if (perV < 120 || perT < 120) return@withContext emptyMap()
     val budget = MeshBudget(perV, perT)
-    val gate = Semaphore(7)
-    return coroutineScope {
-        val jobs = unique.map { n ->
-            async {
-                gate.withPermit {
-                    val stageContext = String.format(
-                        Locale.US,
-                        "环境陈设单件「%s」，风格 %s。局部原点在底面中心 y=0，正面 +Z，参考宽、高、深约 %.2f、%.2f、%.2f 米。推荐颜色参考 RGB(%.2f,%.2f,%.2f)。",
-                        n.name, graph.style.name, n.size.x, n.size.y, n.size.z, n.tint.x, n.tint.y, n.tint.z,
-                    )
-                    try {
-                        models.generate(
-                            config, n.brief, title = n.name, budget = budget,
-                            stageContext = stageContext, requireGenerated = true, dressing = true,
-                        ).model
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
+
+    val validIds = unique.mapTo(mutableSetOf()) { it.key }
+    val itemSpecs = buildString {
+        appendLine("片场风格：${graph.style.name}，场景背景：${graph.beat}")
+        appendLine("每个陈设预算上限：$perV 顶点 / $perT 三角面。请为下面 ${unique.size} 件陈设逐一生成风格统一、可独立编译的 DSL，每件之间**必须用独占一行的 === id === 分隔**：")
+        for (n in unique) {
+            val locHint = when {
+                n.on != null -> "桌面摆件(放在 ${n.on} 上)"
+                n.wall != null -> "靠墙/墙饰(${n.wall})"
+                n.near != null -> "紧邻 ${n.near}"
+                else -> "落地/空间陈设"
+            }
+            appendLine(String.format(
+                Locale.US,
+                "- id=%s 「%s」 | %s | 参考宽深高=%.2f x %.2f x %.2f m | 主色参考 RGB(%.2f,%.2f,%.2f) | 要求：%s",
+                n.key, n.name, locHint, n.size.x, n.size.z, n.size.y, n.tint.x, n.tint.y, n.tint.z, n.brief,
+            ))
+        }
+        append("只输出各段 === id === 标题及对应 DSL 代码，严禁输出 Markdown 代码块或任何解释。")
+    }
+
+    val batchSystem = """${CodeCadClient.DRESSING_PROP_PROMPT}
+批量输出格式铁律：严格按下面格式逐段输出全部清单里的物件（每个 ID 一段，不要漏件）：
+=== id_1 ===
+(18 到 40 行 DSL)
+=== id_2 ===
+(18 到 40 行 DSL)"""
+
+    val messages = JSONArray()
+        .put(JSONObject().put("role", "system").put("content", batchSystem))
+        .put(JSONObject().put("role", "user").put("content", itemSpecs))
+
+    suspend fun postBatch(): String? {
+        val isDeepSeek = llm.base.contains("deepseek.com", ignoreCase = true)
+        val body = JSONObject()
+            .put("model", llm.vision)
+            .put("messages", messages)
+            .put("max_tokens", 4096)
+        if (isDeepSeek) {
+            body.put("temperature", .25)
+            body.put("thinking", JSONObject().put("type", "disabled"))
+        }
+        val reply = withTimeoutOrNull(38_000L) { transport.post(llm, "chat/completions", body) } ?: return null
+        return reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+    }
+
+    val compiled = linkedMapOf<String, Model.CodeMesh>()
+    try {
+        val firstRaw = postBatch() ?: return@withContext emptyMap()
+        val sections = parseBatchedDsl(firstRaw, validIds)
+        val failed = mutableListOf<Triple<DressingNode, String, String>>()
+        for (n in unique) {
+            val code = sections[n.key]
+            if (code == null) {
+                failed += Triple(n, "", "未在输出中找到 === ${n.key} === 分段")
+                continue
+            }
+            try {
+                compiled[n.key] = CodeCadEngine.compileGeneratedToModel(n.name, code, budget).first
+            } catch (err: CodeCadException) {
+                failed += Triple(n, code, err.message ?: "语法或装配校验未通过")
+            }
+        }
+        if (failed.size in 1..2) {
+            val repairIds = failed.mapTo(mutableSetOf()) { it.first.key }
+            val repairAsk = buildString {
+                appendLine("以下 ${failed.size} 件陈设未通过校验，请仅重新输出这几件的完整修正 DSL（仍用 === id === 分隔）：")
+                for ((node, code, errMsg) in failed) {
+                    appendLine("- id=${node.key} 「${node.name}」报错：$errMsg")
+                    if (code.isNotBlank()) appendLine("原代码：\n$code")
+                }
+                append("保留造型主体与着色层次，用 stack(0.02) 或 rod/坐标重叠 >= 0.02m 消除悬空，严禁输出 Markdown。")
+            }
+            messages.put(JSONObject().put("role", "assistant").put("content", firstRaw.take(16000)))
+            messages.put(JSONObject().put("role", "user").put("content", repairAsk))
+            val repairRaw = postBatch()
+            if (repairRaw != null) {
+                val fixed = parseBatchedDsl(repairRaw, repairIds)
+                for ((node, _, _) in failed) {
+                    val code = fixed[node.key] ?: continue
+                    runCatching { CodeCadEngine.compileGeneratedToModel(node.name, code, budget).first }
+                        .getOrNull()?.let { compiled[node.key] = it }
                 }
             }
         }
-        buildMap {
-            for ((i, node) in unique.withIndex()) {
-                jobs[i].await()?.let { put(node.key, it) }
-            }
-        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // Keep whatever already compiled cleanly; Pass 2 is strictly non-fatal.
     }
+    compiled
 }
 
 private fun DressingNode.asSetNode() = SetNode(
@@ -305,6 +425,21 @@ private fun topologicallyOrdered(nodes: List<DressingNode>): List<DressingNode> 
     return ordered
 }
 
+internal fun dressingWaves(added: List<Prop>): List<List<Prop>> {
+    if (added.isEmpty()) return emptyList()
+    val ordered = added.sortedBy { prop ->
+        val b = propBounds(prop)
+        val span = maxOf(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z)
+        when {
+            prop.position.y <= .05f && span >= .95f -> 0
+            prop.position.y <= .05f || span >= .45f -> 1
+            else -> 2
+        }
+    }
+    val waveSize = ((ordered.size + 3) / 4).coerceIn(2, 4)
+    return ordered.chunked(waveSize)
+}
+
 internal fun placeDressingSafely(
     baseProps: List<Prop>,
     active: DirectorGraph,
@@ -325,6 +460,36 @@ internal fun placeDressingSafely(
     val baseIssues = inspectRelations(baseProps, active.relations, solvedCamera, focusTarget)
     val room = active.room
     val centerZ = studioDeck.center.z
+
+    // Precompute all protected camera/actor rays so Pass 2 dressing cannot intrude even if baseIssues != empty.
+    data class ProtectedRay(val from: V3, val to: V3, val targetKey: String?)
+    val protectedRays = buildList {
+        val nodeProps = active.nodes.indices.associateWith { idx -> keyMap[active.nodes[idx].key] }
+        for (link in active.relations) {
+            if (link.kind !in setOf("visible", "facing", "peek", "path")) continue
+            val toProp = nodeProps[link.target] ?: continue
+            val targetKey = active.nodes.getOrNull(link.target)?.key
+            val fromEye = if (link.subject == -1) solvedCamera.camera.position else nodeProps[link.subject]?.let(::sightFocusPoint)
+            val toEye = sightFocusPoint(toProp)
+            if (fromEye != null && hypot(toEye.x - fromEye.x, toEye.z - fromEye.z) > .05f) {
+                add(ProtectedRay(fromEye, toEye, targetKey))
+            }
+            if (link.kind == "path" && link.subject >= 0) {
+                val fromBase = nodeProps[link.subject]?.let { propBounds(it) }
+                val toBase = propBounds(toProp)
+                if (fromBase != null) {
+                    val pA = fromBase.center.copy(y = fromBase.min.y + .72f)
+                    val pB = toBase.center.copy(y = toBase.min.y + .72f)
+                    if (hypot(pB.x - pA.x, pB.z - pA.z) > .05f) {
+                        add(ProtectedRay(pA, pB, targetKey))
+                    }
+                }
+            }
+        }
+        if (hypot(focusTarget.x - solvedCamera.camera.position.x, focusTarget.z - solvedCamera.camera.position.z) > .05f) {
+            add(ProtectedRay(solvedCamera.camera.position, focusTarget, active.nodes.getOrNull(active.focus)?.key))
+        }
+    }
 
     fun isRoomShellWall(p: Prop) = p.buildRole == BuildRole.SHELL && p.direction == null &&
         (p.model as? Model.CodeMesh)?.title in setOf("后墙", "左墙", "右墙")
@@ -534,9 +699,19 @@ internal fun placeDressingSafely(
                 !exemptSupport && candParts.any { cp -> obsBoxes.any { op -> cp.overlaps(op, .03f) } }
             }
             if (collides) return@firstOrNull false
+            if (scaledSpan.y > .04f && protectedRays.isNotEmpty()) {
+                val candSight = SightProp(candProp)
+                val blocksRay = protectedRays.any { ray ->
+                    val onTargetSupport = support != null && n.on == ray.targetKey
+                    !onTargetSupport && candSight.blocks(ray.from, ray.to)
+                }
+                if (blocksRay) return@firstOrNull false
+            }
             if (active.relations.isNotEmpty()) {
                 val afterIssues = inspectRelations(result + candProp, active.relations, solvedCamera, focusTarget)
-                if (afterIssues.indices.any { afterIssues[it].size > baseIssues[it].size }) return@firstOrNull false
+                if (afterIssues.indices.any { idx -> afterIssues[idx].any { msg -> msg !in baseIssues[idx] } }) {
+                    return@firstOrNull false
+                }
             }
             true
         } ?: continue

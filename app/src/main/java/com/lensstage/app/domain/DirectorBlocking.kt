@@ -29,6 +29,11 @@ private val SightProp.focus: V3 get() {
     return prop.position + head.turn(prop.rotation.y) * prop.scale
 }
 
+internal fun sightFocusPoint(prop: Prop): V3 {
+    val head = heads[prop.actorAsset]?.first ?: return propBounds(prop).center
+    return prop.position + head.turn(prop.rotation.y) * prop.scale
+}
+
 private fun Prop.face(point: V3): Prop {
     val (head, turn) = heads[actorAsset] ?: return this
     // In gaze coordinates the target and the off-centre eye have the same lateral

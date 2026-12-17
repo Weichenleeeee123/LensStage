@@ -271,9 +271,16 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         node.under?.let { BlockingIntent("under", id, keys.getValue(it)) }
     }
     if (relations.size + overhead.size > 32) invalid("空间关系超过32条")
-    return DirectorGraph(plan.key("beat")?.take(80) ?: nodes[focus].name,style,room,nodes,focus,(relations + overhead).distinct(),
+    val resolvedBeat = plan.key("beat")?.take(80) ?: nodes[focus].name
+    val explicitDressing = plan.key("set_dressing")?.take(360)
+    val resolvedDressing = when {
+        explicitDressing != null -> explicitDressing
+        plan.has("requirements") && nodes.size >= 2 && (room != null || nodes.any { it.pose != null }) -> resolvedBeat
+        else -> ""
+    }
+    return DirectorGraph(resolvedBeat,style,room,nodes,focus,(relations + overhead).distinct(),
         CameraSetup(Camera.aimed(eye,target).bounded(),focal),lights,
         List(minOf(3,risks?.length() ?: 0)) { risks!!.opt(it) }
             .filterIsInstance<String>().map { it.trim().take(90) }.filter { it.isNotBlank() }.distinct(),
-        plan.key("set_dressing")?.take(360).orEmpty())
+        resolvedDressing)
 }

@@ -300,7 +300,7 @@ class DirectorPipelineTest {
         assertEquals("disabled", bodies.last().getJSONObject("thinking").getString("type"))
     }
 
-    @Test fun pass2SetDressingRunsInParallelEnrichesSceneAndDropsSightlineBlockers(): Unit = runBlocking {
+    @Test fun pass2SetDressingRunsPostBlockingWithBatchedDslAndBeatFallback(): Unit = runBlocking {
         val pass1Plan = """{
             "beat":"大厅对话与远景",
             "room":[9,3.5,8],
@@ -324,15 +324,28 @@ class DirectorPipelineTest {
                 {"id":"side_shelf","name":"边柜书架","kind":"shelf","wall":"right","at":[4.0,0,-1.5],"size":[1.6,2.0,0.4]}
             ]
         }"""
+        val batchedDsl = """
+            === lamp ===
+            material(0.8,0.6,0.3)
+            translate(0,0.2,0){cylinder(0.12,0.4)}
+            === blocker ===
+            material(0.4,0.3,0.2)
+            translate(0,1.0,0){box(3.2,2.0,0.25)}
+        """.trimIndent()
+        var httpCalls = 0
         val transport = object : AiTransport by ArkTransport {
             override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                httpCalls++
                 val sys = body.getJSONArray("messages").getJSONObject(0).getString("content")
                 val user = body.getJSONArray("messages").getJSONObject(1).getString("content")
                 val reply = when {
                     sys.contains("空间导演") -> pass1Plan
-                    sys.contains("片场置景师") -> pass2Plan
-                    user.contains("黄铜台灯") -> "material(0.8,0.6,0.3)\ntranslate(0,0.2,0){cylinder(0.12,0.4)}"
-                    user.contains("木屏风") -> "material(0.4,0.3,0.2)\ntranslate(0,1.0,0){box(3.2,2.0,0.25)}"
+                    sys.contains("片场置景师") -> {
+                        assertTrue("post-blocking prompt should list support tabletop", "on 填以下 ID" in user && "desk" in user)
+                        assertTrue("post-blocking prompt should list foreground wing coordinates", "左翼=" in user)
+                        pass2Plan
+                    }
+                    "=== id ===" in user -> batchedDsl
                     else -> error("Unexpected request: $sys / $user")
                 }
                 return JSONObject().put("choices", JSONArray().put(
@@ -344,12 +357,46 @@ class DirectorPipelineTest {
             AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
             "旅店大堂接待台", null, Style.SUN, false, {}, {},
         )
+        // 1 plan + 1 Pass2 plan + 1 single batched Pass2 DSL call = 3 calls total
+        assertEquals(3, httpCalls)
         val keys = result.props.mapNotNull { it.direction?.key }
         assertTrue("desk lamp must be dressed onto tabletop", "lamp" in keys)
         assertTrue("right-wall shelf must be placed safely", "side_shelf" in keys)
         assertFalse("sightline blocker must be dropped", "blocker" in keys)
         assertEquals(result.props.size, result.props.map { it.id }.toSet().size)
         assertTrue(result.warnings.isEmpty())
+
+        // Outdoor actor scene with requirements + omitted set_dressing still triggers Pass 2 via beat fallback
+        val outdoorNoDressingPlan = """{
+            "requirements":[{"text":"旅人","ids":["lead"],"count":1},{"text":"石凳","ids":["bench"],"count":1}],
+            "beat":"户外凉棚与石台",
+            "room":null,
+            "focus":"lead",
+            "nodes":[
+                {"id":"lead","name":"旅人","kind":"actor","pose":"STANDOFF","at":[0,0,0]},
+                {"id":"bench","name":"石凳","kind":"block","at":[-1.5,0,0],"size":[1.2,0.5,0.5]}
+            ],
+            "relations":[{"kind":"visible","subject":"camera","target":"lead"}],
+            "camera_preset":{"position":[0,1.7,6.5],"target":[0,1.0,0],"focal":24}
+        }"""
+        val outdoorTransport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                val sys = body.getJSONArray("messages").getJSONObject(0).getString("content")
+                val reply = when {
+                    sys.contains("空间导演") -> outdoorNoDressingPlan
+                    sys.contains("片场置景师") -> """{"nodes":[{"id":"rock_side","name":"旁石","kind":"block","at":[3.0,0,-1.0],"size":[0.8,0.6,0.7]}]}"""
+                    else -> error("Unexpected call: $sys")
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", reply))
+                ))
+            }
+        }
+        val dressedOutdoor = SceneBlueprintClient(outdoorTransport).buildProgressive(
+            AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
+            "户外山顶凉棚", null, Style.SUN, false, {}, {},
+        )
+        assertTrue(dressedOutdoor.props.any { it.direction?.key == "rock_side" })
 
         val failingDresserTransport = object : AiTransport by ArkTransport {
             override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
@@ -391,8 +438,7 @@ class DirectorPipelineTest {
                 val reply = when {
                     sys.contains("空间导演") -> partialPlan
                     sys.contains("片场置景师") -> pass2Plan
-                    user.contains("黄铜台灯") -> "material(0.8,0.6,0.3)\ntranslate(0,0.2,0){cylinder(0.12,0.4)}"
-                    user.contains("木屏风") -> "material(0.4,0.3,0.2)\ntranslate(0,1.0,0){box(3.2,2.0,0.25)}"
+                    "=== id ===" in user -> batchedDsl
                     user.contains("浮空枝叶") -> "invalid_syntax("
                     else -> error("Unexpected request: $sys / $user")
                 }

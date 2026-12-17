@@ -2,6 +2,8 @@ package com.lensstage.app
 
 import com.lensstage.app.ai.*
 import com.lensstage.app.domain.*
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -157,6 +159,103 @@ class SceneDresserTest {
             val rb = propBounds(rock)
             assertEquals(summitBounds.max.y, rb.min.y, .02f)
             assertTrue(rb.min.z >= summitBounds.min.z && rb.max.z <= summitBounds.max.z)
+        }
+    }
+
+    @Test
+    fun parseAndCompileDressingBatchHandlesSingleCallRepairAndWaves(): Unit = runBlocking {
+        val rawBatch = """
+            === lamp ===
+            stack(0.02) {
+              material(0.7, 0.55, 0.3) { cylinder(0.10, 0.04, 16) }
+              material(0.8, 0.7, 0.4) { cylinder(0.02, 0.24, 12) }
+              material(0.95, 0.9, 0.75) { frustum(0.14, 0.08, 0.14, 16) }
+            }
+            === bad_plant ===
+            translate(0, 0.2, 0) { cylinder(0.12, 0.4) }
+            translate(0, 0.95, 0) { sphere(0.18, 12) }
+        """.trimIndent()
+        val parsed = parseBatchedDsl(rawBatch, setOf("lamp", "bad_plant"))
+        assertEquals(2, parsed.size)
+
+        var batchCalls = 0
+        val graph = decodeDirectorGraph(JSONObject("""{"beat":"室内书房","room":[8,3.5,7],"nodes":[{"id":"actor","kind":"actor","at":[0,0,0]}]}"""), Style.SUN)
+        val nodes = listOf(
+            DressingNode("lamp", "台灯", "mesh", V3(), V3(.28f, .4f, .28f), 0f, "铜台灯"),
+            DressingNode("bad_plant", "盆栽", "mesh", V3(), V3(.35f, .7f, .35f), 0f, "绿植盆栽"),
+        )
+        val transport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                batchCalls++
+                val content = if (batchCalls == 1) rawBatch else {
+                    val repairMsg = body.getJSONArray("messages").getJSONObject(3).getString("content")
+                    assertTrue(repairMsg, "bad_plant" in repairMsg)
+                    assertFalse(repairMsg, "id=lamp" in repairMsg)
+                    """
+                    === bad_plant ===
+                    stack(0.02) {
+                      material(0.55, 0.35, 0.22) { cylinder(0.12, 0.32, 14) }
+                      material(0.28, 0.50, 0.26) { sphere(0.20, 12) }
+                    }
+                    """.trimIndent()
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", content)),
+                ))
+            }
+        }
+        val compiled = compileDressingBatch(
+            transport, AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
+            graph, nodes, remainingVertices = 8000, remainingTriangles = 12000,
+        )
+        assertEquals(2, batchCalls)
+        assertEquals(setOf("lamp", "bad_plant"), compiled.keys)
+
+        // Ray-level sightline rejection even when baseIssues has a pre-existing failure
+        val occludedPlan = JSONObject("""
+            {
+              "beat": "山顶凉棚",
+              "room": null,
+              "focus": "actor_a",
+              "nodes": [
+                {"id": "actor_a", "kind": "actor", "pose": "STANDOFF", "at": [-2, 0, 0]},
+                {"id": "actor_b", "kind": "actor", "pose": "STANDOFF", "at": [2, 0, 0]},
+                {"id": "wall_block", "kind": "block", "at": [0, 0, 0], "size": [0.4, 2.0, 0.4]}
+              ],
+              "relations": [
+                {"kind": "visible", "subject": "actor_a", "target": "actor_b"},
+                {"kind": "visible", "subject": "camera", "target": "actor_a"}
+              ],
+              "camera_preset": {"position": [0, 1.8, 7.0], "target": [0, 1.2, 0], "focal": 24}
+            }
+        """.trimIndent())
+        val oGraph = decodeDirectorGraph(occludedPlan, Style.SUN)
+        val oLayout = DirectorLayout(oGraph)
+        val oBase = oLayout.arrangeActors(oLayout.snapshots())
+        // Put wide barrier directly across camera -> actor_a ray (wider than spiral dodge), and verify ray-level rejection!
+        val barrierMesh = CodeCadEngine.compileToModel("大屏风", "translate(0, 1.0, 0) { box(3.6, 2.0, 0.2) }").first
+        val intruder = DressingNode("screen", "宽木屏风", "mesh", V3(-1.3f, 0f, 2.5f), V3(3.6f, 2.0f, .2f), 0f, "大屏风")
+        val after = placeDressingSafely(
+            oBase, oGraph, oGraph.camera, propBounds(oBase[0]).center,
+            listOf(intruder), mapOf("screen" to barrierMesh), remainingVertices = 8000, remainingTriangles = 12000, maxTotalProps = 30,
+        )
+        assertFalse(
+            "camera-ray blocker must be rejected even when actor visibility already had an issue",
+            after.any { it.direction?.key == "screen" },
+        )
+
+        // Also confirm a narrow barrel placed on the ray either sidesteps out of the ray or is rejected
+        val barrelMesh = CodeCadEngine.compileToModel("木桶", "translate(0, 0.9, 0) { cylinder(0.3, 1.8) }").first
+        val narrow = DressingNode("barrel", "高木桶", "mesh", V3(-1.3f, 0f, 2.5f), V3(.6f, 1.8f, .6f), 0f, "高桶")
+        val sidestepped = placeDressingSafely(
+            oBase, oGraph, oGraph.camera, propBounds(oBase[0]).center,
+            listOf(narrow), mapOf("barrel" to barrelMesh), remainingVertices = 8000, remainingTriangles = 12000, maxTotalProps = 30,
+        )
+        sidestepped.firstOrNull { it.direction?.key == "barrel" }?.let { placedBarrel ->
+            assertFalse(
+                "placed prop must sidestep clear of camera -> actor ray",
+                SightProp(placedBarrel).blocks(oGraph.camera.camera.position, sightFocusPoint(oBase[0])),
+            )
         }
     }
 }
