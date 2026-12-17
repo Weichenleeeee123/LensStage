@@ -65,6 +65,7 @@ import com.lensstage.app.platform.rememberVoiceInputController
 import com.lensstage.app.render.Shutter
 import com.lensstage.app.state.LensStageStore
 import com.lensstage.app.state.TablePreview
+import com.lensstage.app.state.checkLayoutAdjustment
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.haptic.controllerHapticFeedback
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
@@ -907,16 +908,17 @@ private suspend fun autoPatchSceneLayout(
         val beforeReview = reviewer.evaluateLayout(config, beforeSheet, props, instruction)
         if (!shouldTriggerLayoutPatch(beforeReview)) return fallback
         val patchedProps = ScenePatch(updates = beforeReview.updates).apply(props)
+        checkLayoutAdjustment(props, patchedProps)
         val beforeInspect = inspectBlocking(props, directionIntents(props), camera, focusOf(props))
         val afterInspect = inspectBlocking(patchedProps, directionIntents(patchedProps), camera, focusOf(patchedProps))
-        if (afterInspect.size > beforeInspect.size) return fallback
+        if (afterInspect.any { it !in beforeInspect }) return fallback
         onProgress("正在校验布局微调效果…")
         val afterSheet = Shutter.previewLayoutReview(context, patchedProps, camera, style)
         val afterReview = reviewer.evaluateLayout(config, afterSheet, patchedProps, instruction)
         if (shouldAcceptLayoutPatch(beforeReview.score, afterReview.score, beforeInspect.size, afterInspect.size)) {
             SceneLayoutPatchOutcome(
                 props = patchedProps,
-                warnings = afterInspect,
+                warnings = (warnings - beforeInspect.toSet() + afterInspect).distinct(),
                 source = "$source · 布局自检 ${beforeReview.score.toInt()}→${afterReview.score.toInt()}",
             )
         } else fallback

@@ -16,6 +16,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CodeCadV2PrimitivesTest {
+    @Test fun motorcycleHasAxlesAndLightMountsWithinGeneratedBudget() {
+        val bike = com.lensstage.app.ai.CodeCadClient.PRESETS.single { it.shortLabel == "复古机车" }
+        val parts = CodeCadEngine.compileGeneratedToModel(bike.title, bike.code).second.emissionBounds
+        for (x in listOf(-.74f, .74f)) {
+            assertTrue(parts.any { abs(it.center.x - x) < .001f && it.max.z - it.min.z >= .25f })
+        }
+        for (light in listOf(V3(-.78f,.76f,0f), V3(.67f,.82f,.065f))) {
+            val point = com.lensstage.app.domain.Bounds3(light, light)
+            assertTrue(parts.count { it.distance(point) < .01f } >= 2)
+        }
+    }
+
+    @Test fun promptExamplesCompileAndCanopyMeetsPole() {
+        val examples = com.lensstage.app.ai.CodeCadClient.SYSTEM_PROMPT.split("```")
+            .filterIndexed { i, _ -> i % 2 == 1 }
+        assertEquals(2, examples.size)
+        val models = examples.map { CodeCadEngine.compileGeneratedToModel("示例", it).first }
+        val parts = models.last().emissionBounds
+        val roof = parts.last()
+        val pole = parts[parts.lastIndex - 1]
+        assertTrue(roof.max.y - pole.max.y in 0f..0.015f)
+    }
+
+    @Test fun generatedPartsRespectFourCentimetreGapInThreeDimensions() {
+        fun model(x: Double, y: Double) = CodeCadEngine.compileGeneratedToModel(
+            "台灯", "grounded { box(0.2,0.2,0.2) } translate($x,$y,0) { box(0.02,0.02,0.02) }"
+        )
+        model(0.0, 0.25)
+        assertThrows(CodeCadException::class.java) { model(0.0, 0.255) }
+        assertThrows(CodeCadException::class.java) { model(0.14, 0.24) }
+    }
+
     private fun boundsOf(geo: RawGeometry): Pair<V3, V3> {
         var minX = Float.POSITIVE_INFINITY
         var minY = Float.POSITIVE_INFINITY

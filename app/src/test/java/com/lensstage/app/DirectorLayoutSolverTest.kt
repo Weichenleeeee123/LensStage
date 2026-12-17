@@ -18,6 +18,42 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectorLayoutSolverTest {
+    @Test fun negativeMarginMeasuresPenetration() {
+        val box = com.lensstage.app.domain.Bounds3(V3(), V3(1f, 1f, 1f))
+        assertTrue(box.overlaps(box.translated(V3(x = .98f)), -.01f))
+        assertFalse(box.overlaps(box.translated(V3(x = .995f)), -.01f))
+        assertTrue(box.overlaps(box.translated(V3(x = 1.01f)), .02f))
+    }
+
+    @Test fun sideWallCabinetUsesRotatedDepthAndStaysFlush() {
+        for (wall in listOf("left", "right")) {
+            val plan = """{"beat":"边柜","room":[6,3,6],"focus":"shelf","nodes":[
+                {"id":"shelf","name":"边柜","kind":"mesh","wall":"$wall","at":[0,0,0],"size":[2,1,0.4]}
+            ]}"""
+            val layout = DirectorLayout(decodeDirectorGraph(JSONObject(plan), Style.SUN))
+            layout.install(0, CodeCadEngine.compileToModel("边柜", "box(2,1,0.4)").first)
+            val b = propBounds(layout.snapshots().first())
+            assertEquals(2.91f, maxOf(abs(b.min.x), abs(b.max.x)), .001f)
+        }
+    }
+
+    @Test fun threePropsOnNarrowShelfSpreadAlongAvailableAxis() {
+        val plan = """{"beat":"展示台","room":[6,3,6],"focus":"s","nodes":[
+            {"id":"s","name":"展示台","kind":"block","at":[0,0,0],"size":[1.6,1,0.32]},
+            {"id":"a","name":"甲","kind":"block","on":"s","at":[0,0,0],"size":[0.3,0.2,0.2]},
+            {"id":"b","name":"乙","kind":"block","on":"s","at":[0,0,0],"size":[0.3,0.2,0.2]},
+            {"id":"c","name":"丙","kind":"block","on":"s","at":[0,0,0],"size":[0.3,0.2,0.2]}
+        ]}"""
+        val bounds = DirectorLayout(decodeDirectorGraph(JSONObject(plan), Style.SUN)).snapshots().take(4).map(::propBounds)
+        val shelf = bounds.first()
+        for (i in 1..3) {
+            val b = bounds[i]
+            assertTrue(b.min.z >= shelf.min.z && b.max.z <= shelf.max.z)
+            assertTrue(b.min.x >= shelf.min.x && b.max.x <= shelf.max.x)
+            for (j in 1 until i) assertTrue(abs(b.center.x - bounds[j].center.x) >= .299f)
+        }
+    }
+
     @Test
     fun nearAnchorPlacesSeatedActorFacingTableWithCleanGapAndZeroClip() {
         val plan = """{

@@ -102,6 +102,7 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
     fun install(id: Int, model: Model.CodeMesh) { built[id] = model }
 
     fun snapshots(): List<Prop> {
+        notices.clear()
         val laidOut = mutableMapOf<Int, Prop>()
         val active = mutableSetOf<Int>()
         val dependents = nodes.indices.filter { nodes[it].on != null }.groupBy { byKey.getValue(nodes[it].on!!) }
@@ -167,8 +168,11 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
                 val scaledSpan = span * scale
                 var center = n.at.copy(y = baseY)
                 if (n.wall != null && room != null && !opening) {
-                    val t = scaledSpan.z * .5f + .09f
-                    val alongLimit = (((if (n.wall == "back") room.x else room.z) - scaledSpan.x) * .5f - .10f).coerceAtLeast(0f)
+                    // The bounds already include wall yaw. Side walls run along world Z.
+                    val back = n.wall == "back"
+                    val t = (if (back) scaledSpan.z else scaledSpan.x) * .5f + .09f
+                    val remaining = if (back) room.x - scaledSpan.x else room.z - scaledSpan.z
+                    val alongLimit = (remaining * .5f - .10f).coerceAtLeast(0f)
                     val along = (if (n.wall == "back") n.at.x else n.at.z - centerZ).coerceIn(-alongLimit, alongLimit)
                     center = when (n.wall) {
                         "left" -> V3(-room.x / 2 + t, baseY, centerZ + along)
@@ -220,7 +224,6 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
         }
 
         val resolved = nodes.indices.map(::place).toMutableList()
-        separateSupportSiblings(resolved, dependents)
         resolvePropCollisions(resolved, dependents)
         return resolved + walls
     }
@@ -243,108 +246,73 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
         }
     }
 
-    private fun separateSupportSiblings(props: MutableList<Prop>, dependents: Map<Int, List<Int>>) {
-        for ((parentId, children) in dependents) {
-            if (children.size < 2) continue
-            val sb = propBounds(props[parentId])
-            for (idx in 1 until children.size) {
-                val cid = children[idx]
-                if (nodes[cid].pose != null) continue
-                var cb = propBounds(props[cid])
-                for (prevIdx in 0 until idx) {
-                    val pb = propBounds(props[children[prevIdx]])
-                    val ox = minOf(cb.max.x, pb.max.x) - maxOf(cb.min.x, pb.min.x)
-                    val oz = minOf(cb.max.z, pb.max.z) - maxOf(cb.min.z, pb.min.z)
-                    if (ox > 0f && oz > 0f) {
-                        val moveX = ox <= oz
-                        val delta = if (moveX) {
-                            val dir = if (cb.center.x >= pb.center.x) 1f else -1f
-                            val step = V3(x = dir * (ox + .03f))
-                            val shifted = cb.translated(step)
-                            if (shifted.min.x >= sb.min.x && shifted.max.x <= sb.max.x) step else V3(x = -dir * (ox + .03f))
-                        } else {
-                            val dir = if (cb.center.z >= pb.center.z) 1f else -1f
-                            val step = V3(z = dir * (oz + .03f))
-                            val shifted = cb.translated(step)
-                            if (shifted.min.z >= sb.min.z && shifted.max.z <= sb.max.z) step else V3(z = -dir * (oz + .03f))
-                        }
-                        val next = props[cid].copy(position = props[cid].position + delta)
-                        val nb = propBounds(next)
-                        if (nb.min.x >= sb.min.x - .01f && nb.max.x <= sb.max.x + .01f &&
-                            nb.min.z >= sb.min.z - .01f && nb.max.z <= sb.max.z + .01f) {
-                            props[cid] = next
-                            cb = nb
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     private fun resolvePropCollisions(props: MutableList<Prop>, dependents: Map<Int, List<Int>>) {
-        val half = studioDeck.size * .5f
-        val maxW = (room?.x ?: studioDeck.size.x) - .18f
-        val maxD = (room?.z ?: studioDeck.size.z) - .18f
-        val minRoomX = -maxW * .5f
-        val maxRoomX = maxW * .5f
-        val minRoomZ = centerZ - maxD * .5f
-        val maxRoomZ = centerZ + maxD * .5f
+        // Only translations change in this pass. Avoid scanning all mesh vertices per pair.
+        val bounds = props.map(::propBounds).toMutableList()
+        val halfX = (room?.x ?: studioDeck.size.x) * .5f - .09f
+        val halfZ = (room?.z ?: studioDeck.size.z) * .5f - .09f
+        val solids = nodes.indices.filter { nodes[it].pose == null && nodes[it].kind !in setOf("door", "window") }
+        val parent = nodes.map { it.on?.let(byKey::getValue) }
+        fun unrelated(a: Int, b: Int) = parent[a] != b && parent[b] != a &&
+            nodes[a].under != nodes[b].key && nodes[b].under != nodes[a].key
 
-        fun related(a: Int, b: Int): Boolean =
-            nodes[a].on == nodes[b].key || nodes[b].on == nodes[a].key ||
-                nodes[a].under == nodes[b].key || nodes[b].under == nodes[a].key
+        fun group(id: Int): List<Int> = listOf(id) + dependents[id].orEmpty().flatMap(::group)
+        val groups = solids.associateWith(::group)
+        fun priority(i: Int) = (if (props[i].buildRole == BuildRole.HERO) 4 else 0) +
+            (if (nodes[i].wall != null) 3 else 0) + (if (i in dependents) 2 else 0)
 
-        fun fixedScore(id: Int): Int {
-            val n = nodes[id]
-            return (if (props[id].buildRole == BuildRole.HERO) 4 else 0) +
-                (if (n.wall != null) 3 else 0) +
-                (if (id in dependents) 2 else 0)
+        fun canMove(id: Int, shift: V3): Boolean {
+            val members = groups.getValue(id)
+            for (m in members) {
+                val next = bounds[m].translated(shift)
+                if (next.min.x < -halfX || next.max.x > halfX ||
+                    next.min.z < centerZ - halfZ || next.max.z > centerZ + halfZ) return false
+                val support = parent[m]
+                if (support != null && support !in members) {
+                    val top = bounds[support]
+                    if (next.min.x < top.min.x || next.max.x > top.max.x ||
+                        next.min.z < top.min.z || next.max.z > top.max.z) return false
+                }
+                if (solids.any { k -> k !in members && unrelated(m, k) && next.overlaps(bounds[k], -.005f) }) return false
+            }
+            return true
         }
 
-        repeat(6) {
-            var movedAny = false
-            for (i in nodes.indices) {
-                if (nodes[i].pose != null || nodes[i].kind in setOf("door", "window")) continue
-                for (j in i + 1 until nodes.size) {
-                    if (nodes[j].pose != null || nodes[j].kind in setOf("door", "window") || related(i, j)) continue
-                    val bi = propBounds(props[i])
-                    val bj = propBounds(props[j])
-                    val ox = minOf(bi.max.x, bj.max.x) - maxOf(bi.min.x, bj.min.x)
-                    val oy = minOf(bi.max.y, bj.max.y) - maxOf(bi.min.y, bj.min.y)
-                    val oz = minOf(bi.max.z, bj.max.z) - maxOf(bi.min.z, bj.min.z)
-                    if (ox <= .02f || oy <= .02f || oz <= .02f) continue
-
-                    val si = fixedScore(i)
-                    val sj = fixedScore(j)
-                    val areaI = (bi.max.x - bi.min.x) * (bi.max.z - bi.min.z)
-                    val areaJ = (bj.max.x - bj.min.x) * (bj.max.z - bj.min.z)
-                    val targetIdx = if (si < sj || (si == sj && areaI < areaJ)) i else j
-                    if (targetIdx in dependents) continue
-                    val anchorIdx = if (targetIdx == i) j else i
-                    val tb = if (targetIdx == i) bi else bj
-                    val ab = if (targetIdx == i) bj else bi
-                    val shift = if (ox <= oz) {
-                        val dir = if (tb.center.x >= ab.center.x) 1f else -1f
-                        V3(x = dir * (ox + .04f))
-                    } else {
-                        val dir = if (tb.center.z >= ab.center.z) 1f else -1f
-                        V3(z = dir * (oz + .04f))
-                    }
-                    val nextBounds = tb.translated(shift)
-                    if (nextBounds.min.x >= maxOf(-half.x, minRoomX) &&
-                        nextBounds.max.x <= minOf(half.x, maxRoomX) &&
-                        nextBounds.min.z >= maxOf(centerZ - half.z, minRoomZ) &&
-                        nextBounds.max.z <= minOf(centerZ + half.z, maxRoomZ)
-                    ) {
-                        val candidate = props[targetIdx].copy(position = props[targetIdx].position + shift)
-                        if (insideStageDeck(candidate)) {
-                            props[targetIdx] = candidate
-                            movedAny = true
-                        }
-                    }
+        fun separate(id: Int, obstacle: Int): Boolean {
+            val b = bounds[id]
+            val a = bounds[obstacle]
+            // Edge-to-edge offsets also clear a small object entirely enclosed by a large one.
+            val candidates = listOf(
+                V3(x = a.max.x - b.min.x + .03f), V3(x = a.min.x - b.max.x - .03f),
+                V3(z = a.max.z - b.min.z + .03f), V3(z = a.min.z - b.max.z - .03f)
+            ).sortedBy { kotlin.math.abs(it.x) + kotlin.math.abs(it.z) }
+            for (shift in candidates) {
+                when (nodes[id].wall) {
+                    "left", "right" -> if (shift.x != 0f) continue
+                    "back" -> if (shift.z != 0f) continue
                 }
+                if (!canMove(id, shift)) continue
+                for (m in groups.getValue(id)) {
+                    props[m] = props[m].copy(position = props[m].position + shift)
+                    bounds[m] = bounds[m].translated(shift)
+                }
+                return true
             }
-            if (!movedAny) return
+            return false
+        }
+
+        fun area(b: Bounds3) = (b.max.x - b.min.x) * (b.max.z - b.min.z)
+        fun clashes(i: Int, j: Int) = unrelated(i, j) && bounds[i].overlaps(bounds[j], -.005f)
+        for (i in solids) for (j in solids) {
+            if (j <= i || !clashes(i, j)) continue
+            val moveFirst = priority(i) < priority(j) ||
+                (priority(i) == priority(j) && area(bounds[i]) < area(bounds[j]))
+            val target = if (moveFirst) i else j
+            val other = if (moveFirst) j else i
+            if (!separate(target, other)) separate(other, target)
+        }
+        for (i in solids) for (j in solids) {
+            if (j > i && clashes(i, j)) notices += "${nodes[i].name}与${nodes[j].name}可能重叠，请检查摆位"
         }
     }
 
@@ -371,8 +339,8 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
             }
         }
         val placed = arrangeDressing(
-            actors, architecture, fillDefaults = false,
-            preferredAnchors = preferredAnchors, underTargets = underTargets
+            actors.sortedByDescending { it.id in underTargets }, architecture, fillDefaults = false,
+            preferredAnchors = preferredAnchors, underTargets = underTargets, room = room
         ).associateBy { it.id }
         return items.map { placed[it.id] ?: it }
     }

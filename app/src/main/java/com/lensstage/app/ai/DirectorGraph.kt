@@ -10,7 +10,8 @@ internal data class SetNode(
     val brief: String, val pose: Asset?, val copyOf: String?, val on: String?, val wall: String?,
     val role: BuildRole, val count: Int, val tint: V3,
     val near: String? = null, val side: String? = null, val gap: Float? = null,
-    val under: String? = null, val openDeg: Float = 0f
+    val under: String? = null, val openDeg: Float = 0f,
+    val joints: Set<Set<String>> = emptySet()
 )
 
 internal data class DirectorGraph(
@@ -20,6 +21,9 @@ internal data class DirectorGraph(
 )
 
 internal const val DIRECTOR_PROMPT = """你是空间导演，听懂大白话，把故事变成能走进去、可独立调度的布景。只返回一个严格 JSON 对象。先分析谁在做什么、观众要看见什么、哪些通道或遮挡决定剧情，再给最小可行布景。遵守明确数量、位置、禁止事项。未提及的装饰从简；不凭空增加人物、建筑。无需用户会说摄影术语。
+先写 requirements 数组。逐项提取用户明确要出现的角色、独立物品、地点标志和背景结构，每项 {"text":"原文短语","ids":["节点ID"],"count":1}。数量按独立实例算。地点不能只写在 beat 里，须有可辨识的空间线索。不要把禁止项、比喻或尚未出现的人列入。单体的内部零件不另建节点。重试时保留所有需求原文及数量。
+复杂装配的 mesh 节点给 joints 数组，逐对列出必须直接接触的功能部件，如 [["轴","转子"],["转子","叶片"]]。跨接件必须分别连接两端，不能只让两端共用底座。只列确实接触的部件，不连接有意分离的物体。无关键连接时省略。
+有 under 关系时，遮盖物需要留出可站立空间，优先把挡路的实体与遮盖结构拆为独立节点。near/side 按参考物局部方向填写，使用者应能面向操作面，检查最终朝向是否与其他视线要求相容。
 字段 beat 是一句给导演看的调度简报，risks 是最多三条待验证的疑问或冲突，style 为 RAIN/NEON/SUN 之一，仅决定氛围。默认空台（open），不要输出旧版 stage_shell、hero 或 props。
 room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙，前侧敞开供摄影。室外或单品用 null。严禁再造套房。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
 nodes 是 1..22 个独立对象数组。每个节点格式 {"id":"短英文ID","name":"简短中文名","kind":"mesh","at":[x,底部y,z],"size":[宽,高,深],"yaw":0,"brief":"局部几何要求"}。at 是底面中心，yaw 绕 Y 轴的角度，零度正面朝 +Z。focus 填一个需突出的物件ID。演员必须独立建节点，绝不能画进物件网格。kind 仅可选：
@@ -28,7 +32,7 @@ mesh 代表任何独特物件（每场最多5种）。brief 只写这个物体�
 block 矩形物体，column 圆柱，table 桌子，shelf 书架（可给 count 层数），panel 隔断，door 门，window 窗。基础体按 size 精确搭建。室内门窗必须另给 wall 为 back、left 或 right，程序按 at 投影到墙面并开洞，门窗不得重叠。门单独成节点，不能藏进墙里；需要留缝或半开时给 open_deg（例如 20）。靠墙摆放的桌柜/书架/吧台/床也可填 wall，自动贴齐墙面并朝向室内。物件可写 on 为另一支撑物 ID，自动贴合其顶面，at 的 X/Z 仍为世界坐标；写 near（目标ID）与 side（front/back/left/right）及可选 gap（米）可按真实包围盒贴靠摆位（如人和桌、并排道具）；演员站在凉棚/檐下时可写 under 填棚架ID。三面靠墙书架拆成三件，按房间尺寸分别沿墙排布；切勿把多件当一个缩小的组合模型。可选 tint 为 0..1 的 RGB。
 relations 是可验证的关系数组，每条 {"kind":"visible","subject":"a","target":"b","via":"c"}，via 可选，引用节点 id。facing 表示 a 面向 b，visible 为 a 看见 b，hidden 为 a 看不见 b，peek 为 a 借 c 掩护偷看 b（必填 via，b 视线应朝别处），path 为 a 到 b 有通道，frame 为 a 和 b 同框，occlude 为镜头看去 a 遮住 b。visible/hidden 的 subject 也可填 camera。涉及对视、等门、躲藏或多人关系，务必给出关系和关键同框，先想好谁挡谁，不能让双方同时沿同一条视线单向穿墙。
 camera_preset 写 {"position":[0,1.7,6.5],"target":[0,1.2,-1],"focal":24}，按实际场景选 24/35/50/85。单品全景应完整入镜。lights 默认省略，用户明确要求布光才给 1..3 个 {"asset":"AMBER","position":[-3,4,3],"target":[0,1,0],"intensity":18000}，asset 选 AMBER、CYAN、SOFT，Y 2.5..5.5，X ±6，Z -6.5..4.5。
-按此结构输出 JSON，不要解释。例：{"beat":"旅人看向出口","style":"SUN","room":[8,3.5,7],"focus":"traveler","nodes":[{"id":"traveler","name":"旅人","kind":"actor","pose":"SEATED","at":[-1,0,1]},{"id":"exit","name":"出口","kind":"door","wall":"back","at":[1,0,-4],"size":[1.4,2.3,0.2]}],"relations":[{"kind":"facing","subject":"traveler","target":"exit"},{"kind":"visible","subject":"traveler","target":"exit"},{"kind":"frame","subject":"traveler","target":"exit"}],"camera_preset":{"position":[2,2,5],"target":[0,1.2,-1],"focal":24}}
+按此结构输出 JSON，不要解释。例：{"requirements":[{"text":"旅人","ids":["traveler"],"count":1},{"text":"出口","ids":["exit"],"count":1}],"beat":"旅人看向出口","style":"SUN","room":[8,3.5,7],"focus":"traveler","nodes":[{"id":"traveler","name":"旅人","kind":"actor","pose":"SEATED","at":[-1,0,1]},{"id":"exit","name":"出口","kind":"door","wall":"back","at":[1,0,-4],"size":[1.4,2.3,0.2]}],"relations":[{"kind":"facing","subject":"traveler","target":"exit"},{"kind":"visible","subject":"traveler","target":"exit"},{"kind":"frame","subject":"traveler","target":"exit"}],"camera_preset":{"position":[2,2,5],"target":[0,1.2,-1],"focal":24}}
 只借鉴格式，不复制示例物件。输出前核对人数、禁止项、承托面、门窗、视线。只写叙事所需的关系，未要求走动不要写 path，未要求镜头遮挡不要写 occlude。peek 时把偷看者放在掩体背面的边缘，读者面向另一方向，不要再写反向 hidden。只做一个大物件时只需一个 mesh，所有相连附件在 brief 交代（例如吊舱、车轮），不再开副本。估计高度不超过 7.5m。座椅已随 SEATED 生成。地面已存在，无需重复建造。"""
 
 private fun invalid(reason: String): Nothing = throw CustomMeshUnavailable(reason)
@@ -49,6 +53,48 @@ private val basicSizes = mapOf(
     "panel" to V3(2f,2.5f,.15f), "door" to V3(1.15f,2.25f,.16f), "window" to V3(1.7f,1.35f,.14f),
     "table" to V3(1.45f,.76f,.85f), "shelf" to V3(2.6f,2.4f,.42f), "mesh" to V3(2f,2f,2f)
 )
+
+private fun JSONObject.jointPairs(): Set<Set<String>> {
+    if (!has("joints")) return emptySet()
+    val pairs = optJSONArray("joints") ?: invalid("joints 须为数组")
+    if (pairs.length() > 24) invalid("关键连接最多24对")
+    return List(pairs.length()) { i ->
+        val pair = pairs.optJSONArray(i) ?: invalid("连接应为两个部件名组成的数组")
+        val names = List(2) { (pair.opt(it) as? String)?.trim().orEmpty() }.toSet()
+        if (pair.length() != 2 || names.size != 2 || names.any { it.length !in 1..48 }) invalid("连接须有两个不同的部件名")
+        names
+    }.toSet()
+}
+
+internal fun checkCoverage(requirements: JSONArray, keys: Set<String>) {
+    if (requirements.length() > 32) invalid("需求条目过多，请合并同类项")
+    for (i in 0 until requirements.length()) {
+        val item = requirements.optJSONObject(i) ?: invalid("需求须包含 text 和 ids")
+        val text = item.key("text")?.take(64) ?: invalid("缺少需求描述")
+        val ids = item.optJSONArray("ids") ?: invalid("「$text」没有对应节点")
+        val count = item.optInt("count", ids.length())
+        val refs = List(ids.length()) { ids.optString(it) }
+        if (count !in 1..22 || count != refs.size || refs.distinct().size != count || !keys.containsAll(refs))
+            invalid("「$text」应有 $count 个独立节点，检查遗漏、重复或无效引用：$refs")
+    }
+}
+
+/** A planner retry may fix IDs but cannot satisfy a missing requirement by dropping it. */
+internal fun checkRetainedRequirements(original: JSONObject, revised: JSONObject, graph: DirectorGraph) {
+    val previous = original.optJSONArray("requirements") ?: return
+    val next = revised.optJSONArray("requirements") ?: JSONArray()
+    val keys = graph.nodes.mapTo(mutableSetOf()) { it.key }
+    for (i in 0 until previous.length()) {
+        val item = previous.optJSONObject(i) ?: continue
+        val label = item.key("text") ?: continue
+        val count = item.optInt("count", item.optJSONArray("ids")?.length() ?: 1)
+        val replaced = (0 until next.length()).any { j ->
+            val candidate = next.getJSONObject(j)
+            candidate.key("text") == label && candidate.getJSONArray("ids").length() == count
+        }
+        if (!replaced) checkCoverage(JSONArray().put(item), keys)
+    }
+}
 
 internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): DirectorGraph {
     val list = plan.getJSONArray("nodes")
@@ -97,16 +143,22 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         val tint = original?.tint ?: obj.vec("tint",V3(.57f,.54f,.49f))
         nodes += SetNode(id,name,kind,pos,size,SliderMath.normalizeYaw(yaw),
             (obj.key("brief") ?: name).take(1250),pose,source,obj.key("on"),wall,
-            BuildRole.DRESSING,obj.optInt("count",5).coerceIn(1,12),tint,near,side,gap,under,openDeg)
+            BuildRole.DRESSING,obj.optInt("count",5).coerceIn(1,12),tint,near,side,gap,under,openDeg,
+            original?.joints ?: obj.jointPairs())
         keys[id] = index
     }
+    if (plan.has("requirements")) checkCoverage(plan.getJSONArray("requirements"), keys.keys)
     for (node in nodes) {
+        if (node.joints.isNotEmpty() && node.kind != "mesh") invalid("内部连接只适用于 mesh")
+        if (node.on != null && (node.on !in keys || node.on == node.key)) invalid("${node.name} 缺少承托物")
         if (node.near != null && (node.near !in keys || node.near == node.key)) {
             invalid("${node.name} 的 near 引用了无效对象 ${node.near}")
         }
         if (node.under != null && (node.under !in keys || node.under == node.key)) {
             invalid("${node.name} 的 under 引用了无效对象 ${node.under}")
         }
+        if (node.under != null && (node.pose == null || nodes[keys.getValue(node.under)].pose != null))
+            invalid("under 须由演员指向上方的遮盖物")
     }
     for (actor in nodes.filter { it.pose == Asset.SEATED }) {
         val duplicate = nodes.firstOrNull {
@@ -152,7 +204,11 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
             "WHITE" -> light.put("asset","SOFT")
         }
     }
-    return DirectorGraph(plan.key("beat")?.take(80) ?: nodes[focus].name,style,room,nodes,focus,relations,
+    val overhead = nodes.mapIndexedNotNull { id, node ->
+        node.under?.let { BlockingIntent("under", id, keys.getValue(it)) }
+    }
+    if (relations.size + overhead.size > 32) invalid("空间关系超过32条")
+    return DirectorGraph(plan.key("beat")?.take(80) ?: nodes[focus].name,style,room,nodes,focus,relations + overhead,
         CameraSetup(Camera.aimed(eye,target).bounded(),focal),lights,
         List(minOf(3,risks?.length() ?: 0)) { risks!!.opt(it) }
             .filterIsInstance<String>().map { it.trim().take(90) }.filter { it.isNotBlank() }.distinct())

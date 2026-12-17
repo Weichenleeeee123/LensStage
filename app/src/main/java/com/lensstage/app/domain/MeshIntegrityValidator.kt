@@ -18,10 +18,11 @@ data class Bounds3(val min: V3, val max: V3) {
 
     private fun gap(a0: Float, a1: Float, b0: Float, b1: Float) = max(0f, max(b0 - a1, a0 - b1))
 
+    // A negative margin requires actual penetration on every axis.
     fun overlaps(other: Bounds3, margin: Float = 0f) =
-        gap(min.x, max.x, other.min.x, other.max.x) <= margin &&
-            gap(min.y, max.y, other.min.y, other.max.y) <= margin &&
-            gap(min.z, max.z, other.min.z, other.max.z) <= margin
+        minOf(max.x, other.max.x) - maxOf(min.x, other.min.x) >= -margin &&
+            minOf(max.y, other.max.y) - maxOf(min.y, other.min.y) >= -margin &&
+            minOf(max.z, other.max.z) - maxOf(min.z, other.min.z) >= -margin
 
     fun distance(other: Bounds3): Float {
         val dx = gap(min.x, max.x, other.min.x, other.max.x)
@@ -55,18 +56,15 @@ internal object MeshIntegrityValidator {
     private const val LEGACY_TOLERANCE = .08f
     private const val LEGACY_GROUND = .15f
     private const val LEGACY_ISOLATION_DISTANCE = .12f
-    private const val STRICT_TOLERANCE = .025f
+    private const val MAX_GENERATED_GAP = .04f
     private const val STRICT_GROUND = .06f
-    private const val STRICT_ISOLATION_DISTANCE = .04f
 
     data class Part(val bounds: Bounds3, val floating: Boolean, val line: Int)
 
     fun validate(parts: List<Part>, strict: Boolean = false) {
         val structural = parts.filterNot { it.floating }
         if (structural.isEmpty()) return
-        val tolerance = if (strict) STRICT_TOLERANCE else LEGACY_TOLERANCE
         val ground = if (strict) STRICT_GROUND else LEGACY_GROUND
-        val isolation = if (strict) STRICT_ISOLATION_DISTANCE else LEGACY_ISOLATION_DISTANCE
         if (structural.size == 1) {
             val single = structural[0]
             if (strict && single.bounds.min.y > ground) {
@@ -89,7 +87,11 @@ internal object MeshIntegrityValidator {
         while (queue.isNotEmpty()) {
             val present = structural[queue.removeFirst()].bounds
             for (i in structural.indices) {
-                if (!reached[i] && present.overlaps(structural[i].bounds, 2f * tolerance)) {
+                if (reached[i]) continue
+                val next = structural[i].bounds
+                val connected = if (strict) present.distance(next) <= MAX_GENERATED_GAP + 1e-6f
+                    else present.overlaps(next, 2f * LEGACY_TOLERANCE)
+                if (connected) {
                     reached[i] = true
                     queue.addLast(i)
                 }
@@ -98,10 +100,8 @@ internal object MeshIntegrityValidator {
         val detached = structural.filterIndexed { i, _ -> !reached[i] }
         if (detached.isEmpty()) return
         val main = structural.filterIndexed { i, _ -> reached[i] }.map { it.bounds }
-        val isolated = detached.filter { part -> main.isEmpty() || main.all { it.distance(part.bounds) > isolation } }
-        if (strict) {
-            if (main.isNotEmpty() && isolated.isEmpty()) return
-        } else {
+        if (!strict) {
+            val isolated = detached.filter { part -> main.isEmpty() || main.all { it.distance(part.bounds) > LEGACY_ISOLATION_DISTANCE } }
             val detachedVolume = detached.sumOf { it.bounds.volume }
             val totalVolume = structural.sumOf { it.bounds.volume }
             if (detachedVolume <= totalVolume * .25 && isolated.isEmpty()) return

@@ -4,6 +4,7 @@ import com.lensstage.app.ai.*
 import com.lensstage.app.domain.*
 import com.lensstage.app.render.reviewRect
 import com.lensstage.app.render.reviewViews
+import com.lensstage.app.state.checkLayoutAdjustment
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,6 +12,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MeshReviewTest {
+    @Test fun layoutReviewPreservesFloorAndTableContacts() {
+        val table = Prop(0, CodeCadEngine.compileToModel("桌", "box(1,0.75,1)").first, V3())
+        val cup = Prop(1, CodeCadEngine.compileToModel("杯", "box(0.1,0.1,0.1)").first, V3(y = .75f))
+        val scene = listOf(table, cup)
+        fun checkMove(vararg changes: PropUpdate) {
+            checkLayoutAdjustment(scene, ScenePatch(updates = changes.toList()).apply(scene))
+        }
+        val slide = V3(x = 1f)
+        checkMove(PropUpdate(0, slide), PropUpdate(1, slide))
+        assertThrows(IllegalStateException::class.java) { checkMove(PropUpdate(0, slide)) }
+        assertThrows(IllegalStateException::class.java) { checkMove(PropUpdate(1, V3(y = -.08f))) }
+        assertThrows(IllegalStateException::class.java) { checkMove(PropUpdate(0, V3(y = .15f))) }
+    }
+
     private val direct = AiSettings(llmKey = "llm-test", vision = "deepseek-flash", key = "media-test")
     private val sheet = ReviewSheet(byteArrayOf(1, 2, 3), "347192")
 

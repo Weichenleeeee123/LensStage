@@ -10,6 +10,79 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorPipelineTest {
+    @Test fun removingAContactOnRetryCannotHideADisconnectedAssembly(): Unit = runBlocking {
+        val bad = """part("rail") { box(1,.1,.1) }
+            part("leg") { translate(2,0,0) { box(.1,1,.1) } } join("rail","leg")"""
+        val fixed = bad.replace("translate(2","translate(.4")
+        val replies = Replies(bad, "box(.1,1,.1)", fixed)
+        val result = CodeCadClient(replies).generate(AiSettings(key="fixture"),"栏杆",requireGenerated=true)
+        assertEquals(3,replies.calls)
+        assertEquals(setOf(setOf("rail","leg")), result.report.joints)
+    }
+
+    @Test fun droppingMissingSceneryOnRetryCannotPassTheInventory() {
+        val initial = JSONObject("""{"requirements":[{"text":"远处的山峰","ids":["peak"]}]}""")
+        val revised = JSONObject("""{"nodes":[{"id":"path","kind":"block"}]}""")
+        assertThrows(CustomMeshUnavailable::class.java) {
+            checkRetainedRequirements(initial, revised, decodeDirectorGraph(revised, Style.SUN))
+        }
+    }
+
+    @Test fun contactsAreCheckedAfterTransformsAndAcrossEmptySpace() {
+        fun compile(shift: Double) = CodeCadEngine.compileGeneratedToModel("转盘", """
+            part("outer") { translate(0,.05,0) { ring(.5,.05,axis="y") } }
+            translate($shift,0,0) { part("post") { grounded { cylinder(.025,.4) } } }
+            join("post","outer")
+        """.trimIndent())
+        // Both sit on the floor, and the ring's bounding box contains the post.
+        assertThrows(CodeCadException::class.java) { compile(0.0) }
+        val (model, report) = compile(.45)
+        assertEquals(setOf(setOf("outer","post")),report.joints)
+        assertEquals(model.parts,CodeCadEngine.compileToModel("重开",model.code).first.parts)
+        assertThrows(CodeCadException::class.java) {
+            CodeCadEngine.compile("part(\"base\") { box(1,1,1) } join(\"base\",\"missing\")")
+        }
+    }
+
+    @Test fun planningAndGeometryRepairStayInTheirOwnStages(): Unit = runBlocking {
+        val plan = """{"requirements":[{"text":"路标","ids":["sign"]},{"text":"长椅","ids":["bench"]}],
+            "nodes":[{"id":"sign","kind":"mesh","joints":[["pole","plate"]]},
+                     {"id":"bench","kind":"block","at":[2,0,0]}]}"""
+        val incomplete = JSONObject(plan).apply { getJSONArray("nodes").remove(1) }
+        val valid = """part("pole") { grounded { box(.1,1,.1) } }
+            part("plate") { translate(0,1.1,0) { box(.7,.24,.08) } }
+            join("plate","pole")"""
+        val replies = Replies(incomplete.toString(),plan,"box(1,1,1)",valid)
+        val result = SceneBlueprintClient(replies).buildProgressive(AiSettings(key="fixture"),
+            "路标旁边有长椅",null,Style.SUN,false,{},{})
+        assertEquals(4,replies.calls)
+        assertEquals(valid,(result.props.first().model as Model.CodeMesh).code)
+        assertThrows(CustomMeshUnavailable::class.java) {
+            decodeDirectorGraph(JSONObject(plan.replace("[\"bench\"]","[\"bench\",\"bench\"]")),Style.SUN)
+        }
+    }
+
+    @Test fun coverRequiresHeadroomAndARealSurfaceEvenAfterMovingTheActor(): Unit = runBlocking {
+        val plan = """{"nodes":[{"id":"bridge","kind":"mesh","size":[4,2.5,2]},
+            {"id":"p","kind":"actor","pose":"STANDOFF","at":[4,0,0],"under":"bridge"},
+            {"id":"q","kind":"actor","pose":"STANDOFF","at":[-4,0,0],"under":"bridge"}]}"""
+        val bridge = """mirror("x") { translate(1.8,1.2,0) { box(.2,2.4,2) } }
+            translate(0,2.4,0) { box(4,.2,2) }"""
+        val replies = Replies(plan,"box(4,2.5,2)",bridge)
+        val result = SceneBlueprintClient(replies).buildProgressive(AiSettings(key="fixture"),
+            "两人站在桥下",null,Style.SUN,false,{},{})
+        assertEquals(3,replies.calls)
+        val cover = SightProp(result.props.first())
+        for (p in result.props.slice(1..2)) assertTrue(cover.covers(propBounds(p)))
+        val intents = directionIntents(result.props)
+        assertEquals(2,intents.count { it.kind == "under" })
+        val moved = result.props.map { if (it.id == 1) it.copy(position = V3(x=4f)) else it }
+        assertTrue(inspectBlocking(moved,intents,result.camera!!,V3()).any { "下方" in it })
+        val frame = CodeCadEngine.compileToModel("天窗",
+            """mirror("x") { translate(1,1.2,0) { box(.3,2.4,2) } }""").first
+        assertFalse(SightProp(Prop(0,frame,V3())).covers(propBounds(stock(1,Asset.STANDOFF,V3()))))
+    }
+
     @Test fun duplicateSeatIsReplannedBeforeBuildingAndRisksStaySeparateFromChecks(): Unit = runBlocking {
         val duplicate = cafe.replace("\"kind\":\"mesh\",\"brief\":\"磨砂台灯\",\"at\":[-3,0,0]",
             "\"kind\":\"mesh\",\"name\":\"额外座椅\",\"at\":[-1,0,2]")

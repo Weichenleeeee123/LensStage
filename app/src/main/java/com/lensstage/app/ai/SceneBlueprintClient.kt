@@ -113,10 +113,13 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                                         "规划检查未通过：${e.reason}。仅修正有关节点，保持原意，返回完整 JSON。"))
                                 val corrected = withTimeoutOrNull(20_000) { requestPlan(llm,messages) }
                                     ?: throw CustomMeshUnavailable("重新规划超时")
-                                parseLayout(parsePlan(corrected),chosenStyle)
+                                val revised = parsePlan(corrected)
+                                val fixed = parseLayout(revised, chosenStyle)
+                                checkRetainedRequirements(plan, revised, fixed)
+                                fixed
                             }
                             onProgress(ScenePhase.HERO)
-                            assembleGraph(graph, config, onPreview)
+                            assembleGraph(graph, config, onPreview, script)
                         } else if (plan.has("stage_shell") || plan.has("hero") || !plan.has("props")) {
                             if (plan.optJSONObject("hero") == null) throw CustomMeshUnavailable("缺少主体方案")
                             assemble(plan, chosenStyle, script, config, onProgress)
@@ -291,7 +294,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
     }
 
     private suspend fun assembleGraph(
-        graph: DirectorGraph, config: AiSettings, preview: suspend (DirectorPreview) -> Unit
+        graph: DirectorGraph, config: AiSettings, preview: suspend (DirectorPreview) -> Unit, script: String
     ): BlueprintResult {
         val layout = DirectorLayout(graph)
         val models = CodeCadClient(transport)
@@ -315,9 +318,19 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             if (vertices < 0 || triangles < 0) throw CustomMeshUnavailable("整场模型超出预算，请简化次要物件")
         }
         items.filterNot { it.id in customIds }.forEach { (it.model as? Model.CodeMesh)?.let { m -> charge(m,1) } }
-        fun meshContext(n: SetNode) = """本次只生成一件独立物体「${n.name}」，不要造房间、地面、演员或相邻道具。装配相连的部件共享尺寸和支点。
+        suspend fun generateMesh(id: Int, budget: MeshBudget): CodeCadResult {
+            val n = layout.nodes[id]
+            val requirements = MeshRequirements(graph, layout.instances(id), n.joints)
+            val context = """本次只生成一件独立物体「${n.name}」，不要造房间、地面、演员或相邻道具。装配相连的部件共享尺寸和支点。
 局部原点在底面中心，正面朝 +Z，宽、高、深约 ${n.size.x}、${n.size.y}、${n.size.z} 米。外部位置与朝向已由片场处理。
-若指令要求悬空或漂浮，仅对明确悬浮的构件用 floating。推荐机位 ${graph.camera.focal}mm。"""
+若指令要求悬空或漂浮，仅对明确悬浮的构件用 floating。推荐机位 ${graph.camera.focal}mm。
+${requirements.prompt()}"""
+            // A single-object plan must not lose functional details during prompt summarization.
+            val brief = if (graph.nodes.size == 1 && script.isNotBlank() && script.trim() != n.brief)
+                "导演原话：${script.take(1800)}\n局部方案：${n.brief}\n保留原话要求的全部功能部件与传递路径。" else n.brief
+            return models.generate(config, brief, title = n.name, budget = budget, stageContext = context,
+                requireGenerated = true, validate = requirements::validate)
+        }
         if (layout.custom.size <= 1) {
             for ((i, id) in layout.custom.withIndex()) {
                 val n = layout.nodes[id]
@@ -325,7 +338,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                 val remaining = layout.custom.drop(i + 1).sumOf { layout.instances(it).size }
                 val budget = MeshBudget((vertices - remaining * 1024) / copies.size, (triangles - remaining * 1536) / copies.size)
                 if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
-                val result = models.generate(config, n.brief, title = n.name, budget = budget, stageContext = meshContext(n), requireGenerated = true)
+                val result = generateMesh(id, budget)
                 charge(result.model, copies.size)
                 layout.install(id, result.model)
                 items = layout.snapshots()
@@ -339,11 +352,10 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             val gate = Semaphore(3)
             val generated = coroutineScope {
                 layout.custom.map { id ->
-                    val n = layout.nodes[id]
                     val budget = MeshBudget(perCopyV, perCopyT)
                     async {
                         gate.withPermit {
-                            models.generate(config, n.brief, title = n.name, budget = budget, stageContext = meshContext(n), requireGenerated = true)
+                            generateMesh(id, budget)
                         }
                     }
                 }.mapIndexed { idx, deferred -> layout.custom[idx] to deferred.await() }

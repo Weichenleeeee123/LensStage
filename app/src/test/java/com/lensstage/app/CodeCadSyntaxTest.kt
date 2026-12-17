@@ -103,7 +103,10 @@ class CodeCadSyntaxTest {
         val legacy = CodeCadEngine.compileToModel("old", source).second
         assertEquals(12f, legacy.emissionBounds.single().max.y, 1e-5f)
         assertEquals(CodeCadEngine.compile("cylinder(.125,1.3,12,24)").parts, legacy.parts)
-        val genResolved = CodeCadEngine.compileGeneratedToModel("new", source).second
+        val (generated, genResolved) = CodeCadEngine.compileGeneratedToModel("new", source)
+        val reopened = CodeCadEngine.compileToModel("new", generated.code).first
+        assertEquals(generated.parts, reopened.parts)
+        assertEquals(generated.code, reopened.code)
         assertEquals(1.3f, genResolved.emissionBounds.single().max.y, 1e-5f)
         assertEquals(CodeCadEngine.compile("cylinder(.125,.125,1.3,12)").parts, genResolved.parts)
         val taperFrustum = CodeCadEngine.compileGeneratedToModel("frustum", "frustum(.2,.1,1.6,24)").second

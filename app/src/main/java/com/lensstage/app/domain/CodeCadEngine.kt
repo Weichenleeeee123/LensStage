@@ -511,7 +511,10 @@ object CodeCadEngine {
         }
     }
 
-    private class Evaluator(budget: MeshBudget, private val generated: Boolean) {
+    // The project store persists source, so carry the cylinder dialect through edits and reloads.
+    private const val CYLINDER_HEADER = "// LensStage: cylinder(r,h,segs)"
+    private class Evaluator(budget: MeshBudget, generated: Boolean, private val cylinderSegments: Boolean) {
+        private var usedCylinderSegments = false
         private val collector = MeshCollector(budget.vertices, budget.triangles, strictIntegrity = generated)
         private val matStack = mutableListOf(Mat4.identity())
         private val brushStack = mutableListOf(MaterialBrush())
@@ -527,7 +530,7 @@ object CodeCadEngine {
         fun run(stmts: List<Stmt>, startNanos: Long): CompileReport {
             val rootScope = Scope(null).apply { define("PI", PI) }
             execBlock(stmts, rootScope, 0)
-            return collector.build(startNanos)
+            return collector.build(startNanos).copy(usedCylinderSegments = usedCylinderSegments)
         }
 
         private fun currentMat() = matStack.last()
@@ -618,6 +621,20 @@ object CodeCadEngine {
             }
 
             when (cmd.name) {
+                "part", "join" -> {
+                    val count = if (cmd.name == "part") 1 else 2
+                    requireArgs(cmd.name, args, count, count, line)
+                    fun label(i: Int) = (args[i] as? String)?.trim()?.takeIf { it.length in 1..48 }
+                        ?: throw CodeCadException("部件名须为 1..48 字符的字符串", line)
+                    if (cmd.name == "join") {
+                        if (cmd.body != null) throw CodeCadException("join 不接受代码块", line)
+                        collector.requireJoint(label(0), label(1), line)
+                    } else {
+                        val start = collector.partCount
+                        pushTransform(Mat4.identity(), bodyOrThrow())
+                        collector.nameParts(label(0), start, line)
+                    }
+                }
                 "grounded", "floating", "stack" -> {
                     if (cmd.name != "stack") requireArgs(cmd.name, args, 0, 0, line)
                     val body = bodyOrThrow()
@@ -911,7 +928,8 @@ object CodeCadEngine {
                         2 -> listOf(posDim(args[0], line), posDim(args[0], line), posDim(args[1], line), 24f)
                         3 -> {
                             val c = asDouble(args[2], line)
-                            if (generated && c >= 6.0 && c == floor(c)) {
+                            if (cylinderSegments && c >= 6.0 && c == floor(c)) {
+                                usedCylinderSegments = true
                                 val r = posDim(args[0], line)
                                 listOf(r, r, posDim(args[1], line), c.toFloat())
                             } else {
@@ -1237,7 +1255,8 @@ object CodeCadEngine {
         val startNanos = System.nanoTime()
         val tokens = tokenize(code)
         return try {
-            Evaluator(budget, generated).run(Parser(tokens, generated).parseProgram(), startNanos)
+            Evaluator(budget, generated, generated || code.startsWith(CYLINDER_HEADER))
+                .run(Parser(tokens, generated).parseProgram(), startNanos)
         } catch (_: StackOverflowError) {
             throw CodeCadException("表达式或代码块嵌套过深")
         }
@@ -1255,6 +1274,10 @@ object CodeCadEngine {
     ): Pair<Model.CodeMesh, CompileReport> = modelReport(title, code, compile(code, budget, generated = true))
 
     private fun modelReport(title: String, code: String, report: CompileReport): Pair<Model.CodeMesh, CompileReport> {
-        return Model.CodeMesh(title, code, report.parts, report.emissionBounds) to report
+        val source = if (report.usedCylinderSegments && !code.startsWith(CYLINDER_HEADER)) {
+            "$CYLINDER_HEADER\n$code"
+        } else code
+        if (source.length > 64_000) throw CodeCadException("建模代码长度超限")
+        return Model.CodeMesh(title, source, report.parts, report.emissionBounds) to report
     }
 }

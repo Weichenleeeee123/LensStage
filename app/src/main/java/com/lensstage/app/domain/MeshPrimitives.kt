@@ -1060,6 +1060,43 @@ internal class MeshCollector(
     private val emissions = mutableListOf<Emission>()
     val partCount get() = emissions.size
 
+    // Store indices, not bounds. A surrounding stack or grounded block may still move them.
+    private val groups = mutableMapOf<String, MutableList<Int>>()
+    private val joints = linkedMapOf<Set<String>, Int>()
+    private var namedUntil = 0
+
+    fun nameParts(name: String, start: Int, line: Int) {
+        if (start == partCount || start < namedUntil) throw CodeCadException("part 不可为空或互相嵌套", line)
+        groups.getOrPut(name) { mutableListOf() }.addAll(start until partCount)
+        namedUntil = partCount
+    }
+
+    fun requireJoint(a: String, b: String, line: Int) {
+        if (a == b) throw CodeCadException("join 需要两个不同的部件", line)
+        joints[setOf(a,b)] = line
+        if (joints.size > 24) throw CodeCadException("关键连接最多 24 对", line)
+    }
+
+    private fun validateJoints() {
+        val meshes = mutableMapOf<Int, SightMesh>()
+        fun mesh(id: Int) = meshes.getOrPut(id) {
+            val e = emissions[id]
+            val pos = FloatArray(e.end - e.start) { e.batch.pos[e.start + it] }
+            val idx = IntArray(e.lastIndex - e.firstIndex) { e.batch.idx[e.firstIndex + it] - e.start / 3 }
+            SightMesh(pos, idx, Mat4.identity())
+        }
+        for ((labels, line) in joints) {
+            val (a,b) = labels.map { name ->
+                groups[name] ?: throw CodeCadException("连接缺少 part(\"$name\")", line, joints.keys.toSet())
+            }
+            if (a.none { i -> b.any { j ->
+                emissions[i].part.bounds.overlaps(emissions[j].part.bounds, .002f) && mesh(i).touches(mesh(j))
+            } }) {
+                throw CodeCadException("连接 ${labels.joinToString(" ↔ ")} 未接触，请共用端点并相交 0.005m，不要删除 join", line, joints.keys.toSet())
+            }
+        }
+    }
+
     fun boundsFrom(start: Int): Bounds3? = emissions.subList(start, emissions.size)
         .map { it.part.bounds }.reduceOrNull(Bounds3::union)
 
@@ -1152,6 +1189,7 @@ internal class MeshCollector(
         val minY = emissions.filterNot { it.part.floating }.minOfOrNull { it.part.bounds.min.y }
             ?: emissions.minOf { it.part.bounds.min.y }
         moveY(0, -minY)
+        validateJoints()
         MeshIntegrityValidator.validate(emissions.map { it.part }, strict = strictIntegrity)
         val bottom = emissions.minOf { it.part.bounds.min.y }
         val highestBase = emissions.filter { it.batch.emissive <= .5f }.maxOfOrNull { it.part.bounds.min.y } ?: bottom
@@ -1180,7 +1218,8 @@ internal class MeshCollector(
         }
         val parts = buildBatches.map(BuildBatch::makePart)
         val millis = (System.nanoTime() - startNanos) / 1_000_000.0
-        return CompileReport(parts, totalVertices, totalTriangles, millis, emissions.map { it.part.bounds })
+        return CompileReport(parts, totalVertices, totalTriangles, millis, emissions.map { it.part.bounds },
+            joints = joints.keys.toSet())
     }
 
     private fun groupingCost(a: BuildBatch, b: BuildBatch): Float {

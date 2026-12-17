@@ -10,6 +10,23 @@ class DirectorBlockingTest {
 
     private val camera = CameraSetup(Camera(V3(0f, 1.5f, 7f)))
 
+    @Test fun cameraCanStepInsideSideWallsToSeePastActor() {
+        val table = mesh(0, "box(1.6,.8,.4)", V3(z = -.8f))
+        val actor = stock(1, Asset.STANDOFF, V3(z = -.245f), yaw = 180f)
+        val walls = listOf(-3f, 3f).mapIndexed { i, x ->
+            mesh(i + 2, "box(.14,3.2,5)", V3(x, 0f, -.75f)).copy(buildRole = BuildRole.SHELL)
+        }
+        val props = listOf(table, actor) + walls
+        val target = propBounds(table).center
+        val initial = CameraSetup(Camera.aimed(V3(1.6f, 1.85f, 4.4f), target), 35)
+        assertTrue(inspectBlocking(props, emptyList(), initial, target).any { "主目标" in it })
+        val result = solveBlocking(props, emptyList(), initial, target)
+        assertTrue(result.warnings.toString(), result.warnings.isEmpty())
+        assertTrue("Keep the room behind the subject", result.camera.camera.position.z > target.z)
+        val head = propBounds(actor).center.copy(y = propBounds(actor).max.y)
+        assertFalse(inspectBlocking(props, emptyList(), result.camera, head).any { "主目标" in it })
+    }
+
     @Test fun cameraFailureDoesNotInvalidateUnrelatedActorSightlines() {
         val props = listOf(stock(1, Asset.STANDOFF, V3(x = -2f)), stock(2, Asset.STANDOFF, V3(x = 2f)))
         val links = listOf(BlockingIntent("visible", 1, 2))

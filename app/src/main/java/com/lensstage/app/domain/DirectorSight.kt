@@ -22,7 +22,7 @@ private fun V3.dot(b: V3) = x*b.x + y*b.y + z*b.z
 
 // CodeCad emits adjacent triangles together. Split their index ranges once per solve,
 // so a ray through a doorway can skip the surrounding floors, walls and roof.
-private class SightMesh(positions: FloatArray, private val indices: IntArray, matrix: Mat4) {
+internal class SightMesh(positions: FloatArray, private val indices: IntArray, matrix: Mat4) {
     private val vertices = Array(positions.size / 3) { i ->
         val x = positions[i*3]
         val y = positions[i*3 + 1]
@@ -76,6 +76,24 @@ private class SightMesh(positions: FloatArray, private val indices: IntArray, ma
     }
 
     private val root = Node(0, indices.size)
+    // Probe real edges in both directions. Extending the segment also detects flush endpoints.
+    fun touches(other: SightMesh): Boolean {
+        if (!root.bounds.overlaps(other.root.bounds, .002f)) return false
+        fun probes(a: SightMesh, b: SightMesh): Boolean {
+            for (i in a.indices.indices) {
+                val start = a.vertices[a.indices[i]]
+                val end = a.vertices[a.indices[if (i % 3 == 2) i - 2 else i + 1]]
+                val edge = end + start * -1f
+                val length = kotlin.math.sqrt(edge.dot(edge))
+                if (length < 1e-6f) continue
+                val pad = edge * (.002f / length)
+                if (b.hits(start + pad * -1f, edge + pad * 2f)) return true
+            }
+            return false
+        }
+        return probes(this, other) || probes(other, this)
+    }
+
     fun hits(start: V3, ray: V3) = root.intersections(start, ray, firstOnly = true) != 0
     fun crossings(start: V3, ray: V3) = root.intersections(start, ray, firstOnly = false)
 }
@@ -102,6 +120,19 @@ internal class SightProp(val prop: Prop) {
     fun blocks(start: V3, end: V3): Boolean {
         val ray = end + start * -1f
         return bounds.intersects(start, ray) && (surfaces.isEmpty() || surfaces.any { it.hits(start, ray) })
+    }
+
+    /** A hollow frame or a gap between two roofs is not overhead cover. */
+    fun covers(person: Bounds3): Boolean {
+        val top = person.max.y
+        if (bounds.max.y <= top + .02f) return false
+        val origin = person.center.copy(y = top)
+        val radius = minOf(.12f, (person.max.x - person.min.x) * .25f, (person.max.z - person.min.z) * .25f)
+        fun hit(dx: Float, dz: Float): Boolean {
+            val p = origin + V3(dx, 0f, dz)
+            return blocks(p, p.copy(y = bounds.max.y + .1f))
+        }
+        return hit(0f, 0f) && hit(radius, 0f) && hit(-radius, 0f) && hit(0f, radius) && hit(0f, -radius)
     }
 
     fun nearCamera(point: V3): Boolean {

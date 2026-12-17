@@ -38,6 +38,7 @@ internal fun arrangeDressing(
     fillDefaults: Boolean = true,
     preferredAnchors: Map<Int, V3> = emptyMap(),
     underTargets: Map<Int, Int> = emptyMap(),
+    room: V3? = null,
 ): List<Prop> {
     val placed = mutableListOf<Prop>()
     val occupied = architecture.flatMap { prop -> propCollisionBounds(prop).map { prop.id to it } }.toMutableList()
@@ -49,12 +50,21 @@ internal fun arrangeDressing(
         val initial = propBounds(prop)
         val anchor = preferredAnchors[prop.id]
         val underId = underTargets[prop.id]
-        val itemHeight = initial.max.y - initial.min.y
-        val relevant = occupied.filterNot { (oid, ob) ->
-            underId != null && oid == underId && ob.min.y >= itemHeight - .15f
-        }.map { it.second }
+        val cover = underId?.let { id ->
+            architecture.firstOrNull { it.id == id }?.let(::SightProp)
+                ?: throw CustomMeshUnavailable("找不到${prop.label}上方的结构")
+        }
+        val relevant = occupied.map { it.second }
         val candidates = buildList {
             add(V3())
+            // Probe relative to the actual roof, even if the planned pose was far away.
+            if (cover != null) {
+                val b = cover.bounds
+                for (i in -6..6) for (j in -6..6) {
+                    add(V3(b.center.x + i * (b.max.x - b.min.x) / 14f - initial.center.x, 0f,
+                        b.center.z + j * (b.max.z - b.min.z) / 14f - initial.center.z))
+                }
+            }
             for (step in 1..16) {
                 val d = step * .15f
                 for ((ux, uz) in dirs) add(V3(ux * d, 0f, uz * d))
@@ -73,7 +83,11 @@ internal fun arrangeDressing(
             val floor = relevant.filter { it.max.y in 0f.. .22f && it.overlaps(box) }.maxOfOrNull { it.max.y } ?: 0f
             val lift = (floor - box.min.y).coerceAtLeast(0f)
             val finalBox = box.translated(V3(y = lift))
+            if (room != null && (finalBox.min.x < -room.x / 2 || finalBox.max.x > room.x / 2 ||
+                finalBox.min.z < studioDeck.center.z - room.z / 2 || finalBox.max.z > studioDeck.center.z + room.z / 2 ||
+                finalBox.max.y > room.y)) continue
             if (relevant.any { it.max.y > finalBox.min.y + .025f && it.overlaps(finalBox, .07f) }) continue
+            if (cover != null && !cover.covers(finalBox)) continue
             val placedProp = prop.copy(position = position + V3(y = lift))
             if (insideStageDeck(placedProp)) {
                 placed += placedProp
@@ -81,6 +95,7 @@ internal fun arrangeDressing(
                 return
             }
         }
+        if (cover != null) throw CustomMeshUnavailable("「${prop.label}」在「${cover.prop.label}」下方没有足够净空")
     }
     fun actors() = placed.count { (it.model as? Model.Stock)?.asset?.family == Family.ACTOR }
     for (item in planned) {

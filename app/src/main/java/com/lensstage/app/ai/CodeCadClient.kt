@@ -39,7 +39,8 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         fallback: CodePreset? = null,
         budget: MeshBudget = MeshBudget(),
         stageContext: String = "",
-        requireGenerated: Boolean = false
+        requireGenerated: Boolean = false,
+        validate: (Model.CodeMesh, CompileReport) -> Unit = { _, _ -> }
     ): CodeCadResult = withContext(Dispatchers.Default) {
         val llm = config.forLlm()
         val cleanPrompt = prompt.trim().ifBlank { "造一座精致 3D 电影布景道具" }
@@ -56,7 +57,8 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                 } else cleanPrompt
                 val conversation = messages(userContent, budget, stageContext)
                 return@withContext compileWithRepair(
-                    llm, derivedTitle, conversation, "在线代码建模", "在线自修复成模", budget = budget
+                    llm, derivedTitle, conversation, "在线代码建模", "在线自修复成模", budget = budget,
+                    validate = validate
                 )
             } catch (e: TimeoutCancellationException) {
                 reason = "40 秒超时"
@@ -124,6 +126,7 @@ $currentCode
     private fun appendRepair(messages: JSONArray, code: String, error: CodeCadException) {
         val detail = error.message.orEmpty()
         val guidance = when {
+            "连接" in detail || "净空" in detail -> "按指出的装配约束修正真实几何，保留所有 part 和 join，不得删掉约束。"
             "截断" in detail || "EOF" in detail -> "已有代码过长。请从头写紧凑版本，保留关键轮廓和装配约束，控制在 110 行内；用 mirror/along/for 替代重复件，避免逐行列点。不要接着残缺语句续写。"
             "loft" in detail -> "尖端、薄面、褶皱、非平行截面请直接换成共享边的 facet(a,b,c) 三角面拼接或 dome()/extrude()，勿再使用重合点或扭曲截面。如确实需要实心放样，沿 Z 轴时第一圈所有 z=0，第二圈所有 z=1，每圈按一致绕序排列。"
             "mirror" in detail -> "注意 mirror(\"x\"|\"z\") 始终以当前局部原点 0 为对称轴；若子物体在 cx != 0，须先 translate(cx,0,0) { mirror(\"x\") { ... } }。"
@@ -162,12 +165,19 @@ $code
         try {
             compileWithRepair(
                 llm, title, conversation, "在线视觉自修复", "在线视觉自修复",
-                repairs = 1, budget = budget
+                repairs = 1, budget = budget, validate = preserveJoints(code)
             )
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun preserveJoints(code: String): (Model.CodeMesh, CompileReport) -> Unit {
+        val required = if ("join" in code) CodeCadEngine.compile(code).joints else emptySet()
+        return { _, report ->
+            if (!report.joints.containsAll(required)) throw CodeCadException("视觉修改丢失关键连接 ${required - report.joints}")
         }
     }
 
@@ -178,9 +188,11 @@ $code
         source: String,
         repairedSource: String,
         repairs: Int = 2,
-        budget: MeshBudget = MeshBudget()
+        budget: MeshBudget = MeshBudget(),
+        validate: (Model.CodeMesh, CompileReport) -> Unit = { _, _ -> }
     ): CodeCadResult {
         val isDeepSeek = config.base.contains("deepseek.com", ignoreCase = true)
+        val requiredJoints = mutableSetOf<Set<String>>()
         for (attempt in 0..repairs) {
             val choice = withTimeout(40_000L) {
                 val body = JSONObject().put("model", config.vision).put("messages", messages)
@@ -196,8 +208,13 @@ $code
             try {
                 if (choice.optString("finish_reason") == "length") throw CodeCadException("模型输出被截断")
                 val (model, report) = CodeCadEngine.compileGeneratedToModel(title, code, budget)
+                requiredJoints.addAll(report.joints)
+                if (!report.joints.containsAll(requiredJoints))
+                    throw CodeCadException("修复丢失连接 ${requiredJoints - report.joints}，请恢复原有组名和 join")
+                validate(model, report)
                 return CodeCadResult(model, report, if (attempt == 0) source else repairedSource)
             } catch (error: CodeCadException) {
+                requiredJoints.addAll(error.requiredJoints)
                 if (attempt == repairs) throw error
                 appendRepair(messages, code, error)
             }
@@ -231,6 +248,7 @@ $code
         internal const val SYSTEM_PROMPT = """你是 LensStage 电影道具参数化建模师。只输出可执行 DSL，不要解释、注释外废话或 Markdown 说明。单位为米，+Y 向上，+X 向右，+Z 朝向镜头；局部原点固定在底面中心 y=0。
 
 ## 空间装配铁律（写代码前必须逐项心算对齐）
+复杂物体先理清功能传递路径。用 part("名称") { ... } 分组关键构件，末尾用 join("名称甲","名称乙") 逐对声明直接接触。part 不嵌套，内部可用任意变换、循环和材质。只接触底座不代表构件彼此接触。跨接件两端都要有 join。沿同一轴的构件共用轴线坐标，接头让表面相交约 0.005 米。不要把分离物件、空腔或仅视觉相邻的物体声明为接触。有指定连接表时须逐字沿用组名并列出全部 join。简单物体可不用分组。
 1. **共享基准坐标变量**：先用 `let` 声明关键高程、跨距与轴心（如 `let seatY = 0.45; let wheelR = 0.34; let topY = 0.76`），所有相邻部件引用同一组变量并咬合 `0.005..0.02` 米。禁止任意独立零件浮空（编译器会严格拦截间距 > 0.04m 的悬空件）。
 2. **禁止穿模刺穿**：腿/立柱用 `rod([x,0,z], [xTop, topY-0.01, zTop], r)`，终点必须停在台面/座板**内部或下沿**，严禁穿出座面上表面！
 3. **显式轴向不猜欧拉角**：
@@ -238,7 +256,7 @@ $code
    - `disc(r, thickness, axis="z", segs=24)` & `ring(majorR, minorR, axis="z", segs=28)`：`axis="z"` 正圆朝向 `+Z` 镜头（时钟表盘/正面仪表/飞轮侧放可选 `"x"` 或 `"z"`），`axis="y"` 水平躺平（底座/托盘）。表盘朝 +Z 时，12个刻度与时针分针均位于竖直 XY 平面（[x, y, 0]），切勿错写到水平 XZ 平面；
    - `rod(start, end, r, segs=16, overlap=0)` & `taper_rod(start, end, rb, rt, segs=16, overlap=0)`：直接连接两个 `[x,y,z]` 端点生成圆柱或圆锥杆，做斜撑椅腿、车架、前叉、肋骨伞骨、传送皮带、手推车柄，零角度心算错误！
    - `frustum(rb,rt,h,segs=24)`：圆台/变径柱，以几何中心为原点（上下各 h/2），置于 y = baseY + h/2 处才可与 baseY 贴合。
-   - `dome(r, h, segs=24, thickness=0.02)`：穹顶/伞盖，外缘在局部 `y=0`、顶点向上拱起至 `y=+h`。`thickness>0` 生成上下双面有厚度的中空壳（伞面、灯罩直接 `translate(0, poleTop, 0) { dome(...) }`，绝不要倒扣旋转！）。
+   - `dome(r, h, segs=24, thickness=0)`：外缘在局部 y=0，顶点在 y=h。伞面、灯罩用 thickness>0 的中空壳。若底缘高度为 rimY，中心支柱必须接到 rimY+h-thickness/2。空心处即便包围盒重叠也没有支撑。
    - `lathe(profile, segs=24, open=false, thickness=0)`：2D `[r,y]` 绕 Y 轴旋转体。杯、碗、瓶、花盆、灯罩等中空器皿务必传 `open=true, thickness=0.008`（保留真实中空内壁，不封死顶盖）。
    - `rounded_box(w, h, d, r=0.02)`：带倒角高光缘的方体（中心在原点），优先替代尖锐 `box` 做桌面、座垫、箱体、机壳。
    - `wedge(w, h, d)`：直角楔形块（底在 `y=0`，背高 `h` 在 `z=-d/2`，斜坡降到 `z=+d/2`）。
@@ -273,12 +291,13 @@ let r = 0.30; let yAx = r
 material(0.16, 0.17, 0.19)
 translate(0, yAx, 0) { wheel(r, 0.10, rim=0.22, spokes=8, axis="z") }
 material(0.32, 0.35, 0.38)
-rod([0, yAx, -0.055], [0.05, 0.72, -0.04], 0.018)
-rod([0, yAx, 0.055], [0.05, 0.72, 0.04], 0.018)
-taper_rod([0.05, 0.72, 0], [0.05, 1.05, 0], 0.022, 0.016)
-translate(0.05, 1.05, 0) {
+let forkY = 0.72; let rimY = 1.05; let rise = 0.22; let shell = 0.015
+mirror("z") { rod([0, yAx, 0.05], [0.05, forkY, 0.06], 0.018) }
+rod([0.05, forkY, -0.06], [0.05, forkY, 0.06], 0.021)
+taper_rod([0.05, forkY, 0], [0.05, rimY + rise - shell/2, 0], 0.022, 0.016)
+translate(0.05, rimY, 0) {
   material(0.75, 0.25, 0.20)
-  dome(0.65, 0.22, 16, thickness=0.015)
+  dome(0.65, rise, 16, thickness=shell)
 }
 ```
 
@@ -375,24 +394,40 @@ tube(railPts, 0.036, 16)
                 shortLabel = "复古机车",
                 prompt = "建造一台带前后轮胎辐条、流线油箱、弯把、双排气管与自发光圆大灯的复古咖啡机车",
                 code = """// 复古咖啡机车：前后轮胎 + 辐条阵列 + 流线油箱座垫 + 弯把 + 镜像双排气 + 发光大灯
-// 前后轮毂（立放于 XY 平面）
+// 轮轴贯穿两侧车架
 for (w in 0..1) {
   let wx = -0.74 + w * 1.48
   translate(wx, 0.36, 0) {
-    rotate(90, 0, 0) {
-      material(0.16, 0.17, 0.19)
-      torus(0.28, 0.075, 24)
-      material(0.76, 0.78, 0.80)
-      torus(0.21, 0.022, 20)
-      cylinder(0.06, 0.12)
-      radial(10, 0.11) { box(0.21, 0.016, 0.016) }
-    }
+    material(0.10, 0.11, 0.13)
+    wheel(0.36, 0.15, rim=0.38, spokes=12, axis="z", segs=32)
+    material(0.54, 0.56, 0.60)
+    disc(0.042, 0.26, axis="z")
+    mirror("z") { translate(0,0,0.067) { disc(0.115,0.012,axis="z") } }
   }
 }
-// 车架、引擎体与前叉
-material(0.24, 0.26, 0.28)
-translate(0.0, 0.46, 0) { box(0.76, 0.30, 0.28) }
-translate(0.56, 0.68, 0) { rotate(0, 0, 26) { mirror("z") { translate(0, 0, 0.09) { cylinder(0.028, 0.74) } } } }
+// 双侧摇臂、后减震、座轨、前叉和灯架共用端点
+material(0.19, 0.21, 0.24)
+mirror("z") {
+  rod([-0.74,0.36,0.105],[-0.15,0.39,0.105],0.031)
+  rod([-0.74,0.36,0.105],[-0.48,0.64,0.105],0.023)
+  rod([-0.48,0.64,0.105],[-0.15,0.39,0.105],0.026)
+  rod([-0.68,0.65,0.105],[0.42,0.68,0.105],0.029)
+  rod([0.22,0.36,0.105],[0.43,0.93,0.105],0.032)
+  rod([0.74,0.36,0.105],[0.43,0.99,0.105],0.029)
+  rod([0.51,0.82,0.105],[0.67,0.82,0.065],0.018)
+}
+rod([0.43,0.99,0],[0.48,0.99,0],0.032)
+rod([0.43,0.99,-0.11],[0.43,0.99,0.11],0.03)
+rod([-0.64,0.66,0],[-0.78,0.76,0],0.026)
+// 曲轴箱、散热片和油箱下方的主梁
+translate(0.06,0.69,0) { rounded_box(0.62,0.10,0.22,0.026) }
+translate(0,0.39,0) { rounded_box(0.50,0.24,0.30,0.056) }
+material(0.46,0.48,0.50)
+translate(-0.08,0.40,0) { disc(0.114,0.33,axis="z") }
+translate(0.10,0.56,0) { rounded_box(0.25,0.19,0.22,0.025) }
+for (i in 0..<5) {
+  translate(0.10,0.50+i*0.032,0) { rounded_box(0.30,0.014,0.27,0.004) }
+}
 // 流线油箱与皮座
 material(0.78, 0.24, 0.18)
 translate(0.18, 0.78, 0) {

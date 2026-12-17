@@ -40,7 +40,7 @@ private fun Prop.face(point: V3): Prop {
     return copy(rotation = rotation.copy(y = yaw))
 }
 
-private val kinds = setOf("facing", "visible", "hidden", "peek", "path", "frame", "occlude")
+private val kinds = setOf("facing", "visible", "hidden", "peek", "path", "frame", "occlude", "under")
 
 private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, context: BlockingScene? = null) {
     val objects: MutableMap<Int, SightProp> = context?.objects ?:
@@ -173,6 +173,9 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
     }
 
     fun arrange() {
+        fun covered(item: SightProp) = intents.all { link ->
+            link.kind != "under" || link.subject != item.prop.id || this[link.target].covers(item.bounds)
+        }
         for ((kind, a, b) in intents) if (kind == "facing" || kind == "peek") {
             val prev = this[a]
             val targetFocus = this[b].focus
@@ -188,8 +191,10 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
                     s.bounds.overlaps(turnedSight.bounds, -.01f) && !s.bounds.overlaps(prev.bounds, -.01f)
                 }
                 var resolved = turnedSight
-                if (newHits.isNotEmpty()) {
-                    val blocker = newHits.first().bounds.center
+                if (newHits.isNotEmpty() || !covered(turnedSight)) {
+                    // If every retreat is blocked, keep the safe pose and report the unmet facing intent.
+                    resolved = prev
+                    val blocker = newHits.firstOrNull()?.bounds?.center ?: targetFocus
                     val awayX = prev.prop.position.x - blocker.x
                     val awayZ = prev.prop.position.z - blocker.z
                     val len = hypot(awayX, awayZ)
@@ -203,7 +208,7 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
                             .face(targetFocus)
                         if (!insideStageDeck(cand)) continue
                         val candSight = SightProp(cand)
-                        if (solids.none { it.bounds.overlaps(candSight.bounds, -.01f) }) {
+                        if (covered(candSight) && solids.none { it.bounds.overlaps(candSight.bounds, -.01f) }) {
                             resolved = candSight
                             break
                         }
@@ -213,7 +218,8 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
             }
         }
         for ((kind, a, b, via) in intents) if (kind == "peek") {
-            objects[a] = placePeek(this[a], this[b], this[checkNotNull(via)])
+            val candidate = placePeek(this[a], this[b], this[checkNotNull(via)])
+            if (covered(candidate)) objects[a] = candidate
         }
     }
 
@@ -229,6 +235,7 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
                 if (from.prop.actorAsset !in heads || abs(diff) > 6f) warnings += "${pair}未满足指定朝向"
             }
             when (kind) {
+                "under" -> if (!to.covers(from.bounds)) warnings += "${from.prop.label}未处于${to.prop.label}下方"
                 "visible" -> if (!clear(from.focus, to.focus, a, b)) warnings += "${pair}之间的视线受阻"
                 "hidden" -> if ((via?.let { !this[it].blocks(from.focus, to.focus) }
                         ?: clear(from.focus, to.focus, a, b)) && !unnoticed(from, to, via))
@@ -266,7 +273,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
     private val proximity = "机位过于贴近布景"
     private val blocked = "主目标受遮挡或在画外"
 
-    fun issues(setup: CameraSetup, includeSceneChecks: Boolean = true): List<String> {
+    fun issues(setup: CameraSetup, includeSceneChecks: Boolean = true, head: V3? = null): List<String> {
         val camera = setup.camera
         val eye = camera.position
         val m = Mat4.rotateEulerDeg(camera.pitch, camera.yaw, camera.roll).m
@@ -278,6 +285,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
             return depth in CAMERA_NEAR..CAMERA_FAR && abs(local(0)) <= half * .95f && abs(local(4)) <= half * .53f
         }
         val errors = mutableListOf<String>()
+        if (head != null && !contains(head + V3(y = .15f))) errors += "人物头部出画"
         if (includeSceneChecks) {
             if (scene.objects.values.any { it.nearCamera(eye) }) errors += proximity
             val mainId = subject?.prop?.id ?: -1
@@ -307,7 +315,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
         return errors
     }
 
-    fun compositionPenalty(setup: CameraSetup): Float {
+    fun compositionPenalty(setup: CameraSetup, performerId: Int? = null): Float {
         val camera = setup.camera
         val eye = camera.position
         val m = Mat4.rotateEulerDeg(camera.pitch, camera.yaw, camera.roll).m
@@ -325,6 +333,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
         val targetDepth = targetProj.third
         val protectedIds = buildSet {
             addAll(framed)
+            performerId?.let(::add)
             addAll(hidden)
             addAll(occludeActors)
             subject?.prop?.id?.let(::add)
@@ -377,7 +386,8 @@ private class Composition(private val scene: BlockingScene, private val target: 
                 total += 20f
             }
         }
-        return total
+        // Foreground clutter is a soft cost. It must not outweigh a blocked subject.
+        return total.coerceAtMost(70f)
     }
 
     fun choose(initial: CameraSetup): CameraSetup {
@@ -386,14 +396,30 @@ private class Composition(private val scene: BlockingScene, private val target: 
         val firstPenalty = penalty(problems) + compositionPenalty(first)
         if (problems.isEmpty() && firstPenalty < 35f) return first
         val start = first.camera.position
-        val center = framed.fold(target) { p, id -> p + scene[id].focus } * (1f / (framed.size + 1))
+        // When moving around a nearby performer, keep their head in the shot.
+        // Explicit framing and intentional concealment take priority.
+        val performer = if (blocked in problems && framed.isEmpty() && subject?.prop?.actorAsset == null) {
+            scene.objects.values.singleOrNull { item ->
+                item.prop.actorAsset != null && item.prop.id !in hidden &&
+                    item.bounds.distance(Bounds3(target, target)) < 1.2f &&
+                    item.blocks(start, target)
+            }
+        } else null
+        val center = if (performer != null) (target + performer.focus) * .5f
+            else framed.fold(target) { p, id -> p + scene[id].focus } * (1f / (framed.size + 1))
         val offset = (start + center * -1f).let { if (hypot(it.x, it.z) < .3f) V3(0f, .3f, 4f) else it }
         var best = first
         var bestCost = firstPenalty
         val focals = listOf(first.focal, 24).distinct()
+        // A side view at the original camera distance can be outside a small room.
+        val distances = if (blocked in problems) listOf(1f, .75f, .55f, .4f, 1.35f, 1.65f)
+            else listOf(1f, .75f, 1.35f, 1.65f)
+        val hasShell = scene.objects.values.any { it.prop.buildRole == BuildRole.SHELL }
         for (angle in listOf(0f, -10f, 10f, -24f, 24f, -45f, 45f, -80f, 80f, 150f)) {
+            // Reversing an indoor shot can expose the open camera side of a three-wall set.
+            val reverse = if (angle == 150f && hasShell) 45f else 0f
             for (delta in listOf(V3(), V3(y = .85f), V3(y = -.55f), offset * .65f)) {
-                for (distScale in listOf(1f, .75f, 1.35f, 1.65f)) {
+                for (distScale in distances) {
                     val baseVec = offset * distScale + delta
                     val position = Camera(center + baseVec.turn(angle)).bounded().position
                     val camera = Camera.aimed(position, center).copy(roll = first.camera.roll)
@@ -401,7 +427,8 @@ private class Composition(private val scene: BlockingScene, private val target: 
                         val change = position.distance(start) + abs(focal - first.focal) * .08f
                         if (change >= bestCost) continue
                         val candidate = CameraSetup(camera, focal)
-                        val score = change + penalty(issues(candidate)) + compositionPenalty(candidate)
+                        val score = change + reverse + penalty(issues(candidate, head = performer?.focus)) +
+                            compositionPenalty(candidate, performer?.prop?.id)
                         if (score < bestCost) {
                             best = candidate
                             bestCost = score
