@@ -5,6 +5,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectorBlockingTest {
+    @Test fun mountedTargetSlidesAlongWallWithoutMovingActorsOrSacrificingCover() {
+        val actor = stock(1,Asset.STANDOFF,V3(z=2f),180f)
+        val divider = mesh(2,"box(.4,2,.15)")
+        val sign = mesh(3,"box(.6,.8,.08)",V3(0f,1f,-3.6f))
+        val links = listOf(BlockingIntent("visible",1,3))
+        fun shot(extra: List<BlockingIntent>) = solveBlocking(listOf(actor,divider,sign),links + extra,
+            camera,V3(y=1.4f,z=2f),room=V3(8f,3f,6f),wallTargets=mapOf(3 to V3(x=1f)))
+        val moved = shot(emptyList())
+        assertEquals(listOf(actor,divider),moved.props.take(2))
+        assertNotEquals(0f,moved.props.last().position.x)
+        assertEquals(sign.position.z,moved.props.last().position.z,.001f)
+        assertTrue(moved.warnings.none { "视线" in it })
+        assertEquals(sign,shot(listOf(BlockingIntent("hidden",1,3,2))).props.last())
+    }
+
     @Test fun diagonalArrivalTurnsAtPortalButStillChecksTheThreshold() {
         val person = stock(1,Asset.STANDOFF,V3(-4f,0f,2.5f))
         val portal = mesh(2,"box(1,2,.12)")

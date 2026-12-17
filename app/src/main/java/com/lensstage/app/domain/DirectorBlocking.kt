@@ -309,6 +309,35 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
         }
     }
 
+    /** For a mounted sight target, search along its wall, never off it. Keep actors,
+     * physical anchors, camera occluders and explicitly constrained orientations fixed. */
+    fun adjustWallTargets(axes: Map<Int,V3>, room: V3?) {
+        if (room == null || axes.isEmpty()) return
+        for ((id,axis) in axes) {
+            val item = this[id]
+            val observers = intents.filter { it.kind == "visible" && it.target == id && it.subject >= 0 }
+            if (observers.isEmpty() || observers.all { clear(this[it.subject].focus,item.focus,it.subject,id) }) continue
+            if (intents.any { it.via == id || (it.subject == id || it.target == id) &&
+                (it.kind !in setOf("frame","visible") || it.subject == -1) }) continue
+            fun actorIssues() = BlockingScene(emptyList(),intents,this).apply { checkActors() }.warnings.toSet()
+            val initial = actorIssues()
+            val shifts = (1..16).flatMap { listOf(axis * (.125f * it),axis * (-.125f * it)) }
+            for (delta in shifts) {
+                val b = item.bounds.translated(delta)
+                if (b.min.x < -room.x/2+.07f || b.max.x > room.x/2-.07f ||
+                    b.min.z < studioDeck.center.z-room.z/2+.07f ||
+                    b.max.z > studioDeck.center.z+room.z/2-.07f) continue
+                if (objects.any { (key, other) -> key != id && other.prop.buildRole != BuildRole.SHELL &&
+                        other.bounds.max.y > b.min.y+.02f && b.overlaps(other.bounds,.03f) }) continue
+                if (!observers.all { clear(this[it.subject].focus,b.center,it.subject,id) }) continue
+                objects[id] = SightProp(item.prop.copy(position = item.prop.position + delta))
+                val after = actorIssues()
+                if (after.size < initial.size && initial.containsAll(after)) break
+                objects[id] = item
+            }
+        }
+    }
+
     fun checkActors() {
         for ((kind, a, b, via) in intents) {
             if (a == -1) continue
@@ -556,11 +585,12 @@ internal fun inspectRelations(
 
 internal fun solveBlocking(
     props: List<Prop>, intents: List<BlockingIntent>, initial: CameraSetup, target: V3,
-    movable: Set<Int> = emptySet(), room: V3? = null
+    movable: Set<Int> = emptySet(), room: V3? = null, wallTargets: Map<Int,V3> = emptyMap()
 ): BlockingResult {
     val scene = BlockingScene(props, intents)
     scene.arrange()
     scene.clearRoutes(movable,room)
+    scene.adjustWallTargets(wallTargets,room)
     scene.checkActors()
     val shots = Composition(scene, target)
     val camera = shots.choose(initial)

@@ -404,7 +404,7 @@ ${requirements.prompt()}"""
         val placed = finalLayout.arrangeActors(items)
         val target = propBounds(placed[active.focus]).center
         val solved = solveBlocking(placed,active.relations,active.camera,target,
-            finalLayout.movableDressing(),active.room)
+            finalLayout.movableDressing(),active.room,finalLayout.movableWallTargets())
         val warnings = buildList {
             if (draft != null) {
                 val kept = active.nodes.mapTo(mutableSetOf()) { it.key }

@@ -355,6 +355,16 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
 
     private fun areaOf(b: Bounds3) = (b.max.x - b.min.x) * (b.max.z - b.min.z)
 
+    fun movableWallTargets(): Map<Int,V3> = buildMap {
+        if (room == null) return@buildMap
+        for ((id, n) in nodes.withIndex()) {
+            if (id == graph.focus || n.role != BuildRole.DRESSING || n.wall == null || n.pose != null ||
+                n.kind in setOf("door","window") || n.near != null || n.on != null ||
+                nodes.any { it.on == n.key || it.near == n.key || it.under == n.key }) continue
+            put(id, if (n.wall == "back") V3(x=1f) else V3(z=1f))
+        }
+    }
+
     /** Only free-standing dressing can yield to an explicit route or sightline. */
     fun movableDressing(): Set<Int> {
         val fixed = graph.relations.flatMap { listOfNotNull(it.subject, it.target, it.via) }.toSet() + graph.focus
