@@ -30,7 +30,10 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
         val wall = node.wall ?: if (node.kind == "window" || node.kind == "door") "back" else return node
         val opening = node.kind in setOf("window", "door")
         val span = if (wall == "back") r.x else r.z
-        val size = node.size.let {
+        val orientedSize = if (wall in setOf("left", "right") && !opening &&
+            node.size.x <= .45f && node.size.z >= 1f && node.size.z > node.size.x * 2.5f
+        ) V3(node.size.z, node.size.y, node.size.x) else node.size
+        val size = orientedSize.let {
             V3(minOf(it.x, span - .25f), minOf(it.y, r.y - .15f), it.z)
         }
         val thickness = if (opening) 0f else size.z / 2 + .09f

@@ -108,7 +108,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                             // A malformed layout gets one targeted retry, before any model
                             // jobs start. Never retry a cancellation, network or quota error.
                             val graph = try {
-                                parseLayout(plan,chosenStyle)
+                                parseLayout(plan, chosenStyle, script)
                             } catch (e: CustomMeshUnavailable) {
                                 messages.put(JSONObject().put("role","assistant").put("content",raw.take(12000)))
                                     .put(JSONObject().put("role","user").put("content",
@@ -116,7 +116,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                                 val corrected = withTimeoutOrNull(20_000) { requestPlan(llm,messages) }
                                     ?: throw CustomMeshUnavailable("重新规划超时")
                                 val revised = parsePlan(corrected)
-                                val fixed = parseLayout(revised, chosenStyle)
+                                val fixed = parseLayout(revised, chosenStyle, script)
                                 checkRetainedRequirements(plan, revised, fixed)
                                 fixed
                             }
@@ -165,10 +165,22 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
             .getJSONObject(0).getJSONObject("message").getString("content")
     }
 
-    private fun parseLayout(plan: JSONObject, style: Style): DirectorGraph = try {
-        decodeDirectorGraph(plan,style)
-    } catch (e: org.json.JSONException) {
-        throw CustomMeshUnavailable("缺少节点或关系字段，检查 id、subject、target")
+    private fun parseLayout(plan: JSONObject, style: Style, script: String = ""): DirectorGraph {
+        val graph = try {
+            decodeDirectorGraph(plan, style)
+        } catch (e: org.json.JSONException) {
+            throw CustomMeshUnavailable("缺少节点或关系字段，检查 id、subject、target")
+        }
+        val asksBehind = ("背后" in script || "身后" in script) &&
+            "背后没有" !in script && "身后没有" !in script && "不在背后" !in script
+        if (asksBehind && graph.nodes.any { it.pose != null } && graph.nodes.size >= 2 &&
+            graph.relations.none { it.kind == "behind" }
+        ) {
+            throw CustomMeshUnavailable(
+                "剧本明确要求「背后/身后」空间关系，请在 relations 中补充 {\"kind\":\"behind\",\"subject\":\"背后物件ID\",\"target\":\"演员ID\"}，并确保该物件位于演员面向的反侧",
+            )
+        }
+        return graph
     }
 
     internal fun parsePlan(raw: String): JSONObject {
@@ -332,10 +344,24 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         suspend fun generateMesh(id: Int, budget: MeshBudget): CodeCadResult {
             val n = layout.nodes[id]
             val requirements = MeshRequirements(graph, layout.instances(id), n.joints)
-            val context = """本次只生成一件独立物体「${n.name}」，不要造房间、地面、演员或相邻道具。装配相连的部件共享尺寸和支点。
-局部原点在底面中心，正面朝 +Z，宽、高、深约 ${n.size.x}、${n.size.y}、${n.size.z} 米。外部位置与朝向已由片场处理。
-若指令要求悬空或漂浮，仅对明确悬浮的构件用 floating。推荐机位 ${graph.camera.focal}mm。
-${requirements.prompt()}"""
+            val axisHint = when {
+                n.size.x > n.size.z * 1.35f ->
+                    "注意长轴沿 X（宽 ${n.size.x}m > 深 ${n.size.z}m）：若用 extrude([[x,y],...], 深度) 挤出侧面剪影，严禁加 rotate(0,90,0)；若含车轮须用 axis=\"z\" 并在 X 轴与车身重叠咬合。"
+                n.size.z > n.size.x * 1.35f ->
+                    "注意长轴沿 Z（深 ${n.size.z}m > 宽 ${n.size.x}m）：若用 extrude([[x,y],...], 深度) 挤出侧面剪影须外包 rotate(0,90,0) 使其沿 Z 延伸，车轮须用 axis=\"x\" 并与车身沿 Z 轴重叠咬合。"
+                else -> ""
+            }
+            val wallHint = if (n.wall != null) {
+                "此物体挂墙或靠墙摆放（墙面在局部 -Z，正面朝 +Z）：挂钩/扳手/工具/装饰件须从背板内部 z=0 伸出或在 Z 方向与背板重叠 >= 0.02m，严禁在板前 +Z 悬空脱离。"
+            } else ""
+            val context = listOf(
+                """本次只生成一件独立物体「${n.name}」，不要造房间、地面、演员或相邻道具。装配相连的部件共享尺寸和支点。
+局部原点在底面中心，正面朝 +Z，宽(X)=${n.size.x}m、高(Y)=${n.size.y}m、深(Z)=${n.size.z}m。外部位置与朝向已由片场处理。
+若指令要求悬空或漂浮，仅对明确悬浮的构件用 floating。推荐机位 ${graph.camera.focal}mm。""",
+                axisHint,
+                wallHint,
+                requirements.prompt(),
+            ).filter { it.isNotBlank() }.joinToString("\n")
             // A single-object plan must not lose functional details during prompt summarization.
             val brief = if (graph.nodes.size == 1 && script.isNotBlank() && script.trim() != n.brief)
                 "导演原话：${script.take(1800)}\n局部方案：${n.brief}\n保留原话要求的全部功能部件与传递路径。" else n.brief

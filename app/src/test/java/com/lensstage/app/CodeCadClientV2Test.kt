@@ -289,4 +289,43 @@ class CodeCadClientV2Test {
         val compiled = CodeCadEngine.compileGeneratedToModel("矮栏杆", recovered!!)
         assertTrue(compiled.first.parts.isNotEmpty())
     }
+
+    @Test
+    fun floatingRepairWarnsOnExtrudeRotateAxisMismatchAndPegboardZOverlap() = runBlocking {
+        var calls = 0
+        var repairPrompt = ""
+        val brokenCar = """
+            material(0.2, 0.2, 0.2) {
+              mirror("x") { mirror("z") { translate(1.38, 0.34, 0.86) { wheel(0.34, 0.22, axis="z", segs=16) } } }
+            }
+            material(0.5, 0.5, 0.5) {
+              rotate(0,90,0) { extrude([[-2.2,0.22],[-1.5,0.8],[0.5,0.8],[2.2,0.5],[2.2,0.22]], 1.8) }
+            }
+        """.trimIndent()
+        val fixedCar = """
+            material(0.2, 0.2, 0.2) {
+              mirror("x") { mirror("z") { translate(1.38, 0.34, 0.86) { wheel(0.34, 0.22, axis="z", segs=16) } } }
+            }
+            material(0.5, 0.5, 0.5) {
+              extrude([[-2.2,0.22],[-1.5,0.8],[0.5,0.8],[2.2,0.5],[2.2,0.22]], 1.8)
+            }
+        """.trimIndent()
+        val client = CodeCadClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                calls++
+                val content = if (calls == 1) brokenCar else {
+                    repairPrompt = body.getJSONArray("messages").getJSONObject(3).getString("content")
+                    fixedCar
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop")
+                        .put("message", JSONObject().put("content", content))
+                ))
+            }
+        })
+        client.generate(AiSettings(llmKey = "sk-test", vision = "deepseek-flash"), "轿车", requireGenerated = true, sceneProp = true)
+        assertEquals(2, calls)
+        assertTrue(repairPrompt, "rotate(0,90,0)" in repairPrompt && "extrude(" in repairPrompt)
+        assertTrue(repairPrompt, "z=0 伸出" in repairPrompt)
+    }
 }

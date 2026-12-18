@@ -461,4 +461,71 @@ class DirectorPipelineTest {
         assertTrue("Pass 2 lamp must survive 1-prop partial draft", "lamp" in partialKeys)
         assertTrue("Pass 2 shelf must survive 1-prop partial draft", "side_shelf" in partialKeys)
     }
+
+    @Test fun omittedBehindTriggersPlanRepairAndMeshStageContextClarifiesAxesAndWallMount(): Unit = runBlocking {
+        val missingBehind = """{
+            "beat":"客人背后是入口",
+            "room":[9,3.6,8],
+            "focus":"guest",
+            "set_dressing":"",
+            "nodes":[
+                {"id":"receptionist","name":"接待员","kind":"actor","pose":"STANDOFF","at":[-0.6,0,-1.6]},
+                {"id":"guest","name":"客人","kind":"actor","pose":"STANDOFF","at":[-0.6,0,0.9]},
+                {"id":"entrance","name":"入口","kind":"door","wall":"back","at":[-0.6,0,-4.75]}
+            ],
+            "relations":[{"kind":"facing","subject":"guest","target":"receptionist"}]
+        }"""
+        val fixedBehind = """{
+            "beat":"客人背后是入口",
+            "room":[9,3.6,8],
+            "focus":"guest",
+            "set_dressing":"",
+            "nodes":[
+                {"id":"receptionist","name":"接待员","kind":"actor","pose":"STANDOFF","at":[-0.6,0,0.9]},
+                {"id":"guest","name":"客人","kind":"actor","pose":"STANDOFF","at":[-0.6,0,-1.6]},
+                {"id":"car","name":"展车","kind":"mesh","at":[2.2,0,-1.0],"size":[4.4,1.45,1.9],"brief":"展台轿车"},
+                {"id":"toolwall","name":"工具挂墙","kind":"mesh","wall":"left","at":[-4.85,1.0,-0.75],"size":[0.12,1.6,3.2],"brief":"工具洞洞板"},
+                {"id":"entrance","name":"入口","kind":"door","wall":"back","at":[-0.6,0,-4.75]}
+            ],
+            "relations":[
+                {"kind":"facing","subject":"guest","target":"receptionist"},
+                {"kind":"behind","subject":"entrance","target":"guest"}
+            ]
+        }"""
+        val repairPrompts = mutableListOf<String>()
+        val meshContexts = mutableListOf<String>()
+        val client = SceneBlueprintClient(object : AiTransport by ArkTransport {
+            var planCalls = 0
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                val msgs = body.getJSONArray("messages")
+                val sys = msgs.getJSONObject(0).getString("content")
+                val reply = when {
+                    sys.contains("空间导演") -> {
+                        if (++planCalls == 1) missingBehind else {
+                            repairPrompts += msgs.getJSONObject(msgs.length() - 1).getString("content")
+                            fixedBehind
+                        }
+                    }
+                    sys.contains("白模道具") -> {
+                        meshContexts += sys
+                        val prompt = msgs.getJSONObject(1).getString("content")
+                        if ("轿车" in prompt) "box(4.4,1.45,1.9)" else "box(3.2,1.6,0.12)"
+                    }
+                    else -> """{"nodes":[]}"""
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", reply))
+                ))
+            }
+        })
+        val built = client.buildProgressive(
+            AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
+            "旅店前台，客人背后是入口", null, Style.SUN, false, {}, {},
+        )
+        assertEquals(1, repairPrompts.size)
+        assertTrue(repairPrompts.single(), "behind" in repairPrompts.single())
+        assertTrue(meshContexts.any { "严禁加 rotate(0,90,0)" in it })
+        assertTrue(meshContexts.any { "从背板内部 z=0 伸出" in it })
+        assertFalse(built.warnings.any { "背后" in it })
+    }
 }

@@ -281,5 +281,31 @@ class DirectorBlockingTest {
             V3(0f, 0.8f, -1.5f),
         )
         assertTrue(fullSolved.warnings.toString(), fullSolved.warnings.isEmpty())
+
+        // Seated actor on a low 0.20m cabin porch lip may step down to ground y=0 to clear an obstructed sightline.
+        val porch = mesh(4, "translate(0, 0.10, 0) { box(2.4, 0.20, 2.0) }", V3(-2.4f, 0f, -2.1f))
+        val wallObstacle = mesh(5, "translate(0, 0.80, 0) { box(0.3, 1.6, 1.8) }", V3(-0.9f, 0f, -1.3f))
+        val porchSitter = stock(6, Asset.SEATED, V3(-2.1f, 0.20f, -1.3f), yaw = 90f)
+        val boatTarget = mesh(7, "translate(0, 0.30, 0) { box(1.2, 0.6, 2.4) }", V3(2.2f, 0f, -1.3f))
+        val porchSolved = solveBlocking(
+            listOf(porch, wallObstacle, porchSitter, boatTarget),
+            listOf(BlockingIntent("facing", 6, 7), BlockingIntent("visible", 6, 7)),
+            CameraSetup(Camera.aimed(V3(4.5f, 2.2f, 5.2f), V3(0f, 0.8f, -1.3f)), 24),
+            V3(0f, 0.8f, -1.3f),
+        )
+        assertTrue(porchSolved.warnings.toString(), porchSolved.warnings.isEmpty())
+
+        // High 1.2m balcony must keep actor elevated rather than dropping them off the ledge.
+        val balcony = mesh(8, "translate(0, 0.60, 0) { box(1.8, 1.20, 1.8) }", V3(-2.1f, 0f, -1.3f))
+        val highActor = stock(9, Asset.SEATED, V3(-2.1f, 1.20f, -1.3f), yaw = 90f)
+        val wallBlock = mesh(10, "translate(0, 1.20, 0) { box(0.3, 2.4, 1.8) }", V3(-0.4f, 0f, -1.3f))
+        val highSolved = solveBlocking(
+            listOf(balcony, highActor, wallBlock, boatTarget),
+            listOf(BlockingIntent("facing", 9, 7), BlockingIntent("visible", 9, 7)),
+            CameraSetup(Camera.aimed(V3(4.5f, 2.2f, 5.2f), V3(0f, 0.8f, -1.3f)), 24),
+            V3(0f, 0.8f, -1.3f),
+        )
+        val solvedHighActor = highSolved.props.first { it.id == 9 }
+        assertTrue(solvedHighActor.position.y >= 1.15f)
     }
 }

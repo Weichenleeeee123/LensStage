@@ -204,4 +204,72 @@ class DirectorGraphTest {
         """.trimIndent())
         assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(midAirToolWall, Style.SUN) }
     }
+
+    @Test fun sightlineStraddlingRejectsMidSpanDockAndSideWallNormalizesWorldExtents() {
+        val blockedPier = JSONObject("""
+            {
+              "nodes": [
+                {"id": "dock", "name": "木栈道", "kind": "mesh", "at": [0, 0.25, 0.6], "size": [2.2, 0.5, 7.2]},
+                {"id": "boat", "name": "小船", "kind": "mesh", "at": [2.05, 0.05, 1.1], "size": [1.35, 0.75, 3.6]},
+                {"id": "person", "name": "坐着的人", "kind": "actor", "pose": "SEATED", "at": [-1.55, 0, -1.75]}
+              ],
+              "relations": [
+                {"kind": "facing", "subject": "person", "target": "boat"},
+                {"kind": "visible", "subject": "person", "target": "boat"}
+              ]
+            }
+        """.trimIndent())
+        val pierErr = assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(blockedPier, Style.SUN) }
+        assertTrue(pierErr.reason, "视线" in pierErr.reason)
+
+        // Reception standing across 1.1m counter and seated waitdoor across 0.73m table must stay valid.
+        val receptionOk = JSONObject("""
+            {
+              "room": [9, 3.6, 8],
+              "nodes": [
+                {"id": "receptionist", "name": "接待员", "kind": "actor", "pose": "STANDOFF", "at": [-0.6, 0, -1.6]},
+                {"id": "guest", "name": "客人", "kind": "actor", "pose": "STANDOFF", "at": [-0.6, 0, 0.9]},
+                {"id": "counter", "name": "长柜台", "kind": "mesh", "at": [-0.6, 0, -0.35], "size": [3.6, 1.1, 0.8]},
+                {"id": "entrance", "name": "入口", "kind": "door", "wall": "back", "at": [-0.6, 0, -4.75]}
+              ],
+              "relations": [
+                {"kind": "visible", "subject": "receptionist", "target": "guest"},
+                {"kind": "visible", "subject": "guest", "target": "receptionist"},
+                {"kind": "behind", "subject": "entrance", "target": "guest"}
+              ]
+            }
+        """.trimIndent())
+        assertEquals(4, decodeDirectorGraph(receptionOk, Style.SUN).nodes.size)
+
+        val waitdoorOk = JSONObject("""
+            {
+              "room": [9, 3.5, 8],
+              "nodes": [
+                {"id": "guest", "name": "顾客", "kind": "actor", "pose": "SEATED", "at": [0, 0, 1.5]},
+                {"id": "table", "name": "木桌", "kind": "table", "at": [0, 0, 0.2], "size": [1.4, 0.73, 0.8]},
+                {"id": "door", "name": "木门", "kind": "door", "wall": "back", "at": [0, 0, -4.2], "size": [1.3, 2.3, 0.2]}
+              ],
+              "relations": [
+                {"kind": "visible", "subject": "guest", "target": "door"}
+              ]
+            }
+        """.trimIndent())
+        assertEquals(3, decodeDirectorGraph(waitdoorOk, Style.SUN).nodes.size)
+
+        val sideToolWall = JSONObject("""
+            {
+              "room": [10, 4.2, 8],
+              "nodes": [
+                {"id": "toolwall", "name": "工具挂墙", "kind": "mesh", "wall": "left", "at": [-4.85, 1.0, -0.75], "size": [0.12, 1.6, 3.2], "yaw": 90}
+              ]
+            }
+        """.trimIndent())
+        val layout = DirectorLayout(decodeDirectorGraph(sideToolWall, Style.SUN))
+        val norm = layout.nodes.single()
+        assertEquals(3.2f, norm.size.x, 1e-4f)
+        assertEquals(1.6f, norm.size.y, 1e-4f)
+        assertEquals(0.12f, norm.size.z, 1e-4f)
+        assertEquals(90f, norm.yaw, 1e-4f)
+        assertEquals(-5f + 0.15f, norm.at.x, 1e-4f)
+    }
 }

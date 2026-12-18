@@ -388,20 +388,33 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
             val initial = BlockingScene(emptyList(), intents, this).apply { checkActors() }.warnings.toSet()
             val faceTarget = intents.firstOrNull { it.kind == "facing" && it.subject == id }?.target
             var solved = false
-            for (dist in listOf(.35f, .70f, 1.05f, 1.40f, 1.85f)) {
+            for (dist in listOf(.35f, .70f, 1.05f, 1.40f, 1.85f, 2.35f)) {
                 if (solved) break
                 for ((ux, uz) in dirs) {
                     var candProp = orig.prop.copy(position = orig.prop.position + V3(ux * dist, 0f, uz * dist))
                     if (faceTarget != null) candProp = candProp.face(this[faceTarget].focus)
                     if (!insideStageDeck(candProp)) continue
-                    val candSight = SightProp(candProp)
-                    val cb = candSight.bounds
+                    var candSight = SightProp(candProp)
+                    var cb = candSight.bounds
+                    if (orig.bounds.min.y > .025f && objects.values.none {
+                            it.prop.id != id && abs(it.bounds.max.y - orig.bounds.min.y) <= .02f && it.bounds.overlaps(cb, .01f)
+                        }) {
+                        if (orig.bounds.min.y > .22f) continue
+                        val floorY = objects.values.filter { other ->
+                            other.prop.id != id && other.prop.actorAsset == null &&
+                                other.bounds.max.y in .005f.. .15f &&
+                                cb.max.x > other.bounds.min.x && cb.min.x < other.bounds.max.x &&
+                                cb.max.z > other.bounds.min.z && cb.min.z < other.bounds.max.z
+                        }.maxOfOrNull { it.bounds.max.y } ?: 0f
+                        candProp = candProp.copy(position = candProp.position.copy(y = orig.prop.position.y - orig.bounds.min.y + floorY))
+                        if (faceTarget != null) candProp = candProp.face(this[faceTarget].focus)
+                        if (!insideStageDeck(candProp)) continue
+                        candSight = SightProp(candProp)
+                        cb = candSight.bounds
+                    }
                     if (room != null && (cb.min.x < -room.x * .5f + .07f || cb.max.x > room.x * .5f - .07f ||
                             cb.min.z < studioDeck.center.z - room.z * .5f + .07f || cb.max.z > studioDeck.center.z + room.z * .5f - .07f ||
                             cb.max.y > room.y)) continue
-                    if (orig.bounds.min.y > .025f && objects.values.none {
-                            it.prop.id != id && abs(it.bounds.max.y - orig.bounds.min.y) <= .02f && it.bounds.overlaps(cb, .01f)
-                        }) continue
                     if (objects.values.any { other ->
                             other.prop.id != id && other.bounds.max.y > cb.min.y + .025f && cb.overlaps(other.bounds, .07f)
                         }) continue

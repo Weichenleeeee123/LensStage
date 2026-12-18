@@ -34,7 +34,7 @@ room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [
 nodes 是 1..22 个独立对象数组。每个节点格式 {"id":"短英文ID","name":"简短中文名","kind":"mesh","at":[x,底部y,z],"size":[宽,高,深],"yaw":0,"brief":"局部几何要求"}。at 是底面中心，yaw 绕 Y 轴的角度，零度正面朝 +Z。focus 填一个需突出的物件ID。演员必须独立建节点，绝不能画进物件网格。kind 仅可选：
 actor 另给 pose 为 STANDOFF、GLANCE、REACH、SPRINT、STOOP、SEATED 或 KNEEL。SEATED 自带座椅，只另建空椅子。人不需要 size。尺寸比喻不引入额外物件或人物，actor 总是完整演员，不能用来表示一只手。必须写 risks 数组，列出具体的拍摄难点，确无疑问可填 []。
 mesh 代表核心主体与大件特征家具（Pass 1 严格控制在 2 到 5 种、硬上限 7 种！切勿把盆栽、水杯、台灯、画框、菜单牌、吊灯、零星箱桶等小件氛围陈设写成 Pass 1 的 mesh，它们一律留给 set_dressing 由 Pass 2 统一铺设；能用 table/shelf/column/panel/block 的简单几何也不要占用 mesh 名额）。brief 只写局部几何。位置、朝向与邻接由 nodes 调度，不能写进几何代码。相同立柱、椅子、灯笼或同类物件必须用 column 或通过 copyOf 填前一 mesh 的 ID 复用，切勿为同款建多个独立 mesh。
-block 矩形台基/石阶，column 圆柱，table 桌子，shelf 书架（可给 count 层数），panel 隔断，door 门，window 窗。基础体按 size 精确搭建。室内门窗必须另给 wall 为 back、left 或 right，程序按 at 投影到墙面并开洞，门窗不得重叠。门需要看出门扇和厚度时请给 open_deg（例如 25 到 55，形成微开或敞开门扇与把手）。靠墙摆放的桌柜/书架/吧台/床也可填 wall，自动贴齐墙面并朝向室内。物件可写 on 为另一支撑物 ID，自动贴合其顶面，at 的 X/Z 仍为世界坐标；写 near（目标ID）与 side（front/back/left/right）及可选 gap（米）可按真实包围盒贴靠摆位（如人和桌、并排道具）；演员站在凉棚/檐下时可写 under 填棚架ID。三面靠墙书架拆成三件，按房间尺寸分别沿墙排布。请为各主次物件分配协调的 tint（0..1 的 RGB），避免全场景单一灰白。
+block 矩形台基/石阶，column 圆柱，table 桌子，shelf 书架（可给 count 层数），panel 隔断，door 门，window 窗。基础体按 size 精确搭建。室内门窗必须另给 wall 为 back、left 或 right，程序按 at 投影到墙面并开洞，门窗不得重叠。门需要看出门扇和厚度时请给 open_deg（例如 25 到 55，形成微开或敞开门扇与把手）。靠墙摆放的桌柜/书架/吧台/床也可填 wall，自动贴齐墙面并朝向室内。填 wall 后 size 仍按局部坐标 [沿墙宽, 高, 离墙厚] 填写。物件可写 on 为另一支撑物 ID，自动贴合其顶面，at 的 X/Z 仍为世界坐标；写 near（目标ID）与 side（front/back/left/right）及可选 gap（米）可按真实包围盒贴靠摆位（如人和桌、并排道具）；演员站在凉棚/檐下时可写 under 填棚架ID。三面靠墙书架拆成三件，按房间尺寸分别沿墙排布。请为各主次物件分配协调的 tint（0..1 的 RGB），避免全场景单一灰白。
 relations 是可验证的关系数组，每条 {"kind":"visible","subject":"a","target":"b","via":"c"}，via 可选，引用节点 id。facing 表示 a 面向 b，visible 为 a 看见 b，hidden 为 a 看不见 b，peek 为 a 借 c 掩护偷看 b（必填 via，b 视线应朝别处），path 为 a 到 b 有通道，frame 为 a 和 b 同框，occlude 为镜头看去 a 遮住 b。visible/hidden 的 subject 也可填 camera。涉及对视、等门、躲藏或多人关系，务必给出关系和关键同框，先想好谁挡谁，不能让双方同时沿同一条视线单向穿墙。
 camera_preset 写 {"position":[0,1.7,6.5],"target":[0,1.2,-1],"focal":24}，按实际场景选 24/35/50/85。单品全景应完整入镜。lights 默认省略，用户明确要求布光才给 1..3 个 {"asset":"AMBER","position":[-3,4,3],"target":[0,1,0],"intensity":18000}，asset 选 AMBER、CYAN、SOFT，Y 2.5..5.5，X ±6，Z -6.5..4.5。
 按此结构输出 JSON，不要解释。例：{"requirements":[{"text":"旅人","ids":["traveler"],"count":1},{"text":"出口","ids":["exit"],"count":1}],"beat":"旅人看向出口","style":"SUN","room":[8,3.5,7],"focus":"traveler","set_dressing":"咖啡馆边柜与瓶罐、墙面挂画与壁灯、窗边绿植与角落衣帽架","nodes":[{"id":"traveler","name":"旅人","kind":"actor","pose":"SEATED","at":[-1,0,1]},{"id":"exit","name":"出口","kind":"door","wall":"back","open_deg":30,"at":[1,0,-4],"size":[1.4,2.3,0.2]}],"relations":[{"kind":"facing","subject":"traveler","target":"exit"},{"kind":"visible","subject":"traveler","target":"exit"},{"kind":"frame","subject":"traveler","target":"exit"}],"camera_preset":{"position":[2,2,5],"target":[0,1.2,-1],"focal":24}}
@@ -268,6 +268,77 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
                 invalid(
                     "${nodes[link.subject].name}应位于${actorNode.name}背后，但当前${actorNode.name}面向${nodes[facingTarget].name}时${nodes[link.subject].name}也在前方同侧；" +
                         "请把${actorNode.name}移到${nodes[link.subject].name}与${nodes[facingTarget].name}之间，或将${nodes[link.subject].name}移至${actorNode.name}面向的反侧墙面/方位"
+                )
+            }
+        }
+    }
+    for (link in relations.filter { it.kind == "visible" && it.subject >= 0 }) {
+        val a = nodes[link.subject]
+        if (a.pose == null || a.near != null) continue
+        val b = nodes[link.target]
+        if (b.near != null) continue
+        val intentionallyBlocked = relations.any {
+            it.kind in setOf("hidden", "occlude", "peek") &&
+                ((it.subject == link.subject && it.target == link.target) ||
+                    (it.subject == link.target && it.target == link.subject))
+        }
+        if (intentionallyBlocked || kotlin.math.hypot(b.at.x - a.at.x, b.at.z - a.at.z) < .8f) continue
+        val aEyeY = a.at.y + when (a.pose) {
+            Asset.SEATED -> 1.12f
+            Asset.KNEEL -> 1.05f
+            Asset.STOOP -> 1.15f
+            else -> 1.55f
+        }
+        val bTargetY = b.at.y + if (b.pose != null) 1.45f else b.size.y * .5f
+        for (cIdx in nodes.indices) {
+            if (cIdx == link.subject || cIdx == link.target) continue
+            val c = nodes[cIdx]
+            if (c.pose != null || c.near != null || c.size.y < .40f || c.kind in setOf("door", "window")) continue
+            if (room != null && c.size.x >= room.x * .90f && c.size.z >= room.z * .90f && c.size.y >= room.y * .85f) continue
+            if (c.key == a.on || c.key == b.on || c.key == a.under || c.key == b.under ||
+                a.key == c.on || b.key == c.on) continue
+            val cYaw = when (c.wall) { "left" -> 90f; "right" -> -90f; "back" -> 0f; else -> c.yaw }
+            val cLocal = if (c.wall in setOf("left", "right") && c.size.x <= .45f &&
+                c.size.z >= 1f && c.size.z > c.size.x * 2.5f
+            ) V3(c.size.z, c.size.y, c.size.x) else c.size
+            if (maxOf(cLocal.x, cLocal.z) < 1.5f) continue
+            val rad = Math.toRadians((-cYaw).toDouble())
+            val cosY = kotlin.math.cos(rad).toFloat()
+            val sinY = kotlin.math.sin(rad).toFloat()
+            fun toLocalXZ(p: V3): Pair<Float, Float> {
+                val dx = p.x - c.at.x
+                val dz = p.z - c.at.z
+                return (dx * cosY + dz * sinY) to (dz * cosY - dx * sinY)
+            }
+            val (ax, az) = toLocalXZ(a.at)
+            val (bx, bz) = toLocalXZ(b.at)
+            val hx = cLocal.x * .5f
+            val hz = cLocal.z * .5f
+            var tEnter = 0f
+            var tExit = 1f
+            fun clipAxis(p0: Float, p1: Float, half: Float): Boolean {
+                val d = p1 - p0
+                if (kotlin.math.abs(d) < 1e-5f) return p0 in -half..half
+                val t0 = (-half - p0) / d
+                val t1 = (half - p0) / d
+                tEnter = maxOf(tEnter, minOf(t0, t1))
+                tExit = minOf(tExit, maxOf(t0, t1))
+                return tEnter <= tExit
+            }
+            if (!clipAxis(ax, bx, hx) || !clipAxis(az, bz, hz)) continue
+            if (tExit <= .08f || tEnter >= .92f || minOf(tExit, .95f) - maxOf(tEnter, .05f) <= .02f) continue
+            val tMid = (maxOf(tEnter, 0f) + minOf(tExit, 1f)) * .5f
+            val rayY = aEyeY + (bTargetY - aEyeY) * tMid
+            val rawTopY = c.at.y + c.size.y
+            val nameBrief = (c.name + " " + c.brief).lowercase()
+            val effectiveTopY = if (c.kind == "mesh" &&
+                listOf("栈道", "码头", "栏杆", "护栏", "扶手", "围栏", "桥", "dock", "pier", "railing")
+                    .any(nameBrief::contains)
+            ) maxOf(rawTopY, c.at.y + 1.05f) else rawTopY
+            if (c.at.y < rayY + .15f && effectiveTopY >= rayY - .15f) {
+                invalid(
+                    "${c.name}(${c.key}) 横亘在 ${a.name}(${a.key}) 与 ${b.name}(${b.key}) 的视线之间，会遮挡 visible 视线；" +
+                        "请把 ${a.name} 与 ${b.name} 安排在 ${c.name} 同侧，或将 ${c.name} 移离两者连线"
                 )
             }
         }
