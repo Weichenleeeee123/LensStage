@@ -622,7 +622,7 @@ private fun describePose(
 ): String {
     val subject = if (distantSmall) "Small distant adult" else "Adult"
     val base = when (rigAsset) {
-        Asset.STANDOFF -> "$subject standing with feet apart, $facingText, hands low."
+        Asset.STANDOFF -> "$subject standing upright with arms relaxed at sides, $facingText."
         Asset.GLANCE -> "$subject standing, $facingText."
         Asset.REACH -> "$subject standing with feet apart, $facingText."
         Asset.SPRINT -> "$subject running forward mid-stride, $facingText."

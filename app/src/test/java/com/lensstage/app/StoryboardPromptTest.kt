@@ -128,7 +128,12 @@ class StoryboardPromptTest {
         )
         val prompt = filmPrompt(listOf(directorActor), Camera(V3(0f, 1.7f, 5f)), 35, Style.SUN, "清晨早点摊")
         assertTrue(prompt.contains(Style.SUN.atmosphere))
+        assertFalse(prompt.contains("wood grain"))
+        assertFalse(prompt.contains("plaster walls"))
         assertFalse(prompt.contains("female courier"))
         assertFalse(prompt.contains("orange satchel"))
+        assertTrue(prompt.contains("NEVER return a 3D render, CGI game screenshot"))
+        assertTrue(prompt.contains("standing upright with arms relaxed at sides"))
+        assertFalse(prompt.contains("hands low"))
     }
 }
