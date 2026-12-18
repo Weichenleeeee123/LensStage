@@ -999,6 +999,155 @@ internal object MeshPrimitives {
         return extrude(listOf(-edge to 0f, edge to 0f, 0f to height), depth + 2f * overhang)
     }
 
+    /** Parametric ceramic pot + soil + arched broad leaves anchored cleanly at y = 0. */
+    fun plantParts(potR: Float, potH: Float, plantH: Float, leaves: Int = 10): Triple<RawGeometry, RawGeometry, RawGeometry> {
+        val rPot = potR.coerceIn(.05f, 1.5f)
+        val hPot = potH.coerceIn(.06f, 2.5f)
+        val hPlant = plantH.coerceAtLeast(hPot * 1.35f)
+        val count = leaves.coerceIn(4, 24)
+        val footR = rPot * .66f
+        val rimR = rPot * 1.07f
+        val wallT = maxOf(.012f, rPot * .085f).coerceAtMost(rPot * .25f)
+        val pot = lathe(
+            listOf(
+                0f to 0f,
+                footR to 0f,
+                rPot * .94f to hPot * .84f,
+                rimR to hPot * .86f,
+                rimR to hPot,
+            ),
+            segments = 14,
+            open = true,
+            thickness = wallT,
+        )
+        val soil = cylinder(rPot * .84f, rPot * .86f, hPot * .24f, 12)
+            .placed(Mat4.translate(0f, hPot * .74f, 0f))
+
+        val leafParts = buildList {
+            val crownSpan = hPlant - hPot * .78f
+            val baseY = hPot * .72f
+            val golden = 2.3999632f
+            for (i in 0 until count) {
+                val tier = i.toFloat() / maxOf(1, count - 1)
+                val azimuth = i * golden
+                val reach = rPot * (.58f + .65f * sqrt(tier)) + crownSpan * (.12f + .26f * tier)
+                val archH = crownSpan * (.98f - .42f * tier)
+                val tipDrop = crownSpan * (.05f + .16f * tier)
+                val bladeW = maxOf(rPot * .32f, crownSpan * (.16f - .04f * tier))
+                val b = Builder()
+                val steps = 4
+                val cam = bladeW * .18f
+                val spinePts = Array(steps + 1) { s ->
+                    val u = s.toFloat() / steps
+                    val rr = u * reach
+                    val yy = baseY + archH * sin(u * PI * .72).toFloat() - tipDrop * u * u
+                    val hw = bladeW * sin(clamp01(u * .85f + .15f) * PI * .88).toFloat()
+                    Triple(rr, yy, hw)
+                }
+                fun addStrip(nySign: Float) {
+                    val rows = Array(steps + 1) { s ->
+                        val (rr, yy, hw) = spinePts[s]
+                        val camber = if (s in 1 until steps) cam else 0f
+                        val l = b.vertex(rr, yy - camber * .35f, -hw, 0f, nySign, 0f)
+                        val m = b.vertex(rr, yy + camber * .65f, 0f, 0f, nySign, 0f)
+                        val rIdx = b.vertex(rr, yy - camber * .35f, hw, 0f, nySign, 0f)
+                        intArrayOf(l, m, rIdx)
+                    }
+                    for (s in 0 until steps) {
+                        val a = rows[s]; val c = rows[s + 1]
+                        if (nySign > 0f) {
+                            b.quad(a[0], a[1], c[1], c[0])
+                            b.quad(a[1], a[2], c[2], c[1])
+                        } else {
+                            b.quad(a[0], c[0], c[1], a[1])
+                            b.quad(a[1], c[1], c[2], a[2])
+                        }
+                    }
+                }
+                addStrip(1f)
+                addStrip(-1f)
+                add(b.build().placed(Mat4.rotateEulerDeg(0f, Math.toDegrees(azimuth.toDouble()).toFloat(), 0f)))
+            }
+        }
+        return Triple(pot, soil, combine(leafParts))
+    }
+
+    /** Parametric multi-limb tree with tapered trunk, spreading boughs, and faceted low-poly canopy clusters. */
+    fun treeParts(trunkR: Float, trunkH: Float, crownR: Float, crownH: Float, branches: Int = 5): Pair<RawGeometry, RawGeometry> {
+        val rTrunk = trunkR.coerceIn(.04f, 1.2f)
+        val hTrunk = trunkH.coerceIn(.4f, 6.0f)
+        val rCrown = crownR.coerceIn(.35f, 4.5f)
+        val hCrown = crownH.coerceIn(.4f, 4.5f)
+        val bCount = branches.coerceIn(3, 8)
+        val golden = 2.3999632f
+
+        val barkParts = mutableListOf(
+            cylinder(rTrunk * 1.25f, rTrunk * .58f, hTrunk, 10).placed(Mat4.translate(0f, hTrunk * .5f, 0f)),
+            cylinder(rTrunk * 1.72f, rTrunk * 1.12f, hTrunk * .14f, 10).placed(Mat4.translate(0f, hTrunk * .07f, 0f)),
+        )
+        val canopyParts = mutableListOf<RawGeometry>()
+
+        fun leafCluster(cx: Float, cy: Float, cz: Float, rx: Float, ry: Float, rz: Float, seed: Int): RawGeometry {
+            val cols = 7
+            val rows = 4
+            val b = Builder()
+            val grid = Array(rows + 1) { row ->
+                val phi = PI * row / rows
+                val sinP = sin(phi).toFloat()
+                val cosP = cos(phi).toFloat()
+                IntArray(cols + 1) { col ->
+                    val theta = 2.0 * PI * col / cols
+                    val cIdx = col % cols
+                    val ripple = if (row == 0 || row == rows) 1f
+                        else 1f + .16f * sin(seed * 1.7f + cIdx * 2.3f + row * 1.4f)
+                    val vx = cos(theta).toFloat() * sinP * rx * ripple
+                    val vy = cosP * ry * ripple
+                    val vz = -sin(theta).toFloat() * sinP * rz * ripple
+                    b.vertex(cx + vx, cy + vy, cz + vz, vx / rx, vy / ry, vz / rz)
+                }
+            }
+            for (row in 0 until rows) {
+                for (col in 0 until cols) {
+                    val a = grid[row][col]
+                    val c = grid[row][col + 1]
+                    val d = grid[row + 1][col + 1]
+                    val bIdx = grid[row + 1][col]
+                    if (row != 0) b.tri(a, bIdx, c)
+                    if (row != rows - 1) b.tri(c, bIdx, d)
+                }
+            }
+            return b.build()
+        }
+
+        // Crown core perched overlapping the top of the trunk.
+        canopyParts += leafCluster(0f, hTrunk + hCrown * .44f, 0f, rCrown * .62f, hCrown * .48f, rCrown * .62f, 0)
+        for (i in 0 until bCount) {
+            val frac = i.toFloat() / bCount
+            val angle = frac * (2f * PI.toFloat()) + .35f
+            val ca = cos(angle); val sa = sin(angle)
+            val forkY = hTrunk * (.62f + .26f * ((i % 3) / 2f))
+            val tipR = rCrown * (.54f + .24f * ((i * 2) % 3) / 2f)
+            val tipY = hTrunk + hCrown * (.24f + .32f * ((i + 1) % 3) / 2f)
+            val endPt = V3(ca * tipR, tipY, sa * tipR)
+            barkParts += taperRod(V3(0f, forkY, 0f), endPt, rTrunk * .46f, rTrunk * .16f, 7, .02f)
+
+            val lobeR = rCrown * (.42f + .08f * (i % 2))
+            val lobeH = hCrown * (.34f + .06f * ((i + 1) % 2))
+            canopyParts += leafCluster(endPt.x, endPt.y + lobeH * .25f, endPt.z, lobeR, lobeH, lobeR, i + 1)
+
+            val upperAngle = angle + golden * .35f
+            val upR = rCrown * .38f
+            val upY = hTrunk + hCrown * (.64f + .16f * (i % 2))
+            canopyParts += leafCluster(
+                cos(upperAngle) * upR, upY, sin(upperAngle) * upR,
+                rCrown * .38f, hCrown * .30f, rCrown * .38f, i + 17,
+            )
+        }
+        return combine(barkParts) to combine(canopyParts)
+    }
+
+    private fun clamp01(v: Float): Float = v.coerceIn(0f, 1f)
+
     private fun dist(a: V3, b: V3): Float {
         val dx = a.x - b.x; val dy = a.y - b.y; val dz = a.z - b.z
         return sqrt(dx * dx + dy * dy + dz * dz)

@@ -24,7 +24,7 @@ object CodeCadEngine {
         "box", "rounded_box", "wedge", "dome", "sphere", "cylinder", "frustum", "cone",
         "torus", "ring", "disc", "wheel", "tube", "arc_tube", "lathe", "extrude",
         "rod", "taper_rod", "pillar", "roof", "gable_roof", "lantern",
-        "arch", "stairs", "wall", "panel", "beam", "loft", "facet"
+        "arch", "stairs", "wall", "panel", "beam", "loft", "facet", "plant", "tree"
     )
 
     private val commandParameters = mapOf(
@@ -54,7 +54,9 @@ object CodeCadEngine {
         "wall" to listOf("width", "height", "depth", "windowCols", "door"),
         "panel" to listOf("width", "height", "depth", "openings"),
         "lantern" to listOf("radius", "height", "cordLen"),
-        "gable_roof" to listOf("width", "height", "depth", "overhang")
+        "gable_roof" to listOf("width", "height", "depth", "overhang"),
+        "plant" to listOf("potR", "potH", "plantH", "leaves"),
+        "tree" to listOf("trunkR", "trunkH", "crownR", "crownH", "branches")
     )
 
     private enum class TokType {
@@ -824,6 +826,31 @@ object CodeCadEngine {
                 "gable_roof" -> emitShape(MeshPrimitives.gableRoof(
                     dim("width"), dim("height"), dim("depth"), nonNegDim(optional("overhang", 0.15), line)
                 ), line)
+                "plant" -> {
+                    val potR = posDim(optional("potR", 0.16), line)
+                    val potH = posDim(optional("potH", potR * 1.65), line)
+                    val plantH = posDim(optional("plantH", potH * 2.8), line)
+                    val leaves = optAmount("leaves", 10, 4..24)
+                    val (pot, soil, foliage) = MeshPrimitives.plantParts(potR, potH, plantH, leaves)
+                    val brush = currentBrush()
+                    val leafColor = brush.color?.takeIf { it.y >= it.x && it.y >= it.z && it.y >= .20f } ?: V3(.24f, .46f, .22f)
+                    val potColor = brush.color?.takeIf { it.x > it.y * 1.15f } ?: V3(.58f, .40f, .28f)
+                    emitShape(pot, line, MaterialBrush(.82f, potColor, 0f))
+                    emitShape(soil, line, MaterialBrush(.90f, V3(.20f, .15f, .11f), 0f))
+                    emitShape(foliage, line, MaterialBrush(.84f, leafColor, 0f))
+                }
+                "tree" -> {
+                    val trunkR = posDim(optional("trunkR", 0.14), line)
+                    val trunkH = posDim(optional("trunkH", 1.5), line)
+                    val crownR = posDim(optional("crownR", 1.05), line)
+                    val crownH = posDim(optional("crownH", 1.45), line)
+                    val branches = optAmount("branches", 5, 3..8)
+                    val (bark, canopy) = MeshPrimitives.treeParts(trunkR, trunkH, crownR, crownH, branches)
+                    val brush = currentBrush()
+                    val canopyColor = brush.color?.takeIf { it.y >= it.x * .92f && it.y >= .20f } ?: V3(.22f, .43f, .21f)
+                    emitShape(bark, line, MaterialBrush(.86f, V3(.36f, .25f, .16f), 0f))
+                    emitShape(canopy, line, MaterialBrush(.84f, canopyColor, 0f))
+                }
                 "at" -> {
                     val anchor = parseVec3(param("point"), line)
                     val pivot = values["pivot"]?.let { parseVec3(it, line) } ?: V3()

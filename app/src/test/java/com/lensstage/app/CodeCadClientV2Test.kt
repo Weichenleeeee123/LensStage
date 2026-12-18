@@ -10,7 +10,9 @@ import com.lensstage.app.domain.Bounds3
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CodeCadException
 import com.lensstage.app.domain.MeshIntegrityValidator
+import com.lensstage.app.domain.Prop
 import com.lensstage.app.domain.V3
+import com.lensstage.app.domain.propBounds
 import org.junit.Assert.assertThrows
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -396,5 +398,44 @@ class CodeCadClientV2Test {
         assertEquals(0.4, req2.getDouble("temperature"), 1e-4)
         val echoed = req2.getJSONArray("messages").getJSONObject(2).getString("content")
         assertTrue("Echoed truncated assistant loop must stay short: ${echoed.length}", echoed.length < 600)
+    }
+
+    @Test
+    fun collapsedY0BoxesAreRejectedWhileStackAndPlantTreePrimitivesCompileCleanly() {
+        // 1. Collapsed counter without stack/translate (simulated v8 reception-1 failure) must fail loudly!
+        val collapsedCounter = """
+            material(0.4, 0.3, 0.2) { box(2.4, 0.96, 0.72) }
+            material(0.5, 0.4, 0.3) { box(2.2, 0.86, 0.68) }
+            material(0.8, 0.75, 0.7) { box(2.3, 0.12, 0.66) }
+        """.trimIndent()
+        val collapsedErr = assertThrows(CodeCadException::class.java) {
+            CodeCadEngine.compileGeneratedToModel("坍塌柜台", collapsedCounter)
+        }
+        assertTrue(collapsedErr.message.orEmpty(), "y=0" in collapsedErr.message.orEmpty() && "stack" in collapsedErr.message.orEmpty())
+
+        // 2. Proper stack(0.02) and stepped plinth outside lower base must pass cleanly
+        val validStackCounter = """
+            stack(0.02) {
+              material(0.4, 0.3, 0.2) { box(2.4, 0.12, 0.72) }
+              material(0.5, 0.4, 0.3) { rounded_box(2.3, 0.72, 0.66, 0.02) }
+              material(0.85, 0.8, 0.72) { rounded_box(2.46, 0.06, 0.78, 0.015) }
+            }
+        """.trimIndent()
+        assertTrue(CodeCadEngine.compileGeneratedToModel("层叠柜台", validStackCounter).first.parts.isNotEmpty())
+
+        // 3. New plant(...) and tree(...) parametric primitives compile under strict mode, grounded at y=0, within modest vertex budget
+        val (plantModel, plantReport) = CodeCadEngine.compileGeneratedToModel("热带盆栽", "plant(0.20, 0.30, 0.85, 10)")
+        val plantBounds = propBounds(Prop(0, plantModel, V3()))
+        assertTrue(plantModel.parts.size >= 3)
+        assertTrue(plantReport.vertexCount in 100..800)
+        assertEquals(0f, plantBounds.min.y, .005f)
+        assertEquals(.85f, plantBounds.max.y, .08f)
+
+        val (treeModel, treeReport) = CodeCadEngine.compileGeneratedToModel("街边乔木", "tree(0.14, 1.4, 1.1, 1.4, 5)")
+        val treeBounds = propBounds(Prop(0, treeModel, V3()))
+        assertTrue(treeModel.parts.size >= 2)
+        assertTrue(treeReport.vertexCount in 150..900)
+        assertEquals(0f, treeBounds.min.y, .005f)
+        assertTrue(treeBounds.max.y > 2.2f)
     }
 }

@@ -1,6 +1,7 @@
 package com.lensstage.app.domain
 
 import java.util.Locale
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -98,7 +99,10 @@ internal object MeshIntegrityValidator {
             }
         }
         val detached = structural.filterIndexed { i, _ -> !reached[i] }
-        if (detached.isEmpty()) return
+        if (detached.isEmpty()) {
+            if (strict) checkCollapsedStack(structural)
+            return
+        }
         val main = structural.filterIndexed { i, _ -> reached[i] }.map { it.bounds }
         if (!strict) {
             val isolated = detached.filter { part -> main.isEmpty() || main.all { it.distance(part.bounds) > LEGACY_ISOLATION_DISTANCE } }
@@ -142,6 +146,32 @@ internal object MeshIntegrityValidator {
             "检测到 ${detached.size} 个悬空碎片$details，中心坐标 $centers。主体包围盒 $range。$hint$shiftNote",
             detached.first().line
         )
+    }
+
+    private fun checkCollapsedStack(structural: List<Part>) {
+        if (structural.size < 3) return
+        fun intersectionVolume(a: Bounds3, b: Bounds3): Double {
+            val dx = (min(a.max.x, b.max.x) - max(a.min.x, b.min.x)).coerceAtLeast(0f)
+            val dy = (min(a.max.y, b.max.y) - max(a.min.y, b.min.y)).coerceAtLeast(0f)
+            val dz = (min(a.max.z, b.max.z) - max(a.min.z, b.min.z)).coerceAtLeast(0f)
+            return dx.toDouble() * dy * dz
+        }
+        val anchors = structural.filter { it.bounds.min.y <= STRICT_GROUND && (it.bounds.max.y - it.bounds.min.y) >= .25f && it.bounds.volume > .0005 }
+        for (outer in anchors) {
+            val swallowed = structural.filter { inner ->
+                inner.line != outer.line &&
+                    inner.bounds.volume > .0005 &&
+                    hypot(inner.bounds.center.x - outer.bounds.center.x, inner.bounds.center.z - outer.bounds.center.z) <= .12f &&
+                    intersectionVolume(inner.bounds, outer.bounds) >= inner.bounds.volume * .85
+            }
+            val distinctLines = swallowed.map { it.line }.distinct().sorted()
+            if (distinctLines.size >= 2) {
+                throw CodeCadException(
+                    "检测到第 ${distinctLines.joinToString("、")} 行构件在 y=0 原点高度重叠吞没（疑似漏写 stack(0.02) 或 translate(x, baseY + h/2, z)）。请用 stack(0.02) { ... } 垂直堆叠各层，或显式 translate 分开各构件高度。",
+                    distinctLines.first(),
+                )
+            }
+        }
     }
 
     private fun fmt(v: Float) = String.format(Locale.ROOT, "%.3f", v)
