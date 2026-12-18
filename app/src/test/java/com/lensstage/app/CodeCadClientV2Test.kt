@@ -505,6 +505,8 @@ class CodeCadClientV2Test {
         assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("镜"))
         assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("严禁外包重复 translate"))
         assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("严禁用 stack"))
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("范式三"))
+        assertTrue(CodeCadClient.DRESSING_PROP_PROMPT.contains("范式三"))
 
         var rodCalls = 0
         var rodRepairPrompt = ""

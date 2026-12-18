@@ -132,7 +132,10 @@ class StoryboardPromptTest {
         assertFalse(prompt.contains("plaster walls"))
         assertFalse(prompt.contains("female courier"))
         assertFalse(prompt.contains("orange satchel"))
-        assertTrue(prompt.contains("NEVER return a 3D render, CGI game screenshot"))
+        assertTrue(prompt.contains("Finish the existing set at full scale"))
+        assertTrue(prompt.contains("Never return a tinted render, figurines, plaster surfaces or a miniature."))
+        assertFalse(prompt.contains("CGI game screenshot"))
+        assertFalse(prompt.contains("real automotive bodywork"))
         assertTrue(prompt.contains("standing upright with arms relaxed at sides"))
         assertFalse(prompt.contains("hands low"))
     }

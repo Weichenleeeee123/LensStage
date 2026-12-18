@@ -361,12 +361,15 @@ $code
 stack(0.02){ material(0.45,0.34,0.24){ box(0.86,0.12,0.86) }; material(0.62,0.48,0.34){ rounded_box(0.78,0.80,0.78,0.02) }; material(0.84,0.78,0.70){ rounded_box(0.90,0.06,0.90,0.015) } }
 范式二（深 Z > 宽 X 时的 extrude 整车 + wheel；若目标宽 X > 深 Z，则去掉 rotate(0,90,0) 并改 wheel axis="z"，保证车轮与车身沿同一长轴咬合）：
 material(0.18,0.18,0.20){ mirror("x"){ mirror("z"){ translate(0.78,0.32,1.25){ wheel(0.32,0.22,axis="x",segs=20) } } } }
-material(0.72,0.74,0.76){ rotate(0,90,0){ extrude([[-1.9,0.22],[-1.8,0.68],[-0.8,0.74],[-0.2,1.25],[0.9,1.25],[1.5,0.74],[1.9,0.62],[1.9,0.22]],1.56) } }"""
+material(0.72,0.74,0.76){ rotate(0,90,0){ extrude([[-1.9,0.22],[-1.8,0.68],[-0.8,0.74],[-0.2,1.25],[0.9,1.25],[1.5,0.74],[1.9,0.62],[1.9,0.22]],1.56) } }
+范式三（四腿凳/椅：4条腿在下 y=0..0.42，座面/凳面必在顶部 y=0.43，严禁把座面放底面 y<0.15）：
+material(0.45,0.32,0.22){ mirror("x"){ mirror("z"){ translate(0.12,0.21,0.12){ cylinder(0.018,0.42,14) } } }; translate(0,0.43,0){ cylinder(0.17,0.035,20) } }"""
 
         internal const val DRESSING_PROP_PROMPT = """为片场环境陈设搭建轻量高辨识度白模。只输出可执行 DSL，无 Markdown。控制为 18 到 42 行，用 2 组左右明度对比清晰的 material(r,g,b) 与简洁轮廓一眼认出物体；不要额外加地面、墙体或人物，不需要 part/join。
 语法铁律：translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁后置！严禁把 material(...) 赋给 let 变量！多层立式造型优先用 stack(0.02) { ... } 按从下往上顺序堆叠（底脚写最前、顶盖写最后；块内子件严禁写 Y 偏移 translate(x,y,z)）或 grounded { ... }（块内仍以中心为原点放 y=baseY+h/2）；椅凳/桌架严禁用 stack（先放 4 条腿再在腿顶放座面）；rod(p1,p2,r) 端点已是局部坐标，严禁外包重复 translate 造成双重偏移；独立摆件中 box/rounded_box/cylinder/frustum 以中心为原点，底面在 baseY 须外包 translate(x, baseY + h/2, z) { ... }；盆栽直接单行调用 plant(potR,potH,plantH,leaves=10)（已自带陶盆，严禁外再套花盆或放进 stack），户外树木用 tree(trunkR,trunkH,crownR,crownH,branches=5)，严禁用多个球体堆出绿植或仙人掌；植物枝叶、灯罩、画框内衬须用 rod(底座内部点, 末端点, 半径) 或坐标重叠 >= 0.02m 咬合；严禁用球体/圆片模拟烟雾、蒸汽、水花、光晕或飘浮微粒（如“冒热气”只建蒸笼与锅盖实体）。
 范式一（带花盆与弧叶绿植）：plant(0.18, 0.28, 0.82, 10)
 范式二（stack 多层摆件）：stack(0.02){ material(0.42,0.32,0.22){ rounded_box(0.50,0.64,0.42,0.015) }; material(0.84,0.78,0.70){ rounded_box(0.56,0.06,0.48,0.012) } }
+范式三（四腿圆/方凳：腿在 y=0..0.42、座面在顶 y=0.43）：material(0.45,0.32,0.22){ mirror("x"){ mirror("z"){ translate(0.12,0.21,0.12){ cylinder(0.018,0.42,14) } } }; translate(0,0.43,0){ cylinder(0.17,0.035,20) } }
 可用原语：box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h,18)、frustum(rb,rt,h,segs=16)、sphere(r,12)、disc(r,h,axis="z"|"y")、ring(R,r,axis="z"|"y")、wheel(r,w,axis="z"|"x")、dome(r,h,segs=14,thickness=0.012)、lathe([[r,y],...],14,open=true,thickness=0.008)、extrude([[x,y],...],d)、wedge(w,h,d)、arc_tube([x,y,z],r,a,b,tubeR,axis="z")、rod(p1,p2,r)、taper_rod(p1,p2,rb,rt)、along(n,p1,p2){...}、lantern(r,h)、gable_roof(w,h,d,overhang)、plant(potR,potH,plantH,leaves=10)、tree(trunkR,trunkH,crownR,crownH,branches=5)（wedge/dome/gable_roof/plant/tree 底缘均在 y=0）。"""
 
         internal const val SYSTEM_PROMPT = """你是 LensStage 电影道具参数化建模师。只输出可执行 DSL，不要解释、注释外废话或 Markdown 说明。单位为米，+Y 向上，+X 向右，+Z 朝向镜头；局部原点固定在底面中心 y=0。

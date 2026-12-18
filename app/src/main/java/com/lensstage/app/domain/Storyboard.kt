@@ -65,7 +65,7 @@ enum class Style(
         "落日暖阳",
         "Golden-hour location photography. Auburn-haired female courier, blue scarf, orange satchel, honey sunlight.",
         "暖阳下，信使跑向山城拱门，旅人在阶梯旁伸手迎接。",
-        "Golden-hour cinematic live-action location photography, warm natural sunlight casting crisp directional shadows and golden rim light across authentic weathered surfaces, realistic textures, fabric, organic foliage and subtle atmospheric haze, natural 35mm film grain.",
+        "Golden-hour cinematic live-action location photography, warm natural sunlight across authentic location materials, fabric, foliage and surface wear, subtle atmospheric depth and natural 35mm film grain.",
     );
 
     fun asset(frame: String) = "styles/" + folder + "/" + frame + ".jpg"
@@ -189,7 +189,7 @@ fun filmPrompt(
         "Render image 1 (a 3D blocking model) in the requested art direction at full scale, preserving exact camera, perspective, architecture, foreground occlusions and frame edges. No reframing, zoom, crops or text."
     }
     val materialDirective = if (liveAction) {
-        "Transform every simplified 3D blocking shape into a richly detailed, weathered, full-scale real-world location and authentic props—real automotive bodywork, natural organic foliage, genuine wood, stone, metal and concrete craftsmanship, lived-in surface wear, natural skin and hair, authentic fabric drape, volumetric atmospheric depth, and 35mm live-action cinema optics with natural depth of field. Preserve the exact camera angle, layout, lighting directions, and spatial proportions, but NEVER return a 3D render, CGI game screenshot, low-poly geometry, plaster model, figurines, or a miniature."
+        "Finish the existing set at full scale with natural skin, hair, authentic location materials, real-world props, fabric, surface wear and atmospheric depth. Preserve the original lighting directions. Never return a tinted render, figurines, plaster surfaces or a miniature."
     } else {
         "Realize performers and finished environments in the requested art direction, replacing the proxy geometry."
     }
