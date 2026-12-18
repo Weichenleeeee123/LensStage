@@ -275,5 +275,56 @@ class SceneDresserTest {
                 SightProp(placedBarrel).blocks(oGraph.camera.camera.position, sightFocusPoint(oBase[0])),
             )
         }
+
+        // Batch repair should still run when 3 items fail on the first pass, and indoor mid-air unanchored wall props are skipped.
+        val tireMesh = CodeCadEngine.compileToModel("挂墙旧轮胎", "translate(0, 0.35, 0) { cylinder(0.35, 0.20, 14) }").first
+        val indoorWallPlan = decodeDirectorGraph(JSONObject("""{"room":[8,3.6,7],"nodes":[{"id":"actor","kind":"actor","at":[0,0,0]}]}"""), Style.SUN)
+        val indoorBase = DirectorLayout(indoorWallPlan).snapshots()
+        val midAir = listOf(
+            DressingNode("wall_tire", "挂墙旧轮胎", "mesh", V3(2.5f, 1.72f, 2.66f), V3(.7f, .7f, .25f), 0f, "旧轮胎"),
+        )
+        val afterMidAir = placeDressingSafely(
+            indoorBase, indoorWallPlan, indoorWallPlan.camera, V3(0f, 1f, 0f),
+            midAir, mapOf("wall_tire" to tireMesh), remainingVertices = 8000, remainingTriangles = 12000, maxTotalProps = 30,
+        )
+        assertFalse(afterMidAir.any { it.direction?.key == "wall_tire" })
+
+        var repairCalls = 0
+        val threeFailedRaw = """
+            === a ===
+            translate(0,0.2,0){box(0.4,0.4,0.4)} translate(0,1.2,0){box(0.4,0.4,0.4)}
+            === b ===
+            translate(0,0.2,0){box(0.4,0.4,0.4)} translate(0,1.2,0){box(0.4,0.4,0.4)}
+            === c ===
+            translate(0,0.2,0){box(0.4,0.4,0.4)} translate(0,1.2,0){box(0.4,0.4,0.4)}
+        """.trimIndent()
+        val repairTransport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                repairCalls++
+                val content = if (repairCalls == 1) threeFailedRaw else """
+                    === a ===
+                    translate(0,0.2,0){box(0.4,0.4,0.4)}
+                    === b ===
+                    translate(0,0.2,0){box(0.4,0.4,0.4)}
+                    === c ===
+                    translate(0,0.2,0){box(0.4,0.4,0.4)}
+                """.trimIndent()
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", content)),
+                ))
+            }
+        }
+        val threeRepaired = compileDressingBatch(
+            repairTransport, AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
+            indoorWallPlan,
+            listOf(
+                DressingNode("a", "物A", "mesh", V3(), V3(.4f, .4f, .4f), 0f, "A"),
+                DressingNode("b", "物B", "mesh", V3(), V3(.4f, .4f, .4f), 0f, "B"),
+                DressingNode("c", "物C", "mesh", V3(), V3(.4f, .4f, .4f), 0f, "C"),
+            ),
+            remainingVertices = 8000, remainingTriangles = 12000,
+        )
+        assertEquals(2, repairCalls)
+        assertEquals(setOf("a", "b", "c"), threeRepaired.keys)
     }
 }

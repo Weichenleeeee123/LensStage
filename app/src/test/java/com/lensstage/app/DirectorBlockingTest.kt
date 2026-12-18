@@ -256,4 +256,30 @@ class DirectorBlockingTest {
         val stallChecked = inspectRelations(listOf(stall, vendor), stallIntents, stallCam, propBounds(stall).center)
         assertTrue(stallChecked.toString(), stallChecked.all { it.isEmpty() })
     }
+
+    @Test fun unblockActorsClearsPierSightlinesAndProbesWideRiverSurfaces() {
+        val river = mesh(0, "translate(0, 0.008, 0) { box(13.0, 0.015, 6.4) }", V3(0f, 0f, -3.2f))
+        val pier = mesh(1, "translate(0, 0.55, 0) { box(1.2, 1.1, 4.6) }", V3(0f, 0f, -3.6f))
+        val boat = mesh(2, "translate(0, 0.25, 0) { box(1.2, 0.5, 2.4) }", V3(2.3f, 0f, -1.6f))
+        val sitter = stock(3, Asset.SEATED, V3(-2.4f, 0.015f, -1.45f), yaw = 90f)
+        val riverOnly = listOf(BlockingIntent("facing", 3, 0), BlockingIntent("visible", 3, 0))
+        val riverSolved = solveBlocking(
+            listOf(river, pier, boat, sitter), riverOnly,
+            CameraSetup(Camera.aimed(V3(4.5f, 2.2f, 5.2f), V3(0f, 0.8f, -1.5f)), 24),
+            V3(0f, 0.8f, -1.5f),
+        )
+        assertTrue(riverSolved.warnings.toString(), riverSolved.warnings.isEmpty())
+
+        val pierWithBoat = listOf(
+            BlockingIntent("facing", 3, 2),
+            BlockingIntent("visible", 3, 2),
+            BlockingIntent("visible", 3, 0),
+        )
+        val fullSolved = solveBlocking(
+            listOf(river, pier, boat, sitter), pierWithBoat,
+            CameraSetup(Camera.aimed(V3(4.5f, 2.2f, 5.2f), V3(0f, 0.8f, -1.5f)), 24),
+            V3(0f, 0.8f, -1.5f),
+        )
+        assertTrue(fullSolved.warnings.toString(), fullSolved.warnings.isEmpty())
+    }
 }

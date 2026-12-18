@@ -353,6 +353,70 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
         }
     }
 
+    private fun clearToTarget(from: SightProp, to: SightProp, a: Int, b: Int): Boolean {
+        if (clear(from.focus, to.focus, a, b)) return true
+        val bnd = to.bounds
+        val w = bnd.max.x - bnd.min.x
+        val d = bnd.max.z - bnd.min.z
+        if (to.prop.actorAsset != null || bnd.max.y - bnd.min.y > .35f || minOf(w, d) < 3f) return false
+        val surfaceY = bnd.max.y + .05f
+        for (sx in listOf(-.32f, .32f)) for (sz in listOf(-.32f, .32f)) {
+            if (clear(from.focus, V3(bnd.center.x + sx * w, surfaceY, bnd.center.z + sz * d), a, b)) return true
+        }
+        return false
+    }
+
+    /** If a free actor's sightline to an explicit visible target is blocked by scenery, nudge nearby while preserving layout and support. */
+    fun unblockActors(room: V3?) {
+        val dirs = listOf(
+            1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f,
+            .7071f to .7071f, .7071f to -.7071f, -.7071f to .7071f, -.7071f to -.7071f,
+        )
+        for (id in objects.keys.toList()) {
+            val orig = objects[id] ?: continue
+            if (orig.prop.actorAsset == null) continue
+            val hasBlockedSight = intents.any {
+                it.kind == "visible" && it.subject >= 0 && (it.subject == id || it.target == id) &&
+                    !clearToTarget(this[it.subject], this[it.target], it.subject, it.target)
+            }
+            if (!hasBlockedSight) continue
+            if (intents.any {
+                    (it.subject == id && it.kind in setOf("under", "peek", "hidden")) ||
+                        (it.target == id && it.kind in setOf("peek", "hidden"))
+                }
+            ) continue
+            val initial = BlockingScene(emptyList(), intents, this).apply { checkActors() }.warnings.toSet()
+            val faceTarget = intents.firstOrNull { it.kind == "facing" && it.subject == id }?.target
+            var solved = false
+            for (dist in listOf(.35f, .70f, 1.05f, 1.40f, 1.85f)) {
+                if (solved) break
+                for ((ux, uz) in dirs) {
+                    var candProp = orig.prop.copy(position = orig.prop.position + V3(ux * dist, 0f, uz * dist))
+                    if (faceTarget != null) candProp = candProp.face(this[faceTarget].focus)
+                    if (!insideStageDeck(candProp)) continue
+                    val candSight = SightProp(candProp)
+                    val cb = candSight.bounds
+                    if (room != null && (cb.min.x < -room.x * .5f + .07f || cb.max.x > room.x * .5f - .07f ||
+                            cb.min.z < studioDeck.center.z - room.z * .5f + .07f || cb.max.z > studioDeck.center.z + room.z * .5f - .07f ||
+                            cb.max.y > room.y)) continue
+                    if (orig.bounds.min.y > .025f && objects.values.none {
+                            it.prop.id != id && abs(it.bounds.max.y - orig.bounds.min.y) <= .02f && it.bounds.overlaps(cb, .01f)
+                        }) continue
+                    if (objects.values.any { other ->
+                            other.prop.id != id && other.bounds.max.y > cb.min.y + .025f && cb.overlaps(other.bounds, .07f)
+                        }) continue
+                    objects[id] = candSight
+                    val after = BlockingScene(emptyList(), intents, this).apply { checkActors() }.warnings.toSet()
+                    if (after.size < initial.size && initial.containsAll(after)) {
+                        solved = true
+                        break
+                    }
+                    objects[id] = orig
+                }
+            }
+        }
+    }
+
     fun checkActors() {
         for ((kind, a, b, via) in intents) {
             if (a == -1) continue
@@ -372,7 +436,7 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
                         warnings += "${from.prop.label}未在${to.prop.label}背后"
                 }
                 "under" -> if (!to.covers(from.bounds)) warnings += "${from.prop.label}未处于${to.prop.label}下方"
-                "visible" -> if (!clear(from.focus, to.focus, a, b)) warnings += "${pair}之间的视线受阻"
+                "visible" -> if (!clearToTarget(from, to, a, b)) warnings += "${pair}之间的视线受阻"
                 "hidden" -> if ((via?.let { !this[it].blocks(from.focus, to.focus) }
                         ?: clear(from.focus, to.focus, a, b)) && !unnoticed(from, to, via))
                     warnings += "${pair}之间缺少指定遮挡"
@@ -626,6 +690,7 @@ internal fun solveBlocking(
     scene.arrange()
     scene.clearRoutes(movable,room)
     scene.adjustWallTargets(wallTargets,room)
+    scene.unblockActors(room)
     scene.checkActors()
     val shots = Composition(scene, target)
     val camera = shots.choose(initial)

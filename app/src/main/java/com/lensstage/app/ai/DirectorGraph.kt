@@ -27,10 +27,10 @@ internal const val DIRECTOR_PROMPT = """你是空间导演兼美术指导，听�
 整场先排戏再放道具。先确定人物和表演区、入口、视线目标、摄影方向，留出人的活动范围和前景负空间。按剧本明确的关系填写 relations，走动时用 path 留出约 0.8 米宽的路线。要看向某物时同时给 facing 和 visible。指定遮挡须给 hidden 或 occlude，不能让自动调整破坏它。重要人物和关键道具用 frame 关联，避免所有东西都挤进镜头。摄影机须看见主体，避开墙背和前景障碍。
 禁止拿光板方盒糊弄特征物件：柜台/吧台、床榻、展台、栏杆、工具挂墙、凉棚顶架、车辆、招牌、沙发家具等有辨识外形的物体必须用 mesh 建模，绝不用 block 或空白 panel 凑数；block 仅用于石阶、平台、地台、路基等实心块体。一个物件的相连部件在同一个 mesh 内交代。每个 brief 用一两句话写清比例、2 到 4 个辨识轮廓特征及必须留空的地方，忽略微小装饰。仅在单品明确要求装配或连接影响表演时使用 joints 数组声明必须直接接触的组名对，如 [["轴","转子"],["转子","叶片"]]。
 室内另给顶层 finish，按年代和用途选 wood（木地板和深色护墙板）、stone（石砖和低墙裙）、industrial（水泥地面和金属腰线）。程序铺设地面和墙饰，不要再造整面地板。单品或要求极简、空台、无装饰时用 none，set_dressing 留空。
-有人在遮盖物下方时，演员节点必须写 under，遮盖物需要留出可站立空间。有演员在下方（under）的凉棚、屋檐或雨棚，须把立柱与棚顶合建在同一个 mesh 内（总高 >= 2.3m、底部留空可站人），严禁把棚顶和立柱拆成独立节点。near/side 按参考物局部方向填写。明确“某物在某人背后”时必须写 {"kind":"behind","subject":"物件ID","target":"演员ID"}，按人物面向判断前后，不能按摄影机或房间的前后来代替。检查人物转身后，背后的物件仍在视线反方向。
+有人在遮盖物下方时，演员节点必须写 under，遮盖物需要留出可站立空间。有演员在下方（under）的凉棚、屋檐或雨棚，须把立柱与棚顶合建在同一个 mesh 内（总高 >= 2.3m、底部留空可站人），严禁把棚顶和立柱拆成独立节点。near/side 按参考物局部方向填写。明确“某物在某人背后”时必须写 {"kind":"behind","subject":"物件ID","target":"演员ID"}，按人物面向判断前后，不能按摄影机或房间的前后来代替。室内只有 left/right/back 三面墙，+Z 前侧完全敞开：挂墙物件（如工具墙/挂画/壁灯/货架）必须填 "wall":"left"|"right"|"back"，严禁在 +Z 侧半空悬浮（例如室内修车铺工具墙在师傅背后而师傅面向中央车辆时，工具墙应挂在 left 或 right 实墙，师傅背对该侧墙面向车辆）。河边/码头外景中，需要看河或看船的演员应与目标船只处于栈道同侧或站在栈道岸边端前方，避免栈道栏杆横穿演员与船/河的视线。
 字段 beat 是一句给导演看的调度简报，risks 是最多三条待验证的疑问或冲突，style 为 RAIN/NEON/SUN 之一，仅决定氛围。默认空台（open），不要输出旧版 stage_shell、hero 或 props。
 字段 set_dressing 用简短一句中文概括适合本场室内或户外的 5 到 8 组氛围陈设（区分前景侧缘、中景桌面/地面、背景墙面或远景层次，不含人物与房间外壳），由美术组后续安全摆入空区；仅当用户做单品、几何练习或明确要求极简空台时留空串 ""。
-room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙、护墙板与地板，前侧敞开供摄影。room 非空时严禁再建任何“房间外壳/厅堂/cafe_room/shop”等 kind="mesh" 节点，也不得写入 requirements！室外或单品用 null。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
+room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙、护墙板与地板，前侧（+Z）敞开无墙供摄影（严禁把挂墙件摆在 +Z 侧）。room 非空时严禁再建任何“房间外壳/厅堂/cafe_room/shop”等 kind="mesh" 节点，也不得写入 requirements！室外或单品用 null。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
 nodes 是 1..22 个独立对象数组。每个节点格式 {"id":"短英文ID","name":"简短中文名","kind":"mesh","at":[x,底部y,z],"size":[宽,高,深],"yaw":0,"brief":"局部几何要求"}。at 是底面中心，yaw 绕 Y 轴的角度，零度正面朝 +Z。focus 填一个需突出的物件ID。演员必须独立建节点，绝不能画进物件网格。kind 仅可选：
 actor 另给 pose 为 STANDOFF、GLANCE、REACH、SPRINT、STOOP、SEATED 或 KNEEL。SEATED 自带座椅，只另建空椅子。人不需要 size。尺寸比喻不引入额外物件或人物，actor 总是完整演员，不能用来表示一只手。必须写 risks 数组，列出具体的拍摄难点，确无疑问可填 []。
 mesh 代表核心主体与大件特征家具（Pass 1 严格控制在 2 到 5 种、硬上限 7 种！切勿把盆栽、水杯、台灯、画框、菜单牌、吊灯、零星箱桶等小件氛围陈设写成 Pass 1 的 mesh，它们一律留给 set_dressing 由 Pass 2 统一铺设；能用 table/shelf/column/panel/block 的简单几何也不要占用 mesh 名额）。brief 只写局部几何。位置、朝向与邻接由 nodes 调度，不能写进几何代码。相同立柱、椅子、灯笼或同类物件必须用 column 或通过 copyOf 填前一 mesh 的 ID 复用，切勿为同款建多个独立 mesh。
@@ -167,6 +167,11 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         nodes.filter { it.pose != null }.map { it.key }.toSet(), room != null)
     for (node in nodes) {
         if (node.joints.isNotEmpty() && node.kind != "mesh") invalid("内部连接只适用于 mesh")
+        if (room != null && node.pose == null && node.on == null && node.wall == null) {
+            if (node.at.y in .25f..1.75f || listOf("挂墙", "工具墙", "壁灯", "挂画").any(node.name::contains)) {
+                invalid("${node.name} 必须贴靠实墙或落在地面/支撑物上：室内前侧(+Z)完全敞开无墙，挂墙物件须填 wall 为 \"left\"、\"right\" 或 \"back\"（落地物件请将 y 设为 0）")
+            }
+        }
         if (node.on != null && (node.on !in keys || node.on == node.key)) invalid("${node.name} 缺少承托物")
         if (node.near != null && (node.near !in keys || node.near == node.key)) {
             invalid("${node.name} 的 near 引用了无效对象 ${node.near}")

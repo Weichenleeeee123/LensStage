@@ -39,24 +39,33 @@ internal fun String.withAuxiliaryReference(mode: AuxReferenceMode): String {
     return if (target.isBlank()) cleaned else if (cleaned.isEmpty()) target else "$cleaned\n$target"
 }
 
-enum class Style(val folder: String, val label: String, val direction: String, val example: String) {
+enum class Style(
+    val folder: String,
+    val label: String,
+    val direction: String,
+    val example: String,
+    val atmosphere: String,
+) {
     RAIN(
         "rain",
         "雨夜侦探",
         "Rain-soaked cyber-noir. Navy trench coat with amber collar worn by a woman, blue rain and amber practicals.",
         "雨夜巷口，侦探穿过拱门，街灯下有人跪地等候。",
+        "Rain-soaked cinematic live-action location photography, realistic wet architectural textures, cool blue rain reflections and warm amber practical lights, natural 35mm film grain.",
     ),
     NEON(
         "neon",
         "暖霓虹",
         "1990s Hong Kong film, man in green knit shirt and woman in scarlet dress, slatted diner windows, warm neon.",
         "霓虹餐厅，一人回眸，另一人隔着百叶窗坐在长桌旁。",
+        "1990s Hong Kong cinematic live-action location photography, rich weathered interior and street textures, warm practical neon spill and atmospheric depth, natural 35mm film grain.",
     ),
     SUN(
         "sun",
         "落日暖阳",
         "Golden-hour location photography. Auburn-haired female courier, blue scarf, orange satchel, honey sunlight.",
         "暖阳下，信使跑向山城拱门，旅人在阶梯旁伸手迎接。",
+        "Golden-hour cinematic live-action location photography, warm natural sunlight streaming across realistic wood grain, plaster walls, fabric, foliage and surface wear, subtle atmospheric depth and natural 35mm film grain.",
     );
 
     fun asset(frame: String) = "styles/" + folder + "/" + frame + ".jpg"
@@ -191,9 +200,12 @@ fun filmPrompt(
     )
 
     val rollLine = if (abs(camera.roll) >= 3f) String.format(Locale.ROOT, "Dutch tilt %.0f°.", camera.roll) else ""
+    val defaultLook = if (props.any { it.direction != null } && props.none { !it.actorAppearance.isNullOrBlank() }) {
+        style.atmosphere
+    } else style.direction
     val styleAndCameraBlock = listOf(
         materialDirective,
-        customStylePrompt.trim().ifBlank { style.direction },
+        customStylePrompt.trim().ifBlank { defaultLook },
         script.trim(),
         framing,
         angle,

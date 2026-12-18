@@ -120,4 +120,15 @@ class StoryboardPromptTest {
         assertFalse(anchoredPrompt.contains(CUSTOM_CAST_DIRECTION))
         assertFalse(anchoredPrompt.contains(POSE_MAP_DIRECTION))
     }
+
+    @Test fun directorScenesUseAtmosphereWithoutOfflinePresetWardrobe() {
+        val directorActor = stock(0, Asset.STANDOFF, V3()).copy(
+            actorName = "摊主",
+            direction = DirectionTag("vendor", "早点摊", emptyList()),
+        )
+        val prompt = filmPrompt(listOf(directorActor), Camera(V3(0f, 1.7f, 5f)), 35, Style.SUN, "清晨早点摊")
+        assertTrue(prompt.contains(Style.SUN.atmosphere))
+        assertFalse(prompt.contains("female courier"))
+        assertFalse(prompt.contains("orange satchel"))
+    }
 }

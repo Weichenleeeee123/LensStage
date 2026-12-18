@@ -379,7 +379,7 @@ internal suspend fun compileDressingBatch(
                 failed += Triple(n, code, err.message ?: "语法或装配校验未通过")
             }
         }
-        if (failed.size in 1..2) {
+        if (failed.isNotEmpty()) {
             val repairIds = failed.mapTo(mutableSetOf()) { it.first.key }
             val repairAsk = buildString {
                 appendLine("以下 ${failed.size} 件陈设未通过校验，请仅重新输出这几件的完整修正 DSL（仍用 === id === 分隔）：")
@@ -387,7 +387,7 @@ internal suspend fun compileDressingBatch(
                     appendLine("- id=${node.key} 「${node.name}」报错：$errMsg")
                     if (code.isNotBlank()) appendLine("原代码：\n$code")
                 }
-                append("保留造型主体与着色层次，用 stack(0.02) 或 rod/坐标重叠 >= 0.02m 消除悬空，严禁输出 Markdown。")
+                append("保留造型主体与着色层次，用 stack(0.02)（注意 stack 内部子件严禁写 translate(..., y, ...)）或 rod/坐标重叠 >= 0.02m 消除悬空，严禁输出 Markdown。")
             }
             messages.put(JSONObject().put("role", "assistant").put("content", firstRaw.take(16000)))
             messages.put(JSONObject().put("role", "user").put("content", repairAsk))
@@ -572,6 +572,10 @@ internal fun placeDressingSafely(
         val support = if (n.on != null) keyMap[n.on] ?: continue else null
         val anchor = if (n.near != null) keyMap[n.near] else null
         val wall = if (room != null && support == null) n.wall else null
+        val isCeilingFixture = "吊灯" in n.name || "吸顶" in n.name || "chandel" in n.key.lowercase()
+        if (room != null && wall == null && support == null && !isCeilingFixture &&
+            (n.at.y > .45f || listOf("挂墙", "壁灯", "挂画").any(n.name::contains))
+        ) continue
 
         val yaw = when (wall) {
             "left" -> 90f
@@ -589,7 +593,8 @@ internal fun placeDressingSafely(
         val maxD = (room?.z ?: 11.4f) - .24f
         val baseY = when {
             support != null -> propBounds(support).max.y
-            n.at.y > .15f -> n.at.y.coerceIn(.15f, (room?.y ?: 7.0f) - .2f)
+            (wall != null || isCeilingFixture) && n.at.y > .15f -> n.at.y.coerceIn(.15f, (room?.y ?: 7.0f) - .2f)
+            room == null && n.at.y > .15f -> n.at.y.coerceIn(.15f, 6.8f)
             else -> floorYAt(n.at.x, n.at.z)
         }
         val maxH = ((room?.y ?: 7.5f) - baseY - .05f).coerceAtLeast(.12f)
@@ -677,7 +682,7 @@ internal fun placeDressingSafely(
                     for (dist in listOf(.38f, .76f, 1.14f)) for ((ux, uz) in dirs) {
                         val cx = initialCenter.x + ux * dist
                         val cz = initialCenter.z + uz * dist
-                        val cy = if (n.at.y > .15f) baseY else floorYAt(cx, cz)
+                        val cy = if (room == null && n.at.y > .15f) baseY else floorYAt(cx, cz)
                         add(propAtCenter(clampToSlab(cx, cy, cz)))
                     }
                 }.distinctBy { it.position }

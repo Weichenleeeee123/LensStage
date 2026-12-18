@@ -182,7 +182,7 @@ class DirectorGraphTest {
               "nodes": [
                 {"id": "car", "kind": "mesh", "at": [0, 0, 0.2], "size": [4.2, 1.5, 1.9]},
                 {"id": "master", "kind": "actor", "pose": "STOOP", "at": [1.35, 0, -2.1]},
-                {"id": "toolwall", "kind": "mesh", "at": [1.35, 0, -4.5], "size": [2.4, 2.0, 0.15]}
+                {"id": "toolwall", "kind": "mesh", "at": [1.35, 0, -4.5], "wall": "back", "size": [2.4, 2.0, 0.15]}
               ],
               "relations": [
                 {"kind": "facing", "subject": "master", "target": "car"},
@@ -191,5 +191,17 @@ class DirectorGraphTest {
             }
         """.trimIndent())
         assertEquals(3, decodeDirectorGraph(validBehind, Style.SUN).nodes.size)
+
+        val midAirToolWall = JSONObject("""
+            {
+              "room": [9, 4.0, 8],
+              "nodes": [
+                {"id": "car", "kind": "mesh", "at": [0, 0, -0.4], "size": [4.2, 1.5, 1.9]},
+                {"id": "master", "kind": "actor", "pose": "STOOP", "at": [-1.35, 0, 1.2]},
+                {"id": "toolwall", "kind": "mesh", "at": [-1.35, 0.9, 2.6], "size": [2.4, 1.4, 0.12]}
+              ]
+            }
+        """.trimIndent())
+        assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(midAirToolWall, Style.SUN) }
     }
 }
