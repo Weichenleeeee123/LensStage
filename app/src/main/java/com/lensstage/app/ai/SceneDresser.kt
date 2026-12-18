@@ -31,6 +31,7 @@ internal data class DressingNode(
     val gap: Float? = null,
     val tint: V3 = V3(.57f, .54f, .49f),
     val count: Int = 5,
+    val pattern: String = "auto",
 )
 
 private val dressingAllowedKinds = setOf("mesh", "block", "column", "table", "shelf", "panel")
@@ -56,6 +57,7 @@ internal const val DRESSER_SYSTEM_PROMPT = """你是电影美术指导与片场�
 3. 最多使用 7 种独立 "kind":"mesh"，同类多件（如树木、山石、椅凳、灯笼、画框、货箱、草丛）务必用 "copyOf" 复用，并将最撑起画面骨架的大中件排在数组前面；也可用 "table"/"shelf"/"column"/"panel"（禁止建造空白大 block）。
 4. 绝对禁止创建 actor、door、window，绝对禁止新建包围全场的墙壁或超大地面板；严禁违背用户“极简/空荡/只要这些”的要求（满足该条件返回 {"nodes":[]}）。
 5. 为各件分配协调且有明暗层次的 "tint"（[r,g,b]，0.08..0.92），让前景、中景台面、墙饰与远景层次分明。
+6. 薄墙饰可用 panel，size 始终按局部宽、高、厚填写，左右墙也不交换宽厚。pattern 可选 landscape（有远山与日轮的挂画）、grid（分格收纳板）、graphic（带边框和抽象图形的标牌）、plain（素面）。大幅墙饰尽量放在镜头正对的空墙。复制品要另给位置，避免原地重复。
 
 节点格式：
 {"id":"短英文ID","name":"简短中文名","kind":"mesh|table|shelf|column|panel|block","at":[x,y,z],"size":[w,h,d],"yaw":0,"brief":"清晰的白模造型、2~3个特征构件与2组配色","copyOf":"可选复用ID","on":"可选已有台面ID","wall":"可选back|left|right","near":"可选已有目标ID","side":"可选front|back|left|right","gap":0.15,"tint":[0.5,0.4,0.3],"count":4}"""
@@ -208,6 +210,11 @@ internal fun decodeDressingPlan(
 
         val rawOn = obj.optKey("on")?.takeIf { it != key && (it in existingKeys || it in acceptedByKey) }
         val wall = obj.optKey("wall")?.lowercase()?.takeIf { it in setOf("back", "left", "right") }
+            ?: original?.wall?.takeIf { kind == "panel" && rawOn == null }
+        if (original != null && wall != null && wall == original.wall && at == original.at) continue
+        // Some plans supply a thin side-wall panel's already rotated world dimensions.
+        val localSize = if (kind == "panel" && wall in setOf("left","right") &&
+            size.x < .25f && size.z >= 3f * size.x) V3(size.z,size.y,size.x) else size
         val rawNear = obj.optKey("near")?.takeIf { it != key && (it in existingKeys || it in acceptedByKey) }
         val side = obj.optKey("side")?.lowercase()?.takeIf { it in setOf("front", "back", "left", "right") }
         val gap = if (obj.has("gap") && !obj.isNull("gap")) {
@@ -217,9 +224,10 @@ internal fun decodeDressingPlan(
 
         if (kind == "mesh" && copyOf == null) uniqueMeshes++
         val node = DressingNode(
-            key = key, name = name, kind = kind, at = at, size = size, yaw = yaw, brief = brief,
+            key = key, name = name, kind = kind, at = at, size = localSize, yaw = yaw, brief = brief,
             copyOf = copyOf, on = rawOn, wall = wall, near = rawNear, side = side, gap = gap,
             tint = tint, count = count,
+            pattern = original?.pattern ?: obj.optKey("pattern")?.lowercase() ?: "auto",
         )
         accepted += node
         acceptedByKey[key] = node
@@ -549,7 +557,12 @@ internal fun placeDressingSafely(
             if (n.copyOf == null) compiled
             else Model.CodeMesh(n.name, compiled.code, compiled.parts, compiled.emissionBounds)
         } else {
-            runCatching { basicSetModel(n.asSetNode()) }.getOrNull() ?: continue
+            val basic = runCatching { basicSetModel(n.asSetNode()) }.getOrNull() ?: continue
+            if (n.kind == "panel" && n.wall != null && room != null) {
+                val relief = n.wallRelief(basic)
+                if (relief.parts.sumOf { it.positions.size / 3 } <= vertsLeft &&
+                    relief.parts.sumOf { it.indices.size / 3 } <= trisLeft) relief else basic
+            } else basic
         }
 
         val verts = model.parts.sumOf { it.positions.size / 3 }

@@ -9,6 +9,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SceneDresserTest {
+    @Test fun wallReliefsStayWithinFrameAndUseLocalWidth() {
+        val items = decodeDressingPlan("""{"nodes":[
+            {"id":"a","kind":"panel","size":[0.06,0.8,1.25],"at":[-2,1,0],"wall":"left"},
+            {"id":"b","copyOf":"a","at":[-2,1,0]},
+            {"id":"c","copyOf":"a","at":[-2,1,2]}
+        ]}""",emptySet())
+        assertEquals(listOf("a","c"),items.map { it.key })
+        assertTrue(items.all { it.size == V3(1.25f,.8f,.06f) && it.wall == "left" })
+        val basic = CodeCadEngine.compileToModel("板","let w=1.25,h=.8,d=.06; translate(0,h/2,0){box(w,h,d)}").first
+        for (kind in listOf("grid","graphic","landscape")) {
+            val m = items.first().copy(pattern=kind).wallRelief(basic)
+            assertTrue(kind,m.emissionBounds.size > 3)
+            val b = propBounds(Prop(0,m,V3()))
+            assertEquals(.06f,b.max.z-b.min.z,.001f)
+            assertEquals(1.25f,b.max.x-b.min.x,.001f)
+        }
+    }
+
     @Test
     fun decodeDressingPlanFiltersForbiddenKindsAndEnforcesLimits() {
         val raw = """

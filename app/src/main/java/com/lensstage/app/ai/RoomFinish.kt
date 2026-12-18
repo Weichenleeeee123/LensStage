@@ -15,6 +15,50 @@ private enum class Finish(val band: String, val reveal: String, val trim: String
 
 private fun Float.decimal() = toString().toBigDecimal().toPlainString()
 
+/** Details are inset between the frame and its front face, within the planning envelope. */
+internal fun DressingNode.wallRelief(basic: Model.CodeMesh): Model.CodeMesh {
+    if (pattern == "plain" || size.x < .32f || size.y < .25f || size.z > .32f) return basic
+    val treatment = if (pattern != "auto") pattern else when {
+        size.x > 1.6f && size.y > .85f -> "grid"
+        size.y > .65f -> "landscape"
+        else -> "graphic"
+    }
+    val detail = when (treatment) {
+        "grid" -> """
+            material(.15,.095,.065)
+            for(i in 0..<6) { for(j in 0..<3) {
+              translate((i-2.5)*.135,(j-1)*.237,.325) { box(.119,.198,.12) }
+            } }
+            material(.84,.58,.23)
+            for(i in 0..<6) { for(j in 0..<3) {
+              translate((i-2.5)*.135,(j-1)*.237+.045,.393) { box(.055,.032,.04) }
+            } }
+        """
+        "landscape" -> """
+            material(.68,.73,.66)
+            translate(0,0,.30) { box(.84,.76,.08) }
+            material(.90,.39,.15)
+            translate(.22,.17,.35) { disc(.096,.03,axis="z",segs=16) }
+            material(.19,.37,.39)
+            translate(0,0,.37) { extrude([[-.42,-.37],[-.42,-.08],[-.18,.24],[.11,-.12],[.34,.08],[.42,0],[.42,-.37]],.04) }
+            material(.10,.20,.25)
+            translate(0,0,.40) { extrude([[-.42,-.37],[-.42,-.20],[.02,.08],[.42,-.24],[.42,-.37]],.04) }
+        """
+        else -> """
+            material(.095,.17,.19)
+            translate(0,0,.30){box(.84,.76,.09)}
+            material(.92,.61,.22)
+            translate(-.23,0,.365){box(.22,.49,.065)}
+            material(.87,.84,.70)
+            translate(.13,.13,.365){box(.39,.07,.065)}
+            translate(.08,-.01,.365){box(.29,.04,.065)}
+            translate(.11,-.12,.365){box(.35,.04,.065)}
+        """
+    }
+    val code = basic.code + "\ntranslate(0,h/2,0){ scale(w,h,d){\n$detail\n} }"
+    return try { CodeCadEngine.compileToModel(name,code).first } catch (_: CodeCadException) { basic }
+}
+
 private fun StringBuilder.slab(color: String, x: Float, y: Float, z: Float, w: Float, h: Float, d: Float) {
     if (minOf(w,h,d) <= .0001f) return
     appendLine("material($color) translate(${x.decimal()},${y.decimal()},${z.decimal()}) " +
