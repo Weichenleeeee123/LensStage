@@ -315,8 +315,12 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
                 val support = parent[m]
                 if (support != null && support !in members) {
                     val top = bounds[support]
-                    if (next.min.x < top.min.x || next.max.x > top.max.x ||
-                        next.min.z < top.min.z || next.max.z > top.max.z) return false
+                    if (nodes[m].on != null) {
+                        if (next.min.x < top.min.x || next.max.x > top.max.x ||
+                            next.min.z < top.min.z || next.max.z > top.max.z) return false
+                    } else if (next.center.x !in top.min.x..top.max.x || next.center.z !in top.min.z..top.max.z) {
+                        return false
+                    }
                 }
                 if (solids.any { k -> k !in members && unrelated(m, k) && next.overlaps(bounds[k], -.005f) }) return false
             }

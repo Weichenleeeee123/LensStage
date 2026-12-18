@@ -174,7 +174,8 @@ class DirectorGraphTest {
               ]
             }
         """.trimIndent())
-        assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(impossibleBehind, Style.SUN) }
+        val behindErr = assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(impossibleBehind, Style.SUN) }
+        assertTrue(behindErr.reason, "必须实质修改坐标" in behindErr.reason && "wall=\"right\"" in behindErr.reason)
 
         val validBehind = JSONObject("""
             {
@@ -294,5 +295,21 @@ class DirectorGraphTest {
         assertEquals("left", pierGraph.nodes[2].side)
         assertEquals(0.2f, pierGraph.nodes[2].gap!!, 1e-4f)
         assertTrue(pierGraph.relations.none { it.kind !in setOf("facing", "visible") })
+
+        // Auto-inferred river support in DirectorLayout must still allow X separation even if boat crosses shoreline Z.
+        val overhangLayout = DirectorLayout(decodeDirectorGraph(JSONObject("""
+            {
+              "nodes": [
+                {"id": "river", "name": "河面", "kind": "block", "at": [0, -0.35, -2.2], "size": [13.2, 0.3, 5.6]},
+                {"id": "dock", "name": "木栈道", "kind": "mesh", "at": [1.6, 0, 0.2], "size": [1.6, 0.5, 4.6]},
+                {"id": "boat", "name": "小船", "kind": "mesh", "at": [2.7, 0, -0.6], "size": [1.5, 0.75, 3.4]}
+              ]
+            }
+        """.trimIndent()), Style.SUN))
+        val overhangProps = overhangLayout.snapshots()
+        assertTrue(overhangLayout.notices.toString(), overhangLayout.notices.isEmpty())
+        val dockBounds = propBounds(overhangProps[1])
+        val boatBounds = propBounds(overhangProps[2])
+        assertFalse(dockBounds.overlaps(boatBounds, -.005f))
     }
 }

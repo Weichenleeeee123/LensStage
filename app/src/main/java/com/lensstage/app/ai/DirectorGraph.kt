@@ -1,6 +1,7 @@
 package com.lensstage.app.ai
 
 import com.lensstage.app.domain.*
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -286,9 +287,22 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         if (gazeLen > .15f && subLen > .15f) {
             val cos = (gazeX * subX + gazeZ * subZ) / (gazeLen * subLen)
             if (cos > .1f) {
+                val subjNode = nodes[link.subject]
+                val targetNode = nodes[facingTarget]
+                val suggestedWall = when {
+                    room == null -> "演员面向的反侧方位"
+                    gazeX > .3f -> "wall=\"left\"（左墙 x≈${"%.1f".format(Locale.ROOT, -room.x * .5f + .15f)}）"
+                    gazeX < -.3f -> "wall=\"right\"（右墙 x≈${"%.1f".format(Locale.ROOT, room.x * .5f - .15f)}）"
+                    else -> "wall=\"left\" 或 wall=\"right\""
+                }
+                val midX = "%.1f".format(Locale.ROOT, (targetPos.x + subjPos.x) * .5f)
+                val midZ = "%.1f".format(Locale.ROOT, (targetPos.z + subjPos.z) * .5f)
                 invalid(
-                    "${nodes[link.subject].name}应位于${actorNode.name}背后，但当前${actorNode.name}面向${nodes[facingTarget].name}时${nodes[link.subject].name}也在前方同侧；" +
-                        "请把${actorNode.name}移到${nodes[link.subject].name}与${nodes[facingTarget].name}之间，或将${nodes[link.subject].name}移至${actorNode.name}面向的反侧墙面/方位"
+                    "${subjNode.name}(${"%.1f".format(Locale.ROOT, subjPos.x)},${"%.1f".format(Locale.ROOT, subjPos.z)})" +
+                        "应位于${actorNode.name}(${"%.1f".format(Locale.ROOT, actorPos.x)},${"%.1f".format(Locale.ROOT, actorPos.z)})背后，" +
+                        "但面向${targetNode.name}(${"%.1f".format(Locale.ROOT, targetPos.x)},${"%.1f".format(Locale.ROOT, targetPos.z)})时两者在同侧；" +
+                        "必须实质修改坐标（切勿原样返回）：方案一，将${subjNode.name}改挂到${suggestedWall}；" +
+                        "方案二，将${actorNode.name}移到${subjNode.name}与${targetNode.name}之间（如[${midX},0,${midZ}]）"
                 )
             }
         }
@@ -360,7 +374,7 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
             if (c.at.y < rayY + .15f && effectiveTopY >= rayY - .15f) {
                 invalid(
                     "${c.name}(${c.key}) 横亘在 ${a.name}(${a.key}) 与 ${b.name}(${b.key}) 的视线之间，会遮挡 visible 视线；" +
-                        "请把 ${a.name} 与 ${b.name} 安排在 ${c.name} 同侧，或将 ${c.name} 移离两者连线"
+                        "请优先将 ${b.name} 移至 ${a.name} 所在一侧（保持 ${a.name} 原有站位），或将 ${c.name} 移离两者连线"
                 )
             }
         }
