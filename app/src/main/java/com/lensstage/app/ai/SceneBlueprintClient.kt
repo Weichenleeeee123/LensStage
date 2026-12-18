@@ -455,7 +455,8 @@ ${requirements.prompt()}"""
                 nextBase
             } else solved.props
         } else solved.props
-        val props = dressedBase + lights.mapIndexed { i, light -> light.copy(id = dressedBase.size + i) }
+        val finished = if (minimalism) dressedBase else finalLayout.finishRoom(dressedBase,active,maxDressedTotal)
+        val props = finished + lights.mapIndexed { i, light -> light.copy(id = finished.size + i) }
         val status = if (draft != null) "部分完成 · ${graph.nodes.size-active.nodes.size} 件待补"
             else warnings.firstOrNull()?.let { "请检查 · $it" } ?: "布景完成 · ${dressedBase.size} 件"
         preview(DirectorPreview(props,graph.style,solved.camera,status, emptySet(),graph.risks))

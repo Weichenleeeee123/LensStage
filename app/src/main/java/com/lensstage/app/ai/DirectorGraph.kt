@@ -19,12 +19,14 @@ internal data class DirectorGraph(
     val focus: Int, val relations: List<BlockingIntent>, val camera: CameraSetup,
     val lights: JSONArray, val risks: List<String>,
     val setDressing: String = "",
+    val finish: String = "auto",
 )
 
 internal const val DIRECTOR_PROMPT = """你是空间导演兼美术指导，听懂大白话，把故事变成能走进去、层次丰富的立体片场。只返回一个严格 JSON 对象。先锁定谁在做什么、观众要看见什么、哪些通道或遮挡决定剧情，再大胆给出完整且符合地点的核心结构与环境陈设。遵守明确数量、位置、禁止事项，不凭空增加剧情人物。
 先写 requirements 数组。逐项提取用户明确要出现的角色、独立物品、地点标志和背景结构，每项 {"text":"原文短语","ids":["节点ID"],"count":1}。数量按独立实例算；动作/视线/取景短语（如“互相看着”“从旁边拍”）与 room 自带围墙不要单独写成 requirements 项，也不要引用未出现在 nodes 中的 room_shell 虚拟 ID；绝不为镜头/取景/构图要求捏造“取景框/画框/透明板”实体节点；若某条关联多个角色，count 须等于其引用的演员人数。不要把禁止项、比喻或尚未出现的人列入。单体的内部零件不另建节点。重试时保留所有需求原文及数量。
 整场先排戏再放道具。先确定人物和表演区、入口、视线目标、摄影方向，留出人的活动范围和前景负空间。按剧本明确的关系填写 relations，走动时用 path 留出约 0.8 米宽的路线。要看向某物时同时给 facing 和 visible。指定遮挡须给 hidden 或 occlude，不能让自动调整破坏它。重要人物和关键道具用 frame 关联，避免所有东西都挤进镜头。摄影机须看见主体，避开墙背和前景障碍。
 禁止拿光板方盒糊弄特征物件：柜台/吧台、床榻、展台、栏杆、工具挂墙、凉棚顶架、车辆、招牌、沙发家具等有辨识外形的物体必须用 mesh 建模，绝不用 block 或空白 panel 凑数；block 仅用于石阶、平台、地台、路基等实心块体。一个物件的相连部件在同一个 mesh 内交代。每个 brief 用一两句话写清比例、2 到 4 个辨识轮廓特征及必须留空的地方，忽略微小装饰。仅在单品明确要求装配或连接影响表演时使用 joints 数组声明必须直接接触的组名对，如 [["轴","转子"],["转子","叶片"]]。
+室内另给顶层 finish，按年代和用途选 wood（木地板和深色护墙板）、stone（石砖和低墙裙）、industrial（水泥地面和金属腰线）。程序铺设地面和墙饰，不要再造整面地板。单品或要求极简、空台、无装饰时用 none，set_dressing 留空。
 有人在遮盖物下方时，演员节点必须写 under，遮盖物需要留出可站立空间。有演员在下方（under）的凉棚、屋檐或雨棚，须把立柱与棚顶合建在同一个 mesh 内（总高 >= 2.3m、底部留空可站人），严禁把棚顶和立柱拆成独立节点。near/side 按参考物局部方向填写。明确“某物在某人背后”时必须写 {"kind":"behind","subject":"物件ID","target":"演员ID"}，按人物面向判断前后，不能按摄影机或房间的前后来代替。检查人物转身后，背后的物件仍在视线反方向。
 字段 beat 是一句给导演看的调度简报，risks 是最多三条待验证的疑问或冲突，style 为 RAIN/NEON/SUN 之一，仅决定氛围。默认空台（open），不要输出旧版 stage_shell、hero 或 props。
 字段 set_dressing 用简短一句中文概括适合本场室内或户外的 5 到 8 组氛围陈设（区分前景侧缘、中景桌面/地面、背景墙面或远景层次，不含人物与房间外壳），由美术组后续安全摆入空区；仅当用户做单品、几何练习或明确要求极简空台时留空串 ""。
@@ -274,7 +276,7 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
     val resolvedBeat = plan.key("beat")?.take(80) ?: nodes[focus].name
     val explicitDressing = plan.key("set_dressing")?.take(360)
     val resolvedDressing = when {
-        explicitDressing != null -> explicitDressing
+        plan.has("set_dressing") -> explicitDressing.orEmpty()
         plan.has("requirements") && nodes.size >= 2 && (room != null || nodes.any { it.pose != null }) -> resolvedBeat
         else -> ""
     }
@@ -282,5 +284,5 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         CameraSetup(Camera.aimed(eye,target).bounded(),focal),lights,
         List(minOf(3,risks?.length() ?: 0)) { risks!!.opt(it) }
             .filterIsInstance<String>().map { it.trim().take(90) }.filter { it.isNotBlank() }.distinct(),
-        resolvedDressing)
+        resolvedDressing, plan.key("finish")?.lowercase() ?: "auto")
 }
