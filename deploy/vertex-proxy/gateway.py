@@ -17,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 MAX_REQUEST = 24 * 1024 * 1024
 MAX_RESPONSE = 31 * 1024 * 1024
 MAX_AUDIO_BASE64 = 2_800_000
-MAX_CHAT_BYTES = 256 * 1024
+MAX_CHAT_BYTES = 1024 * 1024
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ALLOWED_AUDIO_MIMES = frozenset({
     "audio/wav", "audio/x-wav", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/webm",
@@ -89,17 +89,17 @@ class TrialLimiter:
         self.enabled = env.get("TRIAL_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
         self.per_device_limits = {
             "voice": int_env("TRIAL_VOICE_DAILY", 30),
-            "llm": int_env("TRIAL_LLM_DAILY", 10),
+            "llm": int_env("TRIAL_LLM_DAILY", 45),
             "image": int_env("TRIAL_IMAGE_DAILY", 5),
             "video": int_env("TRIAL_VIDEO_DAILY", 0),
         }
         self.global_limits = {
             "voice": int_env("TRIAL_VOICE_GLOBAL", 600),
-            "llm": int_env("TRIAL_LLM_GLOBAL", 200),
+            "llm": int_env("TRIAL_LLM_GLOBAL", 1200),
             "image": int_env("TRIAL_IMAGE_GLOBAL", 100),
             "video": int_env("TRIAL_VIDEO_GLOBAL", 0),
         }
-        self.burst_limit = int_env("TRIAL_BURST_LIMIT", 8)
+        self.burst_limit = int_env("TRIAL_BURST_LIMIT", 20)
         self.burst_window_sec = 10.0
         self.utc_now = utc_now or (lambda: datetime.now(timezone.utc))
         self.clock = monotonic_clock or time.monotonic
@@ -236,6 +236,18 @@ def _openai_content_to_parts(content):
     return parts, "\n".join(texts)
 
 
+def _messages_have_image(messages):
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        content = msg.get("content")
+        if isinstance(content, list):
+            for item in content:
+                if isinstance(item, dict) and item.get("type") == "image_url":
+                    return True
+    return False
+
+
 def _extract_gemini_text(raw_bytes):
     data = json.loads(raw_bytes)
     candidates = data.get("candidates")
@@ -362,11 +374,11 @@ class Gateway:
             raw_max = body.get("max_tokens", 2048)
             if type(raw_max) is not int:
                 raise ValueError("Invalid max_tokens")
-            max_tokens = max(64, min(4096, raw_max))
+            max_tokens = max(64, min(6144, raw_max))
             resp_fmt = body.get("response_format")
             json_mode = isinstance(resp_fmt, dict) and resp_fmt.get("type") == "json_object"
 
-            if self.uses_deepseek:
+            if self.uses_deepseek and not _messages_have_image(messages):
                 out_messages = []
                 has_non_system = False
                 for msg in messages:
@@ -422,7 +434,7 @@ class Gateway:
         raise ValueError("Unknown path")
 
     def call(self, path, body):
-        if path == "/v1/chat/completions" and self.uses_deepseek:
+        if path == "/v1/chat/completions" and self.uses_deepseek and "messages" in body:
             target = f"{self.deepseek_base}/chat/completions"
             bearer = self.deepseek_key
         else:
@@ -532,7 +544,7 @@ def handler_for(gateway):
                     out["remaining"] = remaining
                 return self.reply(200, out, extra_headers=extra_headers)
             if code == 200 and self.path == "/v1/chat/completions":
-                if gateway.uses_deepseek:
+                if "messages" in payload:
                     try:
                         parsed = json.loads(body)
                         content = parsed["choices"][0]["message"]["content"]

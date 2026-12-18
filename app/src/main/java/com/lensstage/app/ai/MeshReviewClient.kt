@@ -31,14 +31,20 @@ internal data class LayoutReviewResult(
 )
 
 private const val REVIEW_MODEL = "deepseek-flash"
+private const val PROXY_REVIEW_MODEL = "gemini-3-flash-preview"
 
-/** Manual review uses the official LLM key only, never a fallback or media key. */
+/** Manual review uses official DeepSeek direct key, official LensStage Trial, or configured Vertex proxy. */
 internal fun reviewProvider(config: AiSettings): String? {
-    if (config.llmKey.isBlank() || config.vision !in setOf("deepseek-chat", REVIEW_MODEL, "deepseek-v4-pro")) return null
-    val url = URL(config.llmBase)
-    if (!url.host.equals("api.deepseek.com", ignoreCase = true) || url.port !in listOf(-1, 443) ||
-        url.path.trimEnd('/') !in listOf("", "/v1")) return null
-    return REVIEW_MODEL
+    if (config.llmKey.isNotBlank()) {
+        if (config.vision !in setOf("deepseek-chat", REVIEW_MODEL, "deepseek-v4-pro")) return null
+        val url = URL(config.llmBase)
+        if (!url.host.equals("api.deepseek.com", ignoreCase = true) || url.port !in listOf(-1, 443) ||
+            url.path.trimEnd('/') !in listOf("", "/v1")) return null
+        return REVIEW_MODEL
+    }
+    return PROXY_REVIEW_MODEL.takeIf {
+        (config.canUseTrialLlm && config.activeTrialBase == DEFAULT_TRIAL_BASE) || config.canUseProxyLlm
+    }
 }
 
 internal fun shouldTriggerAutoRepair(review: ScoredMeshReview): Boolean =
@@ -159,8 +165,12 @@ internal class MeshReviewClient(private val transport: AiTransport = ArkTranspor
             .put("response_format", JSONObject().put("type", "json_object"))
             .put("max_tokens", 700)
             .put("temperature", .1)
-            .put("thinking", JSONObject().put("type", "disabled"))
-        val llm = AiSettings(base = config.llmBase, key = config.llmKey, vision = model)
+        if (config.llmKey.isNotBlank()) body.put("thinking", JSONObject().put("type", "disabled"))
+        val llm = if (config.llmKey.isNotBlank()) {
+            AiSettings(base = config.llmBase, key = config.llmKey, vision = model)
+        } else {
+            config.forLlm()
+        }
         val reply = withTimeoutOrNull(45_000) { transport.post(llm, "chat/completions", body) }
             ?: error("复核超时")
         val text = reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")

@@ -128,7 +128,7 @@ class GatewayTest(unittest.TestCase):
         status, quota, _ = self.request("/v1/trial/quota", client_id=CID)
         self.assertEqual(200, status)
         self.assertTrue(quota["enabled"])
-        self.assertEqual({"voice": 30, "llm": 10, "image": 5, "video": 0}, quota["limits"])
+        self.assertEqual({"voice": 30, "llm": 45, "image": 5, "video": 0}, quota["limits"])
         self.assertEqual(quota["limits"], quota["remaining"])
 
         self.upstream.next_response = json.dumps({
@@ -170,7 +170,7 @@ class GatewayTest(unittest.TestCase):
         st, resp, hdrs = self.request("/v1/chat/completions", req, client_id=CID)
         self.assertEqual(200, st)
         self.assertEqual('{"style":"RAIN"}', resp["choices"][0]["message"]["content"])
-        self.assertEqual("9", hdrs["X-LensStage-Quota-Remaining"])
+        self.assertEqual("44", hdrs["X-LensStage-Quota-Remaining"])
         url, gbody, _ = self.upstream.requests[-1]
         self.assertEqual("https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/publishers/google/models/gemini-3-flash-preview:generateContent", url)
         self.assertEqual("sys prompt", gbody["systemInstruction"]["parts"][0]["text"])
@@ -251,35 +251,60 @@ class GatewayTest(unittest.TestCase):
                 r = c.getresponse()
                 return r.status, json.loads(r.read()), dict(r.getheaders())
 
-            payload = {
+            text_payload = {
                 "model": "ignored-client-model",
-                "max_tokens": 1600,
+                "max_tokens": 5000,
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": "sys"},
-                    {"role": "user", "content": [
-                        {"type": "text", "text": "雨夜古亭"},
-                        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ"}},
-                    ]},
+                    {"role": "user", "content": "雨夜古亭"},
                 ],
             }
-            st, resp, hdrs = req_ds(payload)
+            st, resp, hdrs = req_ds(text_payload)
             self.assertEqual(200, st)
             self.assertEqual('{"style":"RAIN"}', resp["choices"][0]["message"]["content"])
-            self.assertEqual("9", hdrs["X-LensStage-Quota-Remaining"])
+            self.assertEqual("44", hdrs["X-LensStage-Quota-Remaining"])
             self.assertEqual(0, ds_upstream.reads)  # Zero GCP metadata token fetches
             url, forwarded, up_hdrs = ds_upstream.requests[-1]
             self.assertEqual("https://api.deepseek.com/chat/completions", url)
             self.assertEqual("Bearer sk-deepseek-test", up_hdrs["Authorization"])
             self.assertEqual("deepseek-chat", forwarded["model"])
+            self.assertEqual(5000, forwarded["max_tokens"])
             self.assertEqual({"type": "json_object"}, forwarded["response_format"])
             self.assertEqual("雨夜古亭", forwarded["messages"][1]["content"])
 
+            # Multimodal chat containing image_url hybrid-routes to Vertex Gemini even when DeepSeek key is configured
+            ds_upstream.next_response = json.dumps({
+                "candidates": [{"content": {"parts": [
+                    {"text": '{"code":"123456","score":85,"finding":"布局自然","updates":[]}'}
+                ]}}]
+            }).encode()
+            vision_payload = {
+                "model": "ignored-client-model",
+                "max_tokens": 700,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "user", "content": [
+                        {"type": "text", "text": "review sheet"},
+                        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ"}},
+                    ]},
+                ],
+            }
+            st_v, resp_v, hdrs_v = req_ds(vision_payload)
+            self.assertEqual(200, st_v)
+            self.assertEqual("43", hdrs_v["X-LensStage-Quota-Remaining"])
+            self.assertEqual(1, ds_upstream.reads)
+            vurl, vbody, vhdrs = ds_upstream.requests[-1]
+            self.assertTrue(vurl.endswith("/gemini-3-flash-preview:generateContent"))
+            self.assertEqual("Bearer metadata-test-token", vhdrs["Authorization"])
+            self.assertEqual("image/jpeg", vbody["contents"][0]["parts"][1]["inlineData"]["mimeType"])
+            self.assertIn("123456", resp_v["choices"][0]["message"]["content"])
+
             ds_upstream.next_error = HTTPError("https://api.deepseek.com", 503, "down", {}, io.BytesIO(b""))
-            st_err, _, _ = req_ds(payload)
+            st_err, _, _ = req_ds(text_payload)
             self.assertEqual(503, st_err)
             snap = gw_ds.limiter.snapshot(CID, "127.0.0.1")
-            self.assertEqual(9, snap["remaining"]["llm"])  # 503 error refunded cleanly
+            self.assertEqual(43, snap["remaining"]["llm"])  # 503 error refunded cleanly
         finally:
             srv_ds.shutdown()
             srv_ds.server_close()

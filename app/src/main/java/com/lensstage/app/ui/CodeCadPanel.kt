@@ -717,11 +717,15 @@ internal fun CodeCadPropSection(visible: Boolean) {
                     }
                     if (selectedMesh != null) {
                         if (reviewModel == null) {
-                            Text("复核需在设置中填写 DeepSeek 官方直连 LLM Key，基址 https://api.deepseek.com，模型 ID 用 deepseek-chat 或 deepseek-flash。",
+                            Text("复核需使用内置免费体验 / Vertex 代理，或在设置中填写 DeepSeek 官方直连 LLM Key（基址 https://api.deepseek.com）。",
                                 color = GlassMuted, fontSize = 15.sp)
                         } else {
-                            Text("点击后用当前 LLM Key 直连 DeepSeek，向 $reviewModel 发送全场四视角白模图，复核「${selectedMesh.title}」。仅本次使用，可能计费。载入建议后须手动确认改模。",
-                                color = GlassMuted, fontSize = 15.sp)
+                            val viaNotice = if (settings.llmKey.isNotBlank()) {
+                                "点击后用当前 LLM Key 直连 DeepSeek，向 $reviewModel 发送全场四视角白模图，复核「${selectedMesh.title}」。仅本次使用，可能计费。载入建议后须手动确认改模。"
+                            } else {
+                                "点击后通过体验/代理向 $reviewModel 发送全场四视角白模图，复核「${selectedMesh.title}」。载入建议后须手动确认改模。"
+                            }
+                            Text(viaNotice, color = GlassMuted, fontSize = 15.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Control("联网复核白模", enabled = !busy && !listening && reviewDraft == null,
                                     fontSize = 15.sp) { reviewMesh() }

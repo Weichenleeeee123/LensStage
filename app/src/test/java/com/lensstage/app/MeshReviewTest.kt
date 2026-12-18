@@ -298,4 +298,46 @@ class MeshReviewTest {
             intents,
         )
     }
+
+    @Test
+    fun trialAndVertexProxyUseGeminiReviewModelWithoutDirectKey() = runBlocking {
+        val trial = AiSettings(
+            mediaProvider = MediaProvider.TRIAL,
+            trialBase = "https://lensstage-vertex-proxy-456258589684.us-central1.run.app",
+            trialClientId = "trial-device-01",
+        )
+        assertEquals("gemini-3-flash-preview", reviewProvider(trial))
+        val trialTransport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                assertEquals("https://lensstage-vertex-proxy-456258589684.us-central1.run.app/v1", settings.base)
+                assertEquals("", settings.key)
+                assertEquals("trial-device-01", settings.trialClientId)
+                assertEquals("chat/completions", route)
+                assertEquals("gemini-3-flash-preview", body.getString("model"))
+                assertFalse(body.has("thinking"))
+                val ans = JSONObject().put("code", sheet.imageCode).put("finding", "结构清晰").put("suggestion", "")
+                return JSONObject().put("choices", JSONArray().put(JSONObject().put("message", JSONObject().put("content", ans.toString()))))
+            }
+        }
+        assertEquals("结构清晰", MeshReviewClient(trialTransport).evaluate(trial, sheet).finding)
+
+        val proxyToken = "proxy-token-0123456789abcdefghijklmnop"
+        val proxy = AiSettings(
+            mediaProvider = MediaProvider.VERTEX_PROXY,
+            vertexProxy = VertexProxySettings("https://proxy.example.com", proxyToken),
+        )
+        assertEquals("gemini-3-flash-preview", reviewProvider(proxy))
+        val proxyTransport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                assertEquals("https://proxy.example.com/v1", settings.base)
+                assertEquals(proxyToken, settings.key)
+                assertEquals("chat/completions", route)
+                assertEquals("gemini-3-flash-preview", body.getString("model"))
+                assertFalse(body.has("thinking"))
+                val ans = JSONObject().put("code", sheet.imageCode).put("finding", "间距匀称").put("suggestion", "")
+                return JSONObject().put("choices", JSONArray().put(JSONObject().put("message", JSONObject().put("content", ans.toString()))))
+            }
+        }
+        assertEquals("间距匀称", MeshReviewClient(proxyTransport).evaluate(proxy, sheet).finding)
+    }
 }

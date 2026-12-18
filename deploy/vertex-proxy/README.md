@@ -7,7 +7,7 @@ Cloud Run 网关使用绑定的服务账号调用 Vertex AI，并在 Google 短�
 | `GET /health` | 公开 | 健康检查 |
 | `GET /v1/trial/quota` | 公开（读取 `X-LensStage-Client-Id` / 客户端 IP） | 查询当前体验配额与 UTC 重置时间 |
 | `POST /v1/transcribe` | 私有 Bearer（不限额）或 体验模式（默认 `30 次/设备·日`） | 将端上 WAV/音频经 `gemini-3.1-flash-lite`（`global`）转写为中文导演指令 |
-| `POST /v1/chat/completions` | 私有 Bearer（不限额）或 体验模式（默认 `10 次/设备·日`） | 优先经 `DEEPSEEK_API_KEY` 转发 DeepSeek (`deepseek-chat`) 完成 AI 造景/改景；未配置时兜底转发 Vertex `gemini-3-flash-preview`（`global`） |
+| `POST /v1/chat/completions` | 私有 Bearer（不限额）或 体验模式（默认 `45 次/设备·日`） | 纯文本请求优先经 `DEEPSEEK_API_KEY` 转发 DeepSeek (`deepseek-chat`) 完成 AI 造景/改景（未配置时兜底 `gemini-3-flash-preview`）；含 `image_url` 的多模态白模/布局视觉复核自动混合路由至 Vertex `gemini-3-flash-preview`（`global`） |
 | `POST /v1/image` | 私有 Bearer（不限额）或 体验模式（默认 `5 张/设备·日`） | 调用 `gemini-2.5-flash-image` 生成电影剧照 |
 | `POST /v1/video` · `/v1/video/status` | **仅限私有 Bearer** | Veo 视频生成不开放免费体验（无密钥时返回 `403 VIDEO_TRIAL_DISABLED`） |
 
@@ -21,9 +21,9 @@ Cloud Run 网关使用绑定的服务账号调用 Vertex AI，并在 Google 短�
 - `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL`（默认 `deepseek-chat`，推荐绑定 GCP Secret `deepseek-api-key` 让体验造景沿用 DeepSeek）
 - `TRIAL_ENABLED`（默认 `1`；设为 `0` 立即关闭所有免费体验接口）
 - `TRIAL_VOICE_DAILY` / `TRIAL_VOICE_GLOBAL`（默认 `30` / `600`）
-- `TRIAL_LLM_DAILY` / `TRIAL_LLM_GLOBAL`（默认 `10` / `200`）
+- `TRIAL_LLM_DAILY` / `TRIAL_LLM_GLOBAL`（默认 `45` / `1200`）
 - `TRIAL_IMAGE_DAILY` / `TRIAL_IMAGE_GLOBAL`（默认 `5` / `100`）
-- `TRIAL_BURST_LIMIT`（默认 `8` 次 / 10 秒 / IP）
+- `TRIAL_BURST_LIMIT`（默认 `20` 次 / 10 秒 / IP）
 
 ## 首次部署
 
@@ -56,7 +56,7 @@ NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
 gcloud run deploy "$SERVICE" --source=. --project="$PROJECT" --region="$REGION" \
   --service-account="$RUNTIME" --build-service-account="projects/$PROJECT/serviceAccounts/$BUILD" \
   --set-secrets=LENSSTAGE_PROXY_KEY=lensstage-proxy-key:latest \
-  --set-env-vars="VERTEX_PROJECT_ID=$PROJECT,VERTEX_PROJECT_NUMBER=$NUMBER,VERTEX_REGION=$REGION,TRIAL_ENABLED=1,TRIAL_VOICE_DAILY=30,TRIAL_LLM_DAILY=10,TRIAL_IMAGE_DAILY=5,TRIAL_VOICE_GLOBAL=600,TRIAL_LLM_GLOBAL=200,TRIAL_IMAGE_GLOBAL=100" \
+  --set-env-vars="VERTEX_PROJECT_ID=$PROJECT,VERTEX_PROJECT_NUMBER=$NUMBER,VERTEX_REGION=$REGION,TRIAL_ENABLED=1,TRIAL_VOICE_DAILY=30,TRIAL_LLM_DAILY=45,TRIAL_IMAGE_DAILY=5,TRIAL_VOICE_GLOBAL=600,TRIAL_LLM_GLOBAL=1200,TRIAL_IMAGE_GLOBAL=100,TRIAL_BURST_LIMIT=20" \
   --no-invoker-iam-check --min=0 --max=1 --concurrency=8 --timeout=80s
 ```
 
@@ -76,7 +76,7 @@ gcloud secrets add-iam-policy-binding deepseek-api-key --member="serviceAccount:
 
 gcloud run deploy lensstage-vertex-proxy --source=. --project="$PROJECT" --region="$REGION" \
   --set-secrets=LENSSTAGE_PROXY_KEY=lensstage-proxy-key:latest,DEEPSEEK_API_KEY=deepseek-api-key:latest \
-  --set-env-vars="VERTEX_PROJECT_ID=$PROJECT,VERTEX_PROJECT_NUMBER=$NUMBER,VERTEX_REGION=$REGION,VERTEX_TEXT_REGION=global,VERTEX_ASR_MODEL=gemini-3.1-flash-lite,VERTEX_LLM_MODEL=gemini-3-flash-preview,TRIAL_ENABLED=1,TRIAL_VOICE_DAILY=30,TRIAL_LLM_DAILY=10,TRIAL_IMAGE_DAILY=5,TRIAL_VOICE_GLOBAL=600,TRIAL_LLM_GLOBAL=200,TRIAL_IMAGE_GLOBAL=100" \
+  --set-env-vars="VERTEX_PROJECT_ID=$PROJECT,VERTEX_PROJECT_NUMBER=$NUMBER,VERTEX_REGION=$REGION,VERTEX_TEXT_REGION=global,VERTEX_ASR_MODEL=gemini-3.1-flash-lite,VERTEX_LLM_MODEL=gemini-3-flash-preview,TRIAL_ENABLED=1,TRIAL_VOICE_DAILY=30,TRIAL_LLM_DAILY=45,TRIAL_IMAGE_DAILY=5,TRIAL_VOICE_GLOBAL=600,TRIAL_LLM_GLOBAL=1200,TRIAL_IMAGE_GLOBAL=100,TRIAL_BURST_LIMIT=20" \
   --no-invoker-iam-check --min=0 --max=1 --concurrency=8 --timeout=80s
 ```
 
