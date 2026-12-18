@@ -67,6 +67,9 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
     }
 
     private val relations = context?.intents ?: intents
+    // Single-relation diagnostics still need to know who stands inside an open structure.
+    fun occupantsOf(id: Int) = relations.filter { it.kind == "under" && it.target == id }
+        .mapTo(mutableSetOf()) { it.subject }
 
     fun clear(start: V3, end: V3, from: Int, to: Int) =
         objects.none { (id, obj) -> id != from && id != to && obj.blocks(start, end) }
@@ -422,7 +425,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
         if (includeSceneChecks) {
             if (scene.objects.values.any { it.nearCamera(eye) }) errors += proximity
             val mainId = subject?.prop?.id ?: -1
-            val mainOccupants = scene.intents.filter { it.kind == "under" && it.target == mainId }.mapTo(mutableSetOf()) { it.subject }
+            val mainOccupants = scene.occupantsOf(mainId)
             val mainBlocked = scene.objects.any { (otherId, obj) ->
                 otherId != mainId && otherId !in mainOccupants && obj.blocks(eye, target)
             }
@@ -430,7 +433,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
         }
         fun seen(id: Int): Boolean {
             val item = scene[id]
-            val occupants = scene.intents.filter { it.kind == "under" && it.target == id }.mapTo(mutableSetOf()) { it.subject }
+            val occupants = scene.occupantsOf(id)
             val probe = if (occupants.isNotEmpty()) {
                 item.focus.copy(y = item.bounds.max.y - .08f)
             } else item.focus

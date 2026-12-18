@@ -234,5 +234,10 @@ class DirectorBlockingTest {
         )
         val solved = solveBlocking(listOf(pergola, actor), intents, cam, V3(0f, 1.4f, -1f))
         assertTrue(solved.warnings.toString(), solved.warnings.isEmpty())
+        val separate = inspectRelations(solved.props, intents, solved.camera, propBounds(pergola).center)
+        assertTrue(separate.toString(),separate.all { it.isEmpty() })
+        val opaque = mesh(3, "box(4,3,.1)", V3(z=2f))
+        assertTrue(inspectRelations(solved.props + opaque,intents,solved.camera,propBounds(pergola).center)
+            .last().isNotEmpty())
     }
 }
