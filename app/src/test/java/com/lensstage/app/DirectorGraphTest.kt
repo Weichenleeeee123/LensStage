@@ -331,4 +331,58 @@ class DirectorGraphTest {
         assertTrue(multiErr.reason, "wall" in multiErr.reason)
         assertTrue(multiErr.reason, "必须实质修改坐标" in multiErr.reason)
     }
+
+    @Test fun roomAliasesFloorWallSnapAndBehindPorchSightline() {
+        val garagePlan = JSONObject("""
+            {
+              "room": [9, 4.2, 8],
+              "requirements": [
+                {"text": "小修车铺", "ids": ["shop"], "count": 1},
+                {"text": "待修汽车", "ids": ["car"], "count": 1},
+                {"text": "工具墙", "ids": ["toolwall"], "count": 1}
+              ],
+              "nodes": [
+                {"id": "car", "name": "待修汽车", "kind": "mesh", "at": [0, 0, -0.5], "size": [4.2, 1.5, 1.9]},
+                {"id": "master", "name": "师傅", "kind": "actor", "pose": "STOOP", "at": [-1.2, 0, -0.75]},
+                {"id": "toolwall", "name": "工具墙", "kind": "mesh", "at": [-4.4, 0, -0.75], "size": [3.2, 2.0, 0.12]}
+              ],
+              "relations": [
+                {"kind": "facing", "subject": "master", "target": "car"},
+                {"kind": "behind", "subject": "toolwall", "target": "master"}
+              ]
+            }
+        """.trimIndent())
+        val garageGraph = decodeDirectorGraph(garagePlan, Style.SUN)
+        assertEquals("left", garageGraph.nodes[2].wall)
+
+        val porchSightlinePlan = JSONObject("""
+            {
+              "nodes": [
+                {"id": "cabin", "name": "岸边小屋", "kind": "mesh", "at": [-3.2, 0, 1.6], "size": [3.4, 2.8, 3.0]},
+                {"id": "dock", "name": "木栈道", "kind": "mesh", "at": [0, 0, 0.6], "size": [2.2, 0.5, 6.4]},
+                {"id": "person", "name": "门前坐着的人", "kind": "actor", "pose": "SEATED", "at": [-2.1, 0, 0.35]}
+              ],
+              "relations": [
+                {"kind": "facing", "subject": "person", "target": "dock"},
+                {"kind": "visible", "subject": "person", "target": "dock"}
+              ]
+            }
+        """.trimIndent())
+        assertEquals(3, decodeDirectorGraph(porchSightlinePlan, Style.SUN).nodes.size)
+
+        val combinedErrorsPlan = JSONObject("""
+            {
+              "room": [9, 4, 8],
+              "requirements": [
+                {"text": "缺失道具", "ids": ["missing_prop"], "count": 1}
+              ],
+              "nodes": [
+                {"id": "toolwall", "name": "工具墙", "kind": "mesh", "at": [0, 1.2, -4.55], "size": [3.6, 1.8, 0.12]}
+              ]
+            }
+        """.trimIndent())
+        val combinedErr = assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(combinedErrorsPlan, Style.SUN) }
+        assertTrue(combinedErr.reason, "缺失道具" in combinedErr.reason)
+        assertTrue(combinedErr.reason, "wall" in combinedErr.reason)
+    }
 }
