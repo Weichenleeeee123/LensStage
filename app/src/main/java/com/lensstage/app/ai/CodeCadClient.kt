@@ -4,9 +4,11 @@ import android.content.Context
 import com.lensstage.app.domain.CodeCadEngine
 import com.lensstage.app.domain.CodeCadException
 import com.lensstage.app.domain.CompileReport
-import com.lensstage.app.domain.Model
 import com.lensstage.app.domain.MeshBudget
+import com.lensstage.app.domain.Model
+import com.lensstage.app.domain.Prop
 import com.lensstage.app.domain.V3
+import com.lensstage.app.domain.propBounds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -170,7 +172,7 @@ $currentCode
                 append(" 挂墙板/洞洞板上的挂钩与工具须从背板内部 z=0 伸出或在 Z/X 方向与背板重叠 >= 0.02m，避免紧贴板前仍差几毫米悬空。")
             }
             "连接" in detail || "净空" in detail -> "按指出的装配约束修正真实几何，保留所有 part 和 join，不得删掉约束。"
-            "截断" in detail || "EOF" in detail -> "已有代码过长。请从头写紧凑版本，保留关键轮廓和装配约束，控制在 110 行内；用 mirror/along/for 替代重复件，避免逐行列点。不要接着残缺语句续写。"
+            "截断" in detail || "EOF" in detail -> "已有代码陷入重复细碎循环导致截断！请彻底从头重写极简紧凑版本：严格控制在 40 行、12 个主要构件块以内；用 mirror/along/for 合并对称件，写完核心大轮廓与关键特征（如车身/车轮/船体/横座）后立刻结束，严禁逐行加 0.04m 小方块或递减重复层。不要接着残缺语句续写。"
             "loft" in detail -> "尖端、薄面、褶皱、非平行截面请直接换成共享边的 facet(a,b,c) 三角面拼接或 dome()/extrude()，勿再使用重合点或扭曲截面。如确实需要实心放样，沿 Z 轴时第一圈所有 z=0，第二圈所有 z=1，每圈按一致绕序排列。"
             "mirror" in detail -> "注意 mirror(\"x\"|\"z\") 始终以当前局部原点 0 为对称轴；若子物体在 cx != 0，须先 translate(cx,0,0) { mirror(\"x\") { ... } }。"
             "超出" in detail || "上限" in detail -> "保持数量和主轮廓，优先减少圆周分段和重复装饰。"
@@ -184,7 +186,7 @@ $currentCode
             """优先返回 JSON {"find":"唯一匹配的原文片段","replace":"替换后的完整片段"}，不含行号。多处独立错误可返回完整 DSL。"""
         } else "仅输出完整可执行建模代码。"
         val assistantSnippet = if (truncatedLoop) {
-            code.take(360) + "\n// ...（已截断，禁止重复同一行或同一块）"
+            "// （上一版代码过长且陷入重复循环，已整篇丢弃）"
         } else code.take(64000)
         messages.put(JSONObject().put("role", "assistant").put("content", assistantSnippet))
         messages.put(JSONObject().put("role", "user").put(
@@ -250,6 +252,7 @@ $code
         val requiredJoints = mutableSetOf<Set<String>>()
         var previous = messages.optJSONObject(2)?.optString("content")
         val failed = mutableSetOf<String>()
+        val truncatedResponses = mutableListOf<String>()
         var lastTruncated = false
         for (attempt in 0..repairs) {
             val choice = withTimeout(timeoutMs) {
@@ -257,8 +260,13 @@ $code
                     .put("max_tokens", maxTokensOverride ?: if (isDeepSeek) 6144 else 4096)
                 if (isDeepSeek) {
                     body.put("temperature", if (lastTruncated) .4 else .25)
-                    if (lastTruncated) body.put("frequency_penalty", .55)
-                    else if (sceneSize != null) body.put("frequency_penalty", .18)
+                    if (lastTruncated) {
+                        body.put("frequency_penalty", .55)
+                        body.put("presence_penalty", .6)
+                    } else if (sceneSize != null) {
+                        body.put("frequency_penalty", .25)
+                        body.put("presence_penalty", .2)
+                    }
                     body.put("thinking", JSONObject().put("type", "disabled"))
                 }
                 val reply = transport.post(config, "chat/completions", body)
@@ -278,6 +286,7 @@ $code
             } catch (error: CodeCadException) {
                 requiredJoints.addAll(error.requiredJoints)
                 val truncated = choice.optString("finish_reason") == "length"
+                if (truncated) truncatedResponses += response
                 if (sceneSize != null && requiredJoints.isEmpty() &&
                     (truncated || "悬空" in error.message.orEmpty())) {
                     val candidate = SceneGeometryRecovery.candidate(if (truncated) response else code,sceneSize,truncated)
@@ -287,6 +296,26 @@ $code
                         return CodeCadResult(model,report,"本地装配修复")
                     } catch (_: CodeCadException) {
                         // Keep the original diagnostic for the regular repair pass.
+                    }
+                }
+                if (truncated && sceneSize != null && requiredJoints.isEmpty() && attempt >= 1) {
+                    val raws = listOf(response) +
+                        if (attempt == repairs || response in failed) truncatedResponses.dropLast(1) else emptyList()
+                    for (raw in raws) {
+                        for (candidate in SceneGeometryRecovery.salvageTruncatedHero(raw, sceneSize)) {
+                            try {
+                                val (model, report) = CodeCadEngine.compileGeneratedToModel(title, candidate, budget)
+                                val b = propBounds(Prop(0, model, V3()))
+                                val coversFootprint = maxOf(b.max.x - b.min.x, b.max.z - b.min.z) >=
+                                    maxOf(sceneSize.x, sceneSize.z) * .55f
+                                val coversHeight = (b.max.y - b.min.y) >= sceneSize.y * .45f
+                                if (!coversFootprint || !coversHeight) continue
+                                validate(model, report)
+                                return CodeCadResult(model, report, "截断主干恢复")
+                            } catch (_: CodeCadException) {
+                                // Try shorter prefix or next truncated candidate.
+                            }
+                        }
                     }
                 }
                 if (attempt == repairs || !failed.add(response)) throw error
@@ -313,7 +342,7 @@ $code
     }
 
     companion object {
-        internal const val SCENE_PROP_PROMPT = """为片场搭建高辨识度白模道具。只输出可执行 DSL，无 Markdown。尺寸、支撑面、开口与可站立净空优先。用 10 到 28 个主要构件刻画清晰剪影与真实建筑/器物层次（重复件用循环，禁止逐行复制同类结构）：包含踢脚/底座、立面凹凸分格、台面出檐/倒角、把手/灯罩/窗槽/栏杆等特征细节，用 3 到 4 组明度对比清晰的 material(r,g,b)。多层柜台/展台等实心叠层结构直接用 stack(0.02) { ... } 或显式 translate(x, baseY+h/2, z) 分开各层高度，严禁把多个未平移的 box 全叠在 y=0 互相吞没；独立立柱底部贴地须 translate(x,h/2,z){cylinder(r,h)}。不要给道具额外加地面、人物或背景。
+        internal const val SCENE_PROP_PROMPT = """为片场搭建高辨识度白模道具。只输出可执行 DSL，无 Markdown。尺寸、支撑面、开口与可站立净空优先。用 8 到 18 个主要构件（全篇控制在 55 行以内）刻画清晰剪影与真实建筑/器物层次（重复件用 mirror/along/for，写完大轮廓与关键特征件即止，严禁堆叠 <0.05m 细碎装饰片或逐行递减重复块）：包含踢脚/底座、立面凹凸分格、台面出檐/倒角、把手/灯罩/窗槽/栏杆等特征细节，用 3 到 4 组明度对比清晰的 material(r,g,b)。多层柜台/展台等实心叠层结构直接用 stack(0.02) { ... } 或显式 translate(x, baseY+h/2, z) 分开各层高度，严禁把多个未平移的 box 全叠在 y=0 互相吞没；独立立柱底部贴地须 translate(x,h/2,z){cylinder(r,h)}。不要给道具额外加地面、人物或背景。
 结构与造型铁律（高辨识度、零悬空且更精炼）：
 - stack(0.02) { ... }：按书写顺序从下往上自动咬合 2cm 堆叠多层结构（底脚/底座写最前，顶面/座面写最后；四腿椅凳/桌架用 translate(x, baseY+h/2, z) 或 rod 建腿接座面，严禁倒置写进 stack），注意块内子件严禁写 Y 高度偏移 translate(x,y,z)；
 - mirror("x") { mirror("z") { ... } } 一次即可生成全部 4 个对称车轮，严禁对 +z 和 -z 重复写两遍产生 8 个重叠车轮；

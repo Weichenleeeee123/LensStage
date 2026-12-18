@@ -94,4 +94,116 @@ internal object SceneGeometryRecovery {
             appendLine("}")
         }
     }
+
+    /**
+     * Extracts complete top-level brace blocks from a truncated hero response before any
+     * runaway repetition loop, returning candidate scripts in descending prefix length so
+     * the caller can keep the richest prefix that passes full strict compilation.
+     */
+    fun salvageTruncatedHero(code: String, size: V3): List<String> {
+        if (code.length > 64000 || Regex("""\b(join|part|floating)\b""").containsMatchIn(code)) {
+            return emptyList()
+        }
+        val blocks = splitTopLevelBlocks(code)
+        if (blocks.size < 6) return emptyList()
+        val numPattern = Regex("""(?<![a-zA-Z_])-?(?:\d+(?:\.\d*)?|\.\d+)""")
+        val wsPattern = Regex("""\s+""")
+        val signatures = blocks.map { block ->
+            numPattern.replace(wsPattern.replace(block, ""), "#")
+        }
+        val limit = minOf(blocks.size, 48)
+        var cut = minOf(blocks.size, 28)
+        for (i in 5 until limit) {
+            val window = signatures.subList(i - 5, i + 1)
+            val hasDenseRepeat = window.groupingBy { it }.eachCount().values.any { it >= 4 }
+            val hasAlternatingLoop = signatures[i] == signatures[i - 2] &&
+                signatures[i - 1] == signatures[i - 3] &&
+                signatures[i] != signatures[i - 1]
+            if (hasDenseRepeat || hasAlternatingLoop) {
+                cut = maxOf(4, i - 3)
+                break
+            }
+        }
+        val minKeep = maxOf(4, cut - 4)
+        return (cut downTo minKeep).map { end ->
+            blocks.subList(0, end).joinToString("\n")
+        }
+    }
+
+    private fun splitTopLevelBlocks(code: String): List<String> {
+        val raw = mutableListOf<String>()
+        var depth = 0
+        var inString = false
+        var escape = false
+        var inComment = false
+        var start = 0
+        var i = 0
+        while (i < code.length) {
+            val ch = code[i]
+            if (inComment) {
+                if (ch == '\n') {
+                    inComment = false
+                    if (depth == 0) start = i + 1
+                }
+                i++
+                continue
+            }
+            if (inString) {
+                if (escape) {
+                    escape = false
+                } else if (ch == '\\') {
+                    escape = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+                i++
+                continue
+            }
+            if (ch == '/' && i + 1 < code.length && code[i + 1] == '/') {
+                inComment = true
+                i += 2
+                continue
+            }
+            when (ch) {
+                '"' -> inString = true
+                '{' -> depth++
+                '}' -> if (depth > 0) {
+                    depth--
+                    if (depth == 0) {
+                        val block = code.substring(start, i + 1).trim()
+                        if (block.isNotEmpty()) raw += block
+                        start = i + 1
+                    }
+                }
+                '\n', ';' -> if (depth == 0) {
+                    val stmt = code.substring(start, i).trim()
+                    if (stmt.isNotEmpty() && !startsBlockNext(code, i + 1)) {
+                        raw += stmt
+                        start = i + 1
+                    }
+                }
+            }
+            i++
+        }
+        val merged = mutableListOf<String>()
+        var pendingMaterial: String? = null
+        val standaloneMat = Regex("""^material\([^)]*\)$""")
+        for (item in raw) {
+            if (standaloneMat.matches(item)) {
+                pendingMaterial = if (pendingMaterial == null) item else "$pendingMaterial\n$item"
+            } else if (pendingMaterial != null) {
+                merged += "$pendingMaterial\n$item"
+                pendingMaterial = null
+            } else {
+                merged += item
+            }
+        }
+        return merged
+    }
+
+    private fun startsBlockNext(code: String, fromIndex: Int): Boolean {
+        var j = fromIndex
+        while (j < code.length && code[j].isWhitespace()) j++
+        return j < code.length && code[j] == '{'
+    }
 }

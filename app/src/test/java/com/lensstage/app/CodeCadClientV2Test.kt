@@ -461,4 +461,45 @@ class CodeCadClientV2Test {
         """.trimIndent()
         assertTrue(CodeCadEngine.compileGeneratedToModel("小木船", boatHullAndThwarts).first.parts.isNotEmpty())
     }
+
+    @Test
+    fun truncatedHeroRecoversFromValidPrefixAfterRetryStopsInLoop() = runBlocking {
+        val carBody = """
+            material(0.16,0.17,0.19){ translate(0,0.34,0){ box(3.9,0.16,1.62) } }
+            material(0.62,0.64,0.66){ extrude([[-2.2,0.42],[-1.55,0.86],[-0.55,1.34],[0.55,1.42],[1.62,0.92],[2.2,0.42]],1.72) }
+            material(0.10,0.11,0.13){ translate(-0.20,1.38,0){ box(1.50,0.05,1.42) } }
+            material(0.16,0.17,0.19){ mirror("x"){ mirror("z"){ translate(1.42,0.34,0.86){ wheel(0.34,0.22,rim=0.24,spokes=8,axis="z",segs=20) } } } }
+            material(0.72,0.74,0.76){ translate(2.20,0.62,0.55){ box(0.06,0.14,0.30) } }
+        """.trimIndent()
+        val loopingCar = carBody + "\n" +
+            (0 until 10).joinToString("\n") { k ->
+                "material(0.30,0.32,0.35){\n  translate(-1.62,${0.98 - k * 0.04},0.78){ box(0.04,0.04,0.04) }\n}"
+            } + "\nmaterial(0.1"
+        var calls = 0
+        var retrySnippet = ""
+        val salvageClient = CodeCadClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                calls++
+                if (calls == 2) {
+                    retrySnippet = body.getJSONArray("messages").getJSONObject(2).getString("content")
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "length")
+                        .put("message", JSONObject().put("content", loopingCar))
+                ))
+            }
+        })
+        val res = salvageClient.generate(
+            AiSettings(llmKey = "sk-test", vision = "deepseek-flash"),
+            "轿车",
+            title = "待修轿车",
+            requireGenerated = true,
+            sceneProp = true,
+            sceneSize = V3(4.4f, 1.5f, 1.9f),
+        )
+        assertEquals(2, calls)
+        assertEquals("截断主干恢复", res.source)
+        assertTrue(retrySnippet, "已整篇丢弃" in retrySnippet)
+        assertTrue(res.model.parts.size >= 4)
+    }
 }
