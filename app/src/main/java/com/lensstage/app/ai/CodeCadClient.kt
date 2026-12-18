@@ -6,6 +6,7 @@ import com.lensstage.app.domain.CodeCadException
 import com.lensstage.app.domain.CompileReport
 import com.lensstage.app.domain.Model
 import com.lensstage.app.domain.MeshBudget
+import com.lensstage.app.domain.V3
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -43,6 +44,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
         requireGenerated: Boolean = false,
         sceneProp: Boolean = false,
         dressing: Boolean = false,
+        sceneSize: V3? = null,
         validate: (Model.CodeMesh, CompileReport) -> Unit = { _, _ -> }
     ): CodeCadResult = withContext(Dispatchers.Default) {
         val llm = config.forLlm()
@@ -66,6 +68,7 @@ internal class CodeCadClient(private val transport: AiTransport = ArkTransport) 
                     budget = budget,
                     maxTokensOverride = if (dressing) 2560 else if (sceneProp) 3600 else null,
                     timeoutMs = if (dressing) 25_000L else 40_000L,
+                    sceneSize = if (sceneProp) sceneSize else null,
                     validate = validate
                 )
             } catch (e: TimeoutCancellationException) {
@@ -224,6 +227,7 @@ $code
         budget: MeshBudget = MeshBudget(),
         maxTokensOverride: Int? = null,
         timeoutMs: Long = 40_000L,
+        sceneSize: V3? = null,
         validate: (Model.CodeMesh, CompileReport) -> Unit = { _, _ -> }
     ): CodeCadResult {
         val isDeepSeek = config.base.contains("deepseek.com", ignoreCase = true)
@@ -236,6 +240,7 @@ $code
                     .put("max_tokens", maxTokensOverride ?: if (isDeepSeek) 6144 else 4096)
                 if (isDeepSeek) {
                     body.put("temperature", .25)
+                    if (sceneSize != null) body.put("frequency_penalty", .18)
                     body.put("thinking", JSONObject().put("type", "disabled"))
                 }
                 val reply = transport.post(config, "chat/completions", body)
@@ -254,6 +259,18 @@ $code
                 return CodeCadResult(model, report, if (attempt == 0) source else repairedSource)
             } catch (error: CodeCadException) {
                 requiredJoints.addAll(error.requiredJoints)
+                val truncated = choice.optString("finish_reason") == "length"
+                if (sceneSize != null && requiredJoints.isEmpty() &&
+                    (truncated || "悬空" in error.message.orEmpty())) {
+                    val candidate = SceneGeometryRecovery.candidate(if (truncated) response else code,sceneSize,truncated)
+                    if (candidate != null) try {
+                        val (model,report) = CodeCadEngine.compileGeneratedToModel(title,candidate,budget)
+                        validate(model,report)
+                        return CodeCadResult(model,report,"本地装配修复")
+                    } catch (_: CodeCadException) {
+                        // Keep the original diagnostic for the regular repair pass.
+                    }
+                }
                 if (attempt == repairs || !failed.add(response)) throw error
                 previous = code
                 appendRepair(messages, code, error)
@@ -277,7 +294,7 @@ $code
     }
 
     companion object {
-        internal const val SCENE_PROP_PROMPT = """为片场搭建高辨识度白模道具。只输出可执行 DSL，无 Markdown。尺寸、支撑面、开口与可站立净空优先。用清晰体块组合与 2 到 4 组特征结构表达一眼可辨识的白模造型（约 35 到 85 行，用 2 到 4 组明度差异清晰的 material(r,g,b) 区分主次材质），保留支撑面、开口与净空，禁止悬空。不要给道具额外加地面、人物或背景。
+        internal const val SCENE_PROP_PROMPT = """为片场搭建高辨识度白模道具。只输出可执行 DSL，无 Markdown。尺寸、支撑面、开口与可站立净空优先。用 2 到 4 组明度不同的材质区分结构。轮廓成立立即结束，简单道具只需 3 到 8 个构件。重复件用循环，禁止逐行复制同类结构。多层实心结构直接用 stack(0) { material(.3,.2,.1){box(1,.1,.6)} material(.5,.4,.3){box(.9,.7,.5)} }，内部不要再指定高度偏移。独立立柱底部贴地须 translate(x,h/2,z){cylinder(r,h)}。不要给道具额外加地面、人物或背景。
 结构优先用内置装配原语，零悬空且更精炼：
 - stack(0.02) { ... }：按书写顺序从底向上自动咬合 2cm 堆叠多层结构，零高度心算误差；
 - grounded { ... }：整组子件自动底面贴地 y=0；

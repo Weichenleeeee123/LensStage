@@ -344,6 +344,7 @@ ${requirements.prompt()}"""
                 "$brief\n上次校验未通过：$diagnostic\n请重新计算相关尺寸和挂点，改用更简单可靠的结构。"
             return models.generate(config, request, title = n.name, budget = budget, stageContext = context,
                 requireGenerated = true, sceneProp = graph.nodes.size > 1 || graph.room != null,
+                sceneSize = n.size.takeIf { n.joints.isEmpty() && graph.nodes.none { it.under == n.key } },
                 validate = requirements::validate)
         }
         val completed = cached.toMutableMap()
