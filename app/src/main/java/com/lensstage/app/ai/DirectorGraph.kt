@@ -166,11 +166,12 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
     }
     if (plan.has("requirements")) checkCoverage(plan.getJSONArray("requirements"), keys.keys,
         nodes.filter { it.pose != null }.map { it.key }.toSet(), room != null)
+    val layoutIssues = mutableListOf<String>()
     for (node in nodes) {
         if (node.joints.isNotEmpty() && node.kind != "mesh") invalid("内部连接只适用于 mesh")
         if (room != null && node.pose == null && node.on == null && node.wall == null) {
             if (node.at.y in .25f..1.75f || listOf("挂墙", "工具墙", "壁灯", "挂画").any(node.name::contains)) {
-                invalid("${node.name} 必须贴靠实墙或落在地面/支撑物上：室内前侧(+Z)完全敞开无墙，挂墙物件须填 wall 为 \"left\"、\"right\" 或 \"back\"（落地物件请将 y 设为 0）")
+                layoutIssues += "${node.name} 必须贴靠实墙或落在地面/支撑物上：室内前侧(+Z)完全敞开无墙，挂墙物件须填 wall 为 \"left\"、\"right\" 或 \"back\"（落地物件请将 y 设为 0）"
             }
         }
         if (node.on != null && (node.on !in keys || node.on == node.key)) invalid("${node.name} 缺少承托物")
@@ -297,13 +298,12 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
                 }
                 val midX = "%.1f".format(Locale.ROOT, (targetPos.x + subjPos.x) * .5f)
                 val midZ = "%.1f".format(Locale.ROOT, (targetPos.z + subjPos.z) * .5f)
-                invalid(
+                layoutIssues +=
                     "${subjNode.name}(${"%.1f".format(Locale.ROOT, subjPos.x)},${"%.1f".format(Locale.ROOT, subjPos.z)})" +
                         "应位于${actorNode.name}(${"%.1f".format(Locale.ROOT, actorPos.x)},${"%.1f".format(Locale.ROOT, actorPos.z)})背后，" +
                         "但面向${targetNode.name}(${"%.1f".format(Locale.ROOT, targetPos.x)},${"%.1f".format(Locale.ROOT, targetPos.z)})时两者在同侧；" +
                         "必须实质修改坐标（切勿原样返回）：方案一，将${subjNode.name}改挂到${suggestedWall}；" +
                         "方案二，将${actorNode.name}移到${subjNode.name}与${targetNode.name}之间（如[${midX},0,${midZ}]）"
-                )
             }
         }
     }
@@ -372,13 +372,14 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
                     .any(nameBrief::contains)
             ) maxOf(rawTopY, c.at.y + 1.05f) else rawTopY
             if (c.at.y < rayY + .15f && effectiveTopY >= rayY - .15f) {
-                invalid(
+                layoutIssues +=
                     "${c.name}(${c.key}) 横亘在 ${a.name}(${a.key}) 与 ${b.name}(${b.key}) 的视线之间，会遮挡 visible 视线；" +
                         "请优先将 ${b.name} 移至 ${a.name} 所在一侧（保持 ${a.name} 原有站位），或将 ${c.name} 移离两者连线"
-                )
+                break
             }
         }
     }
+    if (layoutIssues.isNotEmpty()) invalid(layoutIssues.distinct().joinToString("；\n"))
     val camera = plan.optJSONObject("camera_preset") ?: JSONObject()
     val eye = camera.vec("position",V3(0f,1.8f,7.5f))
     val target = camera.vec("target",nodes[focus].at + V3(y=nodes[focus].size.y*.5f))

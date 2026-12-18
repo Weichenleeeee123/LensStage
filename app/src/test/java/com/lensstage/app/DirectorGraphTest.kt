@@ -311,5 +311,24 @@ class DirectorGraphTest {
         val dockBounds = propBounds(overhangProps[1])
         val boatBounds = propBounds(overhangProps[2])
         assertFalse(dockBounds.overlaps(boatBounds, -.005f))
+
+        // Mid-air missing wall AND same-side behind violation must both surface together in Pass 1.
+        val multiIssuePlan = JSONObject("""
+            {
+              "room": [9, 4, 8],
+              "nodes": [
+                {"id": "car", "name": "待修汽车", "kind": "mesh", "at": [0, 0, -0.5], "size": [4.2, 1.5, 1.9]},
+                {"id": "master", "name": "师傅", "kind": "actor", "pose": "STOOP", "at": [-1.1, 0, 1.1]},
+                {"id": "toolwall", "name": "工具墙", "kind": "mesh", "at": [0, 1.2, -4.55], "size": [3.6, 1.8, 0.12]}
+              ],
+              "relations": [
+                {"kind": "facing", "subject": "master", "target": "car"},
+                {"kind": "behind", "subject": "toolwall", "target": "master"}
+              ]
+            }
+        """.trimIndent())
+        val multiErr = assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(multiIssuePlan, Style.SUN) }
+        assertTrue(multiErr.reason, "wall" in multiErr.reason)
+        assertTrue(multiErr.reason, "必须实质修改坐标" in multiErr.reason)
     }
 }

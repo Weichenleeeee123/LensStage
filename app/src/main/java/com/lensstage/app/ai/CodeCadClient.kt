@@ -178,11 +178,15 @@ $currentCode
         }
         // Retain the original brief and only the latest failed source, never a chain of stale versions.
         while (messages.length() > 2) messages.remove(messages.length() - 1)
+        val truncatedLoop = "截断" in detail || "EOF" in detail
         val multiLineIssue = "代码块" in detail || "检测到 " in detail
-        val format = if (error.line > 0 && "截断" !in detail && !multiLineIssue) {
+        val format = if (error.line > 0 && !truncatedLoop && !multiLineIssue) {
             """优先返回 JSON {"find":"唯一匹配的原文片段","replace":"替换后的完整片段"}，不含行号。多处独立错误可返回完整 DSL。"""
         } else "仅输出完整可执行建模代码。"
-        messages.put(JSONObject().put("role", "assistant").put("content", code.take(64000)))
+        val assistantSnippet = if (truncatedLoop) {
+            code.take(360) + "\n// ...（已截断，禁止重复同一行或同一块）"
+        } else code.take(64000)
+        messages.put(JSONObject().put("role", "assistant").put("content", assistantSnippet))
         messages.put(JSONObject().put("role", "user").put(
             "content", "建模检查未通过：${detail.take(600)}\n${MeshRepair.location(code,error.line)}\n$guidance 保留主体特征与比例，勿用 floating 逃避检查。$format"
         ))
@@ -246,13 +250,15 @@ $code
         val requiredJoints = mutableSetOf<Set<String>>()
         var previous = messages.optJSONObject(2)?.optString("content")
         val failed = mutableSetOf<String>()
+        var lastTruncated = false
         for (attempt in 0..repairs) {
             val choice = withTimeout(timeoutMs) {
                 val body = JSONObject().put("model", config.vision).put("messages", messages)
                     .put("max_tokens", maxTokensOverride ?: if (isDeepSeek) 6144 else 4096)
                 if (isDeepSeek) {
-                    body.put("temperature", .25)
-                    if (sceneSize != null) body.put("frequency_penalty", .18)
+                    body.put("temperature", if (lastTruncated) .4 else .25)
+                    if (lastTruncated) body.put("frequency_penalty", .55)
+                    else if (sceneSize != null) body.put("frequency_penalty", .18)
                     body.put("thinking", JSONObject().put("type", "disabled"))
                 }
                 val reply = transport.post(config, "chat/completions", body)
@@ -284,7 +290,8 @@ $code
                     }
                 }
                 if (attempt == repairs || !failed.add(response)) throw error
-                previous = code
+                lastTruncated = truncated
+                previous = if (truncated) null else code
                 appendRepair(messages, code, error)
             }
         }

@@ -367,5 +367,34 @@ class CodeCadClientV2Test {
         assertEquals(2, calls)
         assertTrue(repairPrompt, "along(" in repairPrompt && "通长纵梁" in repairPrompt)
         assertTrue(repairPrompt, "水平脱节" in repairPrompt)
+
+        var truncCalls = 0
+        var secondReq: JSONObject? = null
+        val repeatingLoop = "material(0.2,0.2,0.2){ translate(0,1,0){ box(0.1,0.1,0.1) } }\n".repeat(60)
+        val truncClient = CodeCadClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                truncCalls++
+                return if (truncCalls == 1) {
+                    JSONObject().put("choices", JSONArray().put(
+                        JSONObject().put("finish_reason", "length")
+                            .put("message", JSONObject().put("content", repeatingLoop))
+                    ))
+                } else {
+                    secondReq = body
+                    JSONObject().put("choices", JSONArray().put(
+                        JSONObject().put("finish_reason", "stop")
+                            .put("message", JSONObject().put("content", "material(0.5,0.5,0.5){ translate(0,0.5,0){ box(1,1,1) } }"))
+                    ))
+                }
+            }
+        })
+        val built = truncClient.generate(AiSettings(llmKey = "sk-test", vision = "deepseek-flash"), "小区门口", requireGenerated = true, sceneProp = true)
+        assertEquals(2, truncCalls)
+        assertTrue(built.model.parts.isNotEmpty())
+        val req2 = secondReq!!
+        assertEquals(0.55, req2.getDouble("frequency_penalty"), 1e-4)
+        assertEquals(0.4, req2.getDouble("temperature"), 1e-4)
+        val echoed = req2.getJSONArray("messages").getJSONObject(2).getString("content")
+        assertTrue("Echoed truncated assistant loop must stay short: ${echoed.length}", echoed.length < 600)
     }
 }
