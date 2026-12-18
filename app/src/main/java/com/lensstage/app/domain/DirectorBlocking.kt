@@ -700,13 +700,13 @@ private class Composition(private val scene: BlockingScene, private val target: 
                 abs(proj.first) <= 1.03f && abs(proj.second) <= 1.05f
             }
             val exposesCutaway = exposesSideEdge || exposesFrontFloor
-            if (exposesCutaway) total += 55f
-            if (eye.z > maxZ + .45f && (eye.x < minX + .25f || eye.x > maxX - .25f)) total += 30f
+            if (exposesCutaway) total += 65f
+            if (eye.z > maxZ) total += 40f
             if (eye.y > minOf(2.20f, room.y - .65f)) total += 25f
             if (camera.pitch < -15f) total += 25f
         }
         // Foreground clutter is a soft cost. It must not outweigh a blocked subject.
-        return total.coerceAtMost(110f)
+        return total.coerceAtMost(115f)
     }
 
     fun choose(initial: CameraSetup): CameraSetup {
@@ -728,8 +728,17 @@ private class Composition(private val scene: BlockingScene, private val target: 
             else framed.fold(target) { p, id -> p + scene[id].focus } * (1f / (framed.size + 1))
         val behindAvg = if (behindSubjects.isEmpty()) baseCenter
             else behindSubjects.fold(V3()) { p, id -> p + scene[id].focus } * (1f / behindSubjects.size)
-        val centers = if (behindSubjects.isEmpty()) listOf(baseCenter)
-            else listOf(baseCenter, (baseCenter * 2f + behindAvg) * (1f / 3f))
+        val roomCenter = room?.let {
+            V3(0f, baseCenter.y.coerceIn(1.05f, minOf(1.65f, it.y * .45f)), studioDeck.center.z)
+        }
+        val centers = buildList {
+            add(baseCenter)
+            if (behindSubjects.isNotEmpty()) add((baseCenter * 2f + behindAvg) * (1f / 3f))
+            if (roomCenter != null) {
+                add(roomCenter)
+                add((baseCenter + roomCenter) * .5f)
+            }
+        }.distinct()
         val offset = (start + baseCenter * -1f).let { if (hypot(it.x, it.z) < .3f) V3(0f, .3f, 4f) else it }
         var best = first
         var bestCost = firstPenalty
@@ -766,10 +775,11 @@ private class Composition(private val scene: BlockingScene, private val target: 
             }
             if (room != null) {
                 val maxZ = studioDeck.center.z + room.z * .5f
-                val xSpan = (room.x * .38f).coerceAtLeast(.5f)
+                val xSpan = (room.x * .40f).coerceAtLeast(.5f)
                 val inRoomYs = listOf(1.45f, 1.75f).map { it.coerceAtMost(room.y - .75f) }.distinct()
-                val inRoomZs = listOf(maxZ - .25f, maxZ - .85f).filter { it > studioDeck.center.z - room.z * .35f }
-                val inRoomXs = listOf(-xSpan, 0f, xSpan)
+                val inRoomZs = listOf(maxZ - .18f, maxZ - .65f, maxZ - 1.25f)
+                    .filter { it > studioDeck.center.z - room.z * .35f }
+                val inRoomXs = listOf(-xSpan, -xSpan * .5f, 0f, xSpan * .5f, xSpan).distinct()
                 for (px in inRoomXs) {
                     for (py in inRoomYs) {
                         for (pz in inRoomZs) {

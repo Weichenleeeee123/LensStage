@@ -429,4 +429,36 @@ class DirectorBlockingTest {
         }
         assertFalse("Solved indoor camera must not expose cutaway front wall edge: ${solved.camera}", exposesEdge)
     }
+
+    @Test fun asymmetricIndoorFramingStaysInsideRoomWithoutCutaway() {
+        val room = V3(10f, 4.2f, 8f)
+        val mechanic = stock(0, Asset.STOOP, V3(-1.49f, 0.12f, 1.36f), yaw = 130f)
+        val car = mesh(1, "translate(0, 0.65, 0) { box(4.45, 1.30, 2.00) }", V3(0.6f, 0.12f, -0.4f))
+        val toolwall = mesh(2, "translate(0, 1.80, 0) { box(0.24, 3.60, 3.07) }", V3(-4.75f, 0.20f, -0.75f))
+        val shell = listOf(
+            mesh(3, "translate(0, 2.10, 0) { box(10, 4.2, 0.16) }", V3(0f, 0f, -4.75f)).copy(buildRole = BuildRole.SHELL),
+            mesh(4, "translate(0, 2.10, 0) { box(8, 4.2, 0.16) }", V3(-5f, 0f, -0.75f), yaw = 90f).copy(buildRole = BuildRole.SHELL),
+            mesh(5, "translate(0, 2.10, 0) { box(8, 4.2, 0.16) }", V3(5f, 0f, -0.75f), yaw = -90f).copy(buildRole = BuildRole.SHELL),
+        )
+        val intents = listOf(
+            BlockingIntent("facing", 0, 1),
+            BlockingIntent("visible", -1, 0),
+            BlockingIntent("visible", -1, 1),
+            BlockingIntent("visible", -1, 2),
+            BlockingIntent("frame", 0, 1),
+            BlockingIntent("frame", 0, 2),
+            BlockingIntent("behind", 2, 0),
+        )
+        val initial = CameraSetup(Camera.aimed(V3(2.2f, 1.7f, 5.6f), V3(-0.6f, 1.0f, -0.4f)), 35)
+        val solved = solveBlocking(
+            listOf(mechanic, car, toolwall) + shell, intents, initial,
+            propBounds(mechanic).center, room = room,
+        )
+        assertTrue(solved.warnings.toString(), solved.warnings.isEmpty())
+        val cam = solved.camera.camera
+        val maxZ = studioDeck.center.z + room.z * 0.5f
+        assertTrue("Expected indoor camera inside room z <= $maxZ, got ${solved.camera}", cam.position.z <= maxZ)
+        assertTrue("Expected eye-level height y <= 2.20, got ${cam.position.y}", cam.position.y <= 2.20f)
+        assertTrue("Expected non-steep pitch >= -15, got ${cam.pitch}", cam.pitch >= -15f)
+    }
 }
