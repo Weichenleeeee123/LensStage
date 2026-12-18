@@ -308,4 +308,31 @@ class DirectorBlockingTest {
         val solvedHighActor = highSolved.props.first { it.id == 9 }
         assertTrue(solvedHighActor.position.y >= 1.15f)
     }
+
+    @Test fun stoopActorBesideLargeCarSatisfiesFacingAndBehind() {
+        val car = mesh(1, "translate(0, 0.70, 0) { box(4.2, 1.4, 1.8) }", V3(0.4f, 0f, -0.4f))
+        val master = stock(0, Asset.STOOP, V3(-1.81f, 0f, 0.81f), yaw = 90f)
+        val toolwall = mesh(2, "translate(0, 0.9, 0) { box(3.2, 1.8, 0.12) }", V3(-4.29f, 0.9f, 0.6f), yaw = 90f)
+        val intents = listOf(
+            BlockingIntent("facing", 0, 1),
+            BlockingIntent("visible", 0, 1),
+            BlockingIntent("behind", 2, 0),
+        )
+        val solved = solveBlocking(
+            listOf(master, car, toolwall), intents,
+            CameraSetup(Camera.aimed(V3(3.2f, 1.8f, 5.6f), V3(-0.6f, 0.9f, 0.2f)), 35),
+            V3(0.4f, 0.7f, -0.4f), room = V3(9f, 3.6f, 8f),
+        )
+        assertTrue(solved.warnings.toString(), solved.warnings.none { "朝向" in it || "背后" in it })
+
+        // Even when an actor is constrained or angled <= 45deg directly at a wheel well of a 4.2m car,
+        // horizontal gaze-ray hitting the car bounds satisfies facing.
+        val wheelViewer = stock(0, Asset.STOOP, V3(-2.45f, 0f, 0.15f), yaw = 90f)
+        val wheelWarns = inspectBlocking(
+            listOf(wheelViewer, car), listOf(BlockingIntent("facing", 0, 1)),
+            CameraSetup(Camera.aimed(V3(3.2f, 1.8f, 5.6f), V3(-0.6f, 0.9f, 0.2f)), 35),
+            V3(0.4f, 0.7f, -0.4f),
+        )
+        assertTrue(wheelWarns.toString(), wheelWarns.none { "朝向" in it })
+    }
 }

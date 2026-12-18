@@ -598,11 +598,13 @@ internal fun placeDressingSafely(
             else -> floorYAt(n.at.x, n.at.z)
         }
         val maxH = ((room?.y ?: 7.5f) - baseY - .05f).coerceAtLeast(.12f)
+        val planH = if (n.kind == "mesh") minOf(maxH, n.size.y * 1.45f) else maxH
+        val planXZ = if (n.kind == "mesh") maxOf(n.size.x, n.size.z) * 1.45f else maxOf(maxW, maxD)
         val scale = minOf(
             1f,
-            maxW / span.x.coerceAtLeast(.001f),
-            maxD / span.z.coerceAtLeast(.001f),
-            maxH / span.y.coerceAtLeast(.001f),
+            minOf(maxW, planXZ) / span.x.coerceAtLeast(.001f),
+            minOf(maxD, planXZ) / span.z.coerceAtLeast(.001f),
+            planH / span.y.coerceAtLeast(.001f),
         )
         val scaledSpan = span * scale
 

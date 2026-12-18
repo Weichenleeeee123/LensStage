@@ -215,9 +215,15 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
             peeking(observer, reader, this[checkNotNull(peek.via)])
     }
 
-    fun arrange() {
+    fun arrange(room: V3? = null) {
         fun covered(item: SightProp) = intents.all { link ->
             link.kind != "under" || link.subject != item.prop.id || this[link.target].covers(item.bounds)
+        }
+        fun keepBehind(cand: Prop, candFocus: V3, actorId: Int) = intents.all { link ->
+            if (link.kind != "behind" || link.target != actorId) return@all true
+            val gaze = V3(z = 1f).turn(cand.rotation.y + (heads[cand.actorAsset]?.second ?: 0f))
+            val d = this[link.subject].bounds.center + candFocus * -1f
+            d.x * gaze.x + d.z * gaze.z < -.05f
         }
         for ((kind, a, b) in intents) if (kind == "facing" || kind == "peek") {
             val prev = this[a]
@@ -246,14 +252,27 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
                         val fl = hypot(fb.x, fb.z).coerceAtLeast(.02f)
                         (fb.x / fl) to (fb.z / fl)
                     }
-                    for (step in 1..12) {
-                        val cand = prev.prop.copy(position = prev.prop.position + V3(ux * .05f * step, 0f, uz * .05f * step))
-                            .face(targetFocus)
-                        if (!insideStageDeck(cand)) continue
-                        val candSight = SightProp(cand)
-                        if (covered(candSight) && solids.none { it.bounds.overlaps(candSight.bounds, -.01f) }) {
-                            resolved = candSight
-                            break
+                    val dirs = listOf(ux to uz, 0f to 1f, 0f to -1f, 1f to 0f, -1f to 0f)
+                    var found = false
+                    for (step in 1..20) {
+                        if (found) break
+                        val dist = .05f * step
+                        for ((dxDir, dzDir) in dirs) {
+                            val cand = prev.prop.copy(position = prev.prop.position + V3(dxDir * dist, 0f, dzDir * dist))
+                                .face(targetFocus)
+                            if (!insideStageDeck(cand)) continue
+                            val candSight = SightProp(cand)
+                            val cb = candSight.bounds
+                            if (room != null && (cb.min.x < -room.x * .5f + .07f || cb.max.x > room.x * .5f - .07f ||
+                                    cb.min.z < studioDeck.center.z - room.z * .5f + .07f || cb.max.z > studioDeck.center.z + room.z * .5f - .07f)
+                            ) continue
+                            if (covered(candSight) && keepBehind(cand, candSight.focus, a) &&
+                                solids.none { it.bounds.overlaps(cb, -.01f) }
+                            ) {
+                                resolved = candSight
+                                found = true
+                                break
+                            }
                         }
                     }
                 }
@@ -439,7 +458,25 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
             if (kind == "facing" || kind == "peek") {
                 val turned = from.prop.face(to.focus)
                 val diff = SliderMath.normalizeYaw(turned.rotation.y - from.prop.rotation.y)
-                if (from.prop.actorAsset !in heads || abs(diff) > 6f) warnings += "${pair}未满足指定朝向"
+                fun facingLargeProp(): Boolean {
+                    if (kind != "facing" || to.prop.actorAsset != null || abs(diff) > 45f) return false
+                    val gaze = V3(z = 1f).turn(from.prop.rotation.y + (heads[from.prop.actorAsset]?.second ?: 0f))
+                    var tMin = 0f
+                    var tMax = 20f
+                    fun clipRay(o: Float, d: Float, lo: Float, hi: Float): Boolean {
+                        if (abs(d) < 1e-5f) return o in lo..hi
+                        val t0 = (lo - o) / d
+                        val t1 = (hi - o) / d
+                        tMin = maxOf(tMin, minOf(t0, t1))
+                        tMax = minOf(tMax, maxOf(t0, t1))
+                        return tMin <= tMax
+                    }
+                    return clipRay(from.focus.x, gaze.x, to.bounds.min.x, to.bounds.max.x) &&
+                        clipRay(from.focus.z, gaze.z, to.bounds.min.z, to.bounds.max.z) && tMax > 0f
+                }
+                if (from.prop.actorAsset !in heads || (abs(diff) > 6f && !facingLargeProp())) {
+                    warnings += "${pair}未满足指定朝向"
+                }
             }
             when (kind) {
                 "behind" -> {
@@ -700,7 +737,7 @@ internal fun solveBlocking(
     movable: Set<Int> = emptySet(), room: V3? = null, wallTargets: Map<Int,V3> = emptyMap()
 ): BlockingResult {
     val scene = BlockingScene(props, intents)
-    scene.arrange()
+    scene.arrange(room)
     scene.clearRoutes(movable,room)
     scene.adjustWallTargets(wallTargets,room)
     scene.unblockActors(room)

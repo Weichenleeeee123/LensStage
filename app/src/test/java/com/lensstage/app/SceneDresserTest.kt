@@ -326,5 +326,15 @@ class SceneDresserTest {
         )
         assertEquals(2, repairCalls)
         assertEquals(setOf("a", "b", "c"), threeRepaired.keys)
+
+        // Pass-2 oversized generated mesh (2.3m tire stack planned as 0.7m) must be scaled within 1.45x planned size.
+        val tallTireStack = CodeCadEngine.compileToModel("旧轮胎堆", "translate(0, 1.15, 0) { cylinder(0.35, 2.30, 14) }").first
+        val scaledDressing = placeDressingSafely(
+            indoorBase, indoorWallPlan, indoorWallPlan.camera, V3(0f, 1f, 0f),
+            listOf(DressingNode("tires", "旧轮胎堆", "mesh", V3(2.4f, 0f, 1.2f), V3(.7f, .7f, .7f), 0f, "叠放轮胎")),
+            mapOf("tires" to tallTireStack), remainingVertices = 8000, remainingTriangles = 12000, maxTotalProps = 30,
+        )
+        val placedTires = scaledDressing.first { it.direction?.key == "tires" }
+        assertTrue(propBounds(placedTires).max.y <= .7f * 1.45f + .02f)
     }
 }

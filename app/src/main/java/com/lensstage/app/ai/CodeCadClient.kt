@@ -161,6 +161,12 @@ $currentCode
                 if ("rotate(0,90,0)" in code && "extrude(" in code) {
                     append(" 特别检查：代码中同时存在 rotate(0,90,0) 与 extrude(...)，请核对挤出主体与车轮/附件的长轴是否一致（若长轴沿 X 请去掉 rotate(0,90,0) 并改 wheel axis=\"z\"），勿让主体旋转 90° 导致附件全线脱离！")
                 }
+                if ("along(" in code) {
+                    append(" 注意：along(n,p1,p2) 已按插值点放置子件，块内严禁再叠加 translate 高度；若沿长度布列间隔木板，须在下方用居中于中点的通长纵梁 box(w,h,全长) 承托全部板材（切勿把端点坐标当 box 中心）。")
+                }
+                if ("水平脱节" in detail) {
+                    append(" 若悬空件是侧挂招牌/小饰件且不在立柱或主梁的 XZ 位置，直接移贴至立柱坐标或用横向 beam/rod 连回两侧立柱；无法连接时可直接删去多余小饰件。")
+                }
                 append(" 挂墙板/洞洞板上的挂钩与工具须从背板内部 z=0 伸出或在 Z/X 方向与背板重叠 >= 0.02m，避免紧贴板前仍差几毫米悬空。")
             }
             "连接" in detail || "净空" in detail -> "按指出的装配约束修正真实几何，保留所有 part 和 join，不得删掉约束。"
@@ -305,7 +311,7 @@ $code
 - stack(0.02) { ... }：按书写顺序从底向上自动咬合 2cm 堆叠多层结构，零高度心算误差；注意块内子件严禁写 Y 高度偏移 translate(x,y,z)（直接写 box/cylinder/lathe/frustum，否则会重复抬高悬空）；
 - grounded { ... }：将整组一起平移使最低点落到 y=0，不改变块内相对高度；块内 box/cylinder 仍须按中心 y=baseY+h/2 放置（如高 0.86 的柱放 y=0.43，勿放 y=0），否则整组上抬导致上方横梁悬空；
 - extrude([[x,y],...], 深度)：二维轮廓沿 Z 挤出整块剪影（轿车侧影配 wheel、尖头船身、拱门、扶手沙发），**严禁逐行叠 30 个薄方片**；
-- along(count, [x1,y1,z1], [x2,y2,z2]) { ... } 与 beam(p1, p2, w, d)：3 行批量布列栈道木板、栏杆立柱、棚架梁柱；
+- along(count, [x1,y1,z1], [x2,y2,z2]) { ... } 与 beam(p1, p2, w, d)：3 行批量布列栈道木板、栏杆立柱、棚架梁柱；注意 along 已将子件移到路径点，块内严禁再叠加 Y 高度偏移 translate(0,y,0)；沿长度布列间隔木板时须在下方加居中于中点 z=0 的通长纵梁 box(w,h,全长) 承托全部板材（切勿把端点当 box 中心）或让板深 >= 步距；
 - 植物枝叶、灯头、车镜、扶手等附属件须用 rod(主体内部点, 末端点, r) 或与主体坐标重叠 >= 0.02m 咬合；挂墙板/洞洞板上的挂钩与工具须从背板内部 z=0 伸出或在 Z 轴与背板重叠 >= 0.02m；严禁用球体或圆片模拟烟雾、蒸汽、水花、光晕或飘浮微粒（如“冒热气/蒸汽”只建模蒸笼、锅盖与器物实体）。
 语法铁律（错一条即失败）：所有 translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁写成 box(...) translate(...)；box(w,h,d)、rounded_box(w,h,d,r=0.02)、cylinder(r,h,24)、frustum(rb,rt,h,segs=20)、sphere(r,12)、disc(r,厚度,axis="x"|"y"|"z")、ring(R,r,axis="x"|"y"|"z") 均以中心为原点，底面位于 baseY 须外包 translate(x, baseY + h/2, z) { ... }；相邻件间距 <= 0.04m（建议重叠 >= 0.02m）。
 完整原语：wedge(w,h,d)、dome(r,h,segs=16,thickness=0.015) 与 gable_roof(w,h,d,overhang) 底缘在局部 y=0；wheel(r,width,rim=0.22,spokes=8,axis="x"|"z") 落地中心放 y=r；lathe([[r,y],...],segs=16,open=true,thickness=0.008) 做杯瓶伞盆；arc_tube([x,y,z],r,startDeg,endDeg,tubeR,axis="z") 做弯管；rod(p1,p2,r) 与 taper_rod(p1,p2,rb,rt) 连接两点；arch(span,h,d,thick)、lantern(r,h)。可用 let h=1.0; for(i in 0..<4){...}; mirror("x",cx){...}; mirror("z",cz){...}。不要定义函数，仅明确需要连接时使用 part/join。

@@ -112,8 +112,13 @@ internal object MeshIntegrityValidator {
             "（" + detached.take(4).joinToString("; ") { part ->
                 val minGap = main.minOfOrNull { it.distance(part.bounds) } ?: part.bounds.min.y
                 val nearest = main.minByOrNull { it.distance(part.bounds) }
+                val dx = if (nearest != null) max(0f, max(nearest.min.x - part.bounds.max.x, part.bounds.min.x - nearest.max.x)) else 0f
+                val dy = if (nearest != null) max(0f, max(nearest.min.y - part.bounds.max.y, part.bounds.min.y - nearest.max.y)) else 0f
+                val dz = if (nearest != null) max(0f, max(nearest.min.z - part.bounds.max.z, part.bounds.min.z - nearest.max.z)) else 0f
                 val deltaHint = when {
                     nearest == null -> "→全体未接地，外包 grounded { ... } 或将底部 y 下移${fmt(part.bounds.min.y)}m 至 y=0"
+                    dx > .04f || dz > .04f ->
+                        "，与最近主体(${point(nearest.min)}…${point(nearest.max)})存在水平脱节(dx=${fmt(dx)}m,dy=${fmt(dy)}m,dz=${fmt(dz)}m)→移向${point(nearest.center)}或用 rod/beam 连回立柱/主梁，或删去多余悬空小件"
                     part.bounds.min.y > nearest.max.y + .001f ->
                         "，高出最近主体顶y=${fmt(nearest.max.y)}→y下移约${fmt(part.bounds.min.y - nearest.max.y + .02f)}m"
                     part.bounds.max.y < nearest.min.y - .001f ->

@@ -193,7 +193,7 @@ internal object MeshPrimitives {
     }
 
     fun cylinder(rBottom: Float, rTop: Float, h: Float, segs: Int = 24): RawGeometry {
-        val n = segs.coerceIn(6, 64)
+        val n = segs.coerceIn(3, 64)
         val hy = h * 0.5f
         val dr = rBottom - rTop
         val b = Builder()

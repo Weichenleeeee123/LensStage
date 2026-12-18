@@ -328,4 +328,44 @@ class CodeCadClientV2Test {
         assertTrue(repairPrompt, "rotate(0,90,0)" in repairPrompt && "extrude(" in repairPrompt)
         assertTrue(repairPrompt, "z=0 伸出" in repairPrompt)
     }
+
+    @Test
+    fun validatorReportsHorizontalSeparationOnSideSignAndFourSidedFrustumCompiles() = runBlocking {
+        val counter = MeshIntegrityValidator.Part(Bounds3(V3(-1.2f, 0f, 0.4f), V3(1.2f, 0.95f, 1.0f)), floating = false, line = 10)
+        val sideSign = MeshIntegrityValidator.Part(Bounds3(V3(1.56f, 1.24f, -0.26f), V3(1.60f, 1.86f, 0.26f)), floating = false, line = 36)
+        val err = assertThrows(CodeCadException::class.java) {
+            MeshIntegrityValidator.validate(listOf(counter, sideSign), strict = true)
+        }
+        val msg = err.message.orEmpty()
+        assertTrue(msg, "水平脱节" in msg)
+        assertFalse(msg, "高出最近主体顶y" in msg)
+
+        val pillar = CodeCadEngine.compileGeneratedToModel("门柱", "material(0.5,0.5,0.5)\ntranslate(0,1.05,0){ frustum(0.30, 0.27, 2.10, 4) }")
+        assertTrue(pillar.first.parts.isNotEmpty() && pillar.second.triangleCount > 0)
+
+        var calls = 0
+        var repairPrompt = ""
+        val alongBroken = """
+            material(0.4, 0.3, 0.2) { along(5, [0, 0.2, -2], [0, 0.2, 2]) { box(1.8, 0.06, 0.4) } }
+            material(0.8, 0.7, 0.6) { translate(1.58, 1.55, 0.0) { box(0.04, 0.62, 0.52) } }
+        """.trimIndent()
+        val fixed = "material(0.4,0.3,0.2){ translate(0,0.2,0){ box(1.8,0.4,4.4) } }"
+        val repairClient = CodeCadClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                calls++
+                val content = if (calls == 1) alongBroken else {
+                    repairPrompt = body.getJSONArray("messages").getJSONObject(3).getString("content")
+                    fixed
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop")
+                        .put("message", JSONObject().put("content", content))
+                ))
+            }
+        })
+        repairClient.generate(AiSettings(llmKey = "sk-test", vision = "deepseek-flash"), "木栈道", requireGenerated = true, sceneProp = true)
+        assertEquals(2, calls)
+        assertTrue(repairPrompt, "along(" in repairPrompt && "通长纵梁" in repairPrompt)
+        assertTrue(repairPrompt, "水平脱节" in repairPrompt)
+    }
 }

@@ -972,7 +972,7 @@ object CodeCadEngine {
                     val rb = nonNegDim(param("rb"), line)
                     val rt = nonNegDim(param("rt"), line)
                     val h = dim("h")
-                    val segs = optAmount("segs", 24, 6..64)
+                    val segs = optAmount("segs", 24, 3..64)
                     if (rb < 1e-4f && rt < 1e-4f) throw CodeCadException("frustum 上下半径不能同时为 0", line)
                     emitShape(MeshPrimitives.cylinder(rb, rt, h, segs), line)
                 }
