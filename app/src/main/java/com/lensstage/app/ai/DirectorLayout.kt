@@ -3,7 +3,7 @@ package com.lensstage.app.ai
 import com.lensstage.app.domain.*
 
 /** Coordinates are in metres. The room is centred on the deck and has an open camera side. */
-internal class DirectorLayout(private val graph: DirectorGraph) {
+internal class DirectorLayout(private val graph: DirectorGraph, private val script: String = "") {
     private val byKey = graph.nodes.mapIndexed { id, node -> node.key to id }.toMap()
     private val centerZ = studioDeck.center.z
     private val room = graph.room
@@ -51,10 +51,22 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
     private fun makeWalls(): List<Prop> {
         val r = room ?: return emptyList()
         fun dec(v: Float) = v.toString().toBigDecimal().toPlainString()
-        val (plaster, trim) = when (graph.style) {
-            Style.SUN -> "0.78,0.72,0.62" to "0.34,0.23,0.15"
-            Style.RAIN -> "0.52,0.55,0.58" to "0.24,0.25,0.28"
-            Style.NEON -> "0.28,0.30,0.34" to "0.14,0.15,0.18"
+        val finish = resolveRoomFinish(graph, script)
+        val (plaster, trim) = when (finish) {
+            Finish.INDUSTRIAL -> when (graph.style) {
+                Style.SUN -> "0.58,0.60,0.62" to "0.22,0.25,0.28"
+                else -> "0.36,0.39,0.42" to "0.16,0.18,0.21"
+            }
+            Finish.STONE -> when (graph.style) {
+                Style.SUN -> "0.72,0.72,0.68" to "0.36,0.38,0.37"
+                Style.RAIN -> "0.52,0.55,0.58" to "0.24,0.25,0.28"
+                Style.NEON -> "0.28,0.30,0.34" to "0.14,0.15,0.18"
+            }
+            else -> when (graph.style) {
+                Style.SUN -> "0.78,0.72,0.62" to "0.34,0.23,0.15"
+                Style.RAIN -> "0.52,0.55,0.58" to "0.24,0.25,0.28"
+                Style.NEON -> "0.28,0.30,0.34" to "0.14,0.15,0.18"
+            }
         }
         return listOf("back", "left", "right").mapIndexed { i, side ->
             val span = if (i == 0) r.x else r.z

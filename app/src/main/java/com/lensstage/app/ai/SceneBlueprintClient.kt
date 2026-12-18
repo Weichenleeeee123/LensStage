@@ -318,7 +318,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         previous: SceneBuildDraft? = null
     ): BlueprintResult {
         val cached = previous?.completed.orEmpty()
-        val layout = DirectorLayout(graph)
+        val layout = DirectorLayout(graph, script)
         for (id in layout.custom) cached[layout.nodes[id].key]?.let { layout.install(id,it) }
         val models = CodeCadClient(transport)
         var items = layout.snapshots()
@@ -429,7 +429,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         val active = if (draft == null) graph else graph.availableSubset(failures.keys)
         if (draft != null && active.nodes.none { it.pose == null })
             throw CustomMeshUnavailable(failures.values.first())
-        val finalLayout = if (draft == null) layout else DirectorLayout(active).also { reduced ->
+        val finalLayout = if (draft == null) layout else DirectorLayout(active, script).also { reduced ->
             for (id in reduced.custom) reduced.install(id, completed.getValue(reduced.nodes[id].key))
             items = reduced.snapshots()
         }
@@ -482,7 +482,7 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
                 nextBase
             } else solved.props
         } else solved.props
-        val finished = if (minimalism) dressedBase else finalLayout.finishRoom(dressedBase,active,maxDressedTotal)
+        val finished = if (minimalism) dressedBase else finalLayout.finishRoom(dressedBase, active, maxDressedTotal, script = script)
         val props = finished + lights.mapIndexed { i, light -> light.copy(id = finished.size + i) }
         val status = if (draft != null) "部分完成 · ${graph.nodes.size-active.nodes.size} 件待补"
             else warnings.firstOrNull()?.let { "请检查 · $it" } ?: "布景完成 · ${dressedBase.size} 件"

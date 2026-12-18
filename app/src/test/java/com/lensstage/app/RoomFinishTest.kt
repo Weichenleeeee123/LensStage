@@ -45,4 +45,27 @@ class RoomFinishTest {
             assertSame(original,layout.finishRoom(original,graph,32))
         }
     }
+
+    @Test fun infersSemanticRoomFinishFromScriptWhenAutoInDaylight() {
+        fun autoGraph(beat: String, dressing: String = "层次陈设") = decodeDirectorGraph(JSONObject("""
+            {"room":[9,3.6,8],"style":"SUN","beat":"$beat","set_dressing":"$dressing","focus":"a",
+              "nodes":[{"id":"a","kind":"actor","at":[0,0,1]}]}
+        """), Style.SUN)
+
+        val garage = autoGraph("老修车铺里师傅俯身检查轿车")
+        val garageProps = DirectorLayout(garage, "光线温暖的老修车铺，老师傅蹲在一辆轿车旁修车").let {
+            it.finishRoom(it.arrangeActors(it.snapshots()), garage, 32, script = "光线温暖的老修车铺")
+        }
+        val garageFloor = garageProps.last().model as Model.CodeMesh
+        val garageFloorColors = garageFloor.parts.mapNotNull { it.color }
+        // Industrial floor uses cool concrete grays (blue >= red), NEVER warm brown wood planks!
+        assertTrue(garageFloorColors.any { it.z >= it.x })
+
+        val gallery = autoGraph("美术馆展厅里的雕塑与观众")
+        val galleryFinish = resolveRoomFinish(gallery, "现代美术馆展厅")
+        assertEquals(Finish.STONE, galleryFinish)
+
+        val inn = autoGraph("山城老旅店大堂", "前台摆件")
+        assertEquals(Finish.WOOD, resolveRoomFinish(inn, "老旅店大堂前台"))
+    }
 }

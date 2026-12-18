@@ -4,13 +4,29 @@ import com.lensstage.app.domain.*
 import kotlin.math.*
 
 /** Architectural relief stays within the existing trim depth. Everything remains editable DSL. */
-private enum class Finish(val band: String, val reveal: String, val trim: String, val floor: List<String>) {
+internal enum class Finish(val band: String, val reveal: String, val trim: String, val floor: List<String>) {
     WOOD(".26,.135,.08", ".38,.21,.12", ".56,.35,.17",
         listOf(".44,.275,.145",".51,.33,.21",".38,.235,.13",".47,.29,.185")),
     STONE(".31,.42,.41", ".4,.50,.48", ".66,.54,.32",
         listOf(".54,.54,.50",".61,.6,.54",".57,.56,.52")),
     INDUSTRIAL(".125,.21,.24", ".23,.31,.31", ".85,.46,.10",
         listOf(".30,.34,.36",".34,.37,.38",".29,.32,.33"))
+}
+
+internal fun resolveRoomFinish(graph: DirectorGraph, script: String = ""): Finish? {
+    if (graph.room == null || graph.finish.equals("none", true)) return null
+    Finish.entries.firstOrNull { it.name.equals(graph.finish, true) }?.let { return it }
+    val text = "$script ${graph.beat} ${graph.setDressing}".lowercase()
+    return when {
+        listOf("修车", "车库", "机修", "维修", "汽修", "工厂", "车间", "仓库", "机房", "实验室", "地下室", "配电", "钢铁", "工业",
+            "garage", "workshop", "warehouse", "factory", "lab", "basement", "repair").any(text::contains) -> Finish.INDUSTRIAL
+        listOf("展厅", "美术馆", "博物馆", "画廊", "车站", "候车", "石窟", "古建", "庙", "寺", "宫", "廊", "地铁", "医院", "诊所",
+            "gallery", "museum", "station", "temple", "clinic").any(text::contains) -> Finish.STONE
+        listOf("旅店", "客栈", "旅馆", "酒店", "咖啡", "茶馆", "茶室", "书房", "书店", "客厅", "卧室", "酒馆", "酒吧", "餐厅", "饭馆", "木屋", "民宿", "阁楼", "办公室",
+            "hotel", "inn", "cafe", "study", "tavern", "bar", "cabin", "library").any(text::contains) -> Finish.WOOD
+        graph.style == Style.SUN -> Finish.WOOD
+        else -> Finish.STONE
+    }
 }
 
 private fun Float.decimal() = toString().toBigDecimal().toPlainString()
@@ -114,11 +130,11 @@ private fun Finish.paving(w: Float, d: Float, compact: Boolean) = buildString {
 }
 
 internal fun DirectorLayout.finishRoom(props: List<Prop>, graph: DirectorGraph, maxProps: Int,
-    vertexLimit: Int = CodeCadEngine.MAX_VERTICES, triangleLimit: Int = CodeCadEngine.MAX_TRIANGLES): List<Prop> {
+    vertexLimit: Int = CodeCadEngine.MAX_VERTICES, triangleLimit: Int = CodeCadEngine.MAX_TRIANGLES,
+    script: String = ""): List<Prop> {
     val room = graph.room ?: return props
-    if (graph.setDressing.isBlank() || graph.finish == "none") return props
-    val finish = Finish.entries.firstOrNull { it.name.equals(graph.finish,true) }
-        ?: if (graph.style == Style.SUN) Finish.WOOD else Finish.STONE
+    if (graph.setDressing.isBlank() || graph.finish.equals("none", true)) return props
+    val finish = resolveRoomFinish(graph, script) ?: return props
     val result = props.toMutableList()
     val models = props.mapNotNull { it.model as? Model.CodeMesh }
     fun Model.CodeMesh.vertices() = parts.sumOf { it.positions.size/3 }

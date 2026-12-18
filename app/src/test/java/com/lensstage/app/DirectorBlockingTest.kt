@@ -358,4 +358,37 @@ class DirectorBlockingTest {
         )
         assertTrue(solved.warnings.toString(), solved.warnings.isEmpty())
     }
+
+    @Test fun solveBlockingKeepsBehindToolwallInFrameWhenInitial35mmCropsItOut() {
+        val car = mesh(1, "translate(0, 0.70, 0) { box(4.2, 1.4, 1.8) }", V3(0.4f, 0f, -0.6f))
+        val master = stock(0, Asset.STOOP, V3(-2.1f, 0f, -0.6f), yaw = 90f)
+        // Toolwall on right (+X) wall near the camera plane, cropped out at initial 35mm tight aim on car
+        val toolwall = mesh(2, "translate(0, 0.9, 0) { box(2.4, 1.8, 0.12) }", V3(-4.35f, 0.8f, 1.2f), yaw = 90f)
+        val intents = listOf(
+            BlockingIntent("facing", 0, 1),
+            BlockingIntent("visible", 0, 1),
+            BlockingIntent("behind", 2, 0),
+        )
+        // Initial 35mm camera aims tightly at car right (+X), clipping toolwall on the far left (-X)
+        val initial = CameraSetup(Camera.aimed(V3(2.8f, 1.7f, 3.8f), V3(1.1f, 0.7f, -0.8f)), 35)
+        val solved = solveBlocking(
+            listOf(master, car, toolwall), intents, initial,
+            V3(1.1f, 0.7f, -0.8f), room = V3(9f, 3.6f, 8f),
+        )
+        val b = propBounds(toolwall)
+        val cam = solved.camera.camera
+        val m = Mat4.rotateEulerDeg(cam.pitch, cam.yaw, cam.roll).m
+        var inFrame = 0
+        for (x in listOf(b.min.x, b.max.x)) for (y in listOf(b.min.y, b.max.y)) for (z in listOf(b.min.z, b.max.z)) {
+            val d = V3(x, y, z) + cam.position * -1f
+            val localX = d.x * m[0] + d.y * m[1] + d.z * m[2]
+            val localY = d.x * m[4] + d.y * m[5] + d.z * m[6]
+            val depth = -(d.x * m[8] + d.y * m[9] + d.z * m[10])
+            val half = depth * 18f / solved.camera.focal
+            if (depth > 0.2f && kotlin.math.abs(localX / half) <= 0.96f && kotlin.math.abs(localY / (half * 9f / 16f)) <= 0.94f) {
+                inFrame++
+            }
+        }
+        assertTrue("Expected behind toolwall in frame after camera solve, got inFrame=$inFrame at ${solved.camera}", inFrame >= 2)
+    }
 }

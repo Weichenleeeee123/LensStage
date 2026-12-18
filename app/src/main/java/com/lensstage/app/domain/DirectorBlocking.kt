@@ -518,6 +518,8 @@ private class Composition(private val scene: BlockingScene, private val target: 
         .flatMap { listOf(it.subject, it.target) }.distinct()
     private val hidden = scene.intents.filter { it.kind == "occlude" || it.kind == "hidden" && it.subject == -1 }
         .map { it.target }
+    private val behindSubjects = scene.intents.filter { it.kind == "behind" }
+        .map { it.subject }.distinct().filter { it !in hidden }
     private val occludeActors = scene.intents.filter { it.kind == "occlude" }.map { it.subject }.toSet()
     private val subject = scene.objects.values.filter {
         it.prop.buildRole != BuildRole.SHELL && it.bounds.distance(Bounds3(target, target)) < .01f
@@ -666,8 +668,24 @@ private class Composition(private val scene: BlockingScene, private val target: 
                 total += 20f
             }
         }
+        for (id in behindSubjects) {
+            val b = scene[id].bounds
+            var inFrame = 0
+            val samplePts = buildList {
+                add(b.center)
+                for (x in listOf(b.min.x, b.max.x))
+                    for (y in listOf(b.min.y, b.max.y))
+                        for (z in listOf(b.min.z, b.max.z))
+                            add(V3(x, y, z))
+            }
+            for (pt in samplePts) {
+                val proj = project(pt) ?: continue
+                if (abs(proj.first) <= .96f && abs(proj.second) <= .94f) inFrame++
+            }
+            if (inFrame < 2) total += 55f
+        }
         // Foreground clutter is a soft cost. It must not outweigh a blocked subject.
-        return total.coerceAtMost(70f)
+        return total.coerceAtMost(120f)
     }
 
     fun choose(initial: CameraSetup): CameraSetup {
@@ -685,9 +703,13 @@ private class Composition(private val scene: BlockingScene, private val target: 
                     item.blocks(start, target)
             }
         } else null
-        val center = if (performer != null) (target + performer.focus) * .5f
+        val baseCenter = if (performer != null) (target + performer.focus) * .5f
             else framed.fold(target) { p, id -> p + scene[id].focus } * (1f / (framed.size + 1))
-        val offset = (start + center * -1f).let { if (hypot(it.x, it.z) < .3f) V3(0f, .3f, 4f) else it }
+        val behindAvg = if (behindSubjects.isEmpty()) baseCenter
+            else behindSubjects.fold(V3()) { p, id -> p + scene[id].focus } * (1f / behindSubjects.size)
+        val centers = if (behindSubjects.isEmpty()) listOf(baseCenter)
+            else listOf(baseCenter, (baseCenter * 2f + behindAvg) * (1f / 3f))
+        val offset = (start + baseCenter * -1f).let { if (hypot(it.x, it.z) < .3f) V3(0f, .3f, 4f) else it }
         var best = first
         var bestCost = firstPenalty
         val focals = listOf(first.focal, 24).distinct()
@@ -695,23 +717,25 @@ private class Composition(private val scene: BlockingScene, private val target: 
         val distances = if (blocked in problems) listOf(1f, .75f, .55f, .4f, 1.35f, 1.65f)
             else listOf(1f, .75f, 1.35f, 1.65f)
         val hasShell = scene.objects.values.any { it.prop.buildRole == BuildRole.SHELL }
-        for (angle in listOf(0f, -10f, 10f, -24f, 24f, -45f, 45f, -80f, 80f, 150f)) {
-            // Reversing an indoor shot can expose the open camera side of a three-wall set.
-            val reverse = if (angle == 150f && hasShell) 45f else 0f
-            for (delta in listOf(V3(), V3(y = .85f), V3(y = -.55f), offset * .65f)) {
-                for (distScale in distances) {
-                    val baseVec = offset * distScale + delta
-                    val position = Camera(center + baseVec.turn(angle)).bounded().position
-                    val camera = Camera.aimed(position, center).copy(roll = first.camera.roll)
-                    for (focal in focals) {
-                        val change = position.distance(start) + abs(focal - first.focal) * .08f
-                        if (change >= bestCost) continue
-                        val candidate = CameraSetup(camera, focal)
-                        val score = change + reverse + penalty(issues(candidate, head = performer?.focus)) +
-                            compositionPenalty(candidate, performer?.prop?.id)
-                        if (score < bestCost) {
-                            best = candidate
-                            bestCost = score
+        for (center in centers) {
+            for (angle in listOf(0f, -10f, 10f, -24f, 24f, -45f, 45f, -80f, 80f, 150f)) {
+                // Reversing an indoor shot can expose the open camera side of a three-wall set.
+                val reverse = if (angle == 150f && hasShell) 45f else 0f
+                for (delta in listOf(V3(), V3(y = .85f), V3(y = -.55f), offset * .65f)) {
+                    for (distScale in distances) {
+                        val baseVec = offset * distScale + delta
+                        val position = Camera(center + baseVec.turn(angle)).bounded().position
+                        val camera = Camera.aimed(position, center).copy(roll = first.camera.roll)
+                        for (focal in focals) {
+                            val change = position.distance(start) + abs(focal - first.focal) * .08f
+                            if (change >= bestCost) continue
+                            val candidate = CameraSetup(camera, focal)
+                            val score = change + reverse + penalty(issues(candidate, head = performer?.focus)) +
+                                compositionPenalty(candidate, performer?.prop?.id)
+                            if (score < bestCost) {
+                                best = candidate
+                                bestCost = score
+                            }
                         }
                     }
                 }
