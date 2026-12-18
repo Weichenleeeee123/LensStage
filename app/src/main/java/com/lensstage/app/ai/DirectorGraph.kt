@@ -200,23 +200,44 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
     val links = plan.optJSONArray("relations") ?: JSONArray()
     if (links.length() > 32) invalid("调度关系超过 32 条")
     fun ref(key: String) = keys[key] ?: invalid("关系引用了不存在的物件 $key")
-    val relations = List(links.length()) { i ->
-        val item = links.getJSONObject(i)
-        val kind = item.getString("kind").lowercase()
-        val a = item.getString("subject")
-        val from = if (a == "camera" && kind in setOf("visible","hidden","path","frame")) -1 else ref(a)
-        val to = ref(item.getString("target"))
-        val via = item.key("via")?.let(::ref)
-        if (kind !in setOf("facing","visible","hidden","peek","path","frame","occlude","behind","under") ||
-            (kind == "behind" && nodes[to].pose == null) ||
-            (kind == "under" && (from < 0 || nodes[from].pose == null || nodes[to].pose != null)) ||
-            (kind == "peek" && via == null) || (from == to && kind != "frame") ||
-            via == from || via == to) invalid("无效调度关系 $kind")
-        if (kind == "under" && nodes[from].under == null) {
-            nodes[from] = nodes[from].copy(under = nodes[to].key)
+    val relations = buildList {
+        for (i in 0 until links.length()) {
+            val item = links.getJSONObject(i)
+            val kind = item.getString("kind").lowercase()
+            val a = item.getString("subject")
+            val from = if (a == "camera" && kind in setOf("visible","hidden","path","frame")) -1 else ref(a)
+            val to = ref(item.getString("target"))
+            val via = item.key("via")?.let(::ref)
+            if (kind == "near") {
+                if (from < 0 || from == to) invalid("无效调度关系 near")
+                if (nodes[from].near == null) {
+                    val relSide = item.key("side")?.lowercase()?.also {
+                        if (it !in setOf("front", "back", "left", "right")) invalid("未知方位 $it")
+                    }
+                    val relGap = if (item.has("gap") && !item.isNull("gap")) {
+                        item.optDouble("gap", .1).toFloat().takeIf(Float::isFinite)?.coerceIn(0f, 3f)
+                    } else null
+                    nodes[from] = nodes[from].copy(
+                        near = nodes[to].key,
+                        side = nodes[from].side ?: relSide,
+                        gap = nodes[from].gap ?: relGap,
+                    )
+                }
+                continue
+            }
+            if (kind !in setOf("facing","visible","hidden","peek","path","frame","occlude","behind","under") ||
+                (kind == "behind" && nodes[to].pose == null) ||
+                (kind == "under" && (from < 0 || nodes[from].pose == null || nodes[to].pose != null)) ||
+                (kind == "peek" && via == null) || (from == to && kind != "frame") ||
+                via == from || via == to) invalid("无效调度关系 $kind")
+            if (kind == "under" && nodes[from].under == null) {
+                nodes[from] = nodes[from].copy(under = nodes[to].key)
+            }
+            add(
+                if (from == -1 && kind in setOf("path","frame")) BlockingIntent("visible",-1,to)
+                else BlockingIntent(kind,from,to,via)
+            )
         }
-        if (from == -1 && kind in setOf("path","frame")) BlockingIntent("visible",-1,to)
-        else BlockingIntent(kind,from,to,via)
     }
     for (node in nodes) {
         val coverKey = node.under ?: continue
@@ -277,6 +298,7 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         if (a.pose == null || a.near != null) continue
         val b = nodes[link.target]
         if (b.near != null) continue
+        if (b.pose == null && b.size.y <= .40f && minOf(b.size.x, b.size.z) >= 3f) continue
         val intentionallyBlocked = relations.any {
             it.kind in setOf("hidden", "occlude", "peek") &&
                 ((it.subject == link.subject && it.target == link.target) ||

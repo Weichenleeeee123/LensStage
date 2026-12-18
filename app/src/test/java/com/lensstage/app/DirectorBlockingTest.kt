@@ -335,4 +335,27 @@ class DirectorBlockingTest {
         )
         assertTrue(wheelWarns.toString(), wheelWarns.none { "朝向" in it })
     }
+
+    @Test fun vendorUnderStallNudgesToSeeLowOutsideStoolWhileStayingCovered() {
+        val stall = mesh(1, """
+            mirror("x") { mirror("z") { translate(1.42, 1.09, 0.92) { box(0.09, 2.18, 0.09) } } }
+            translate(0, 2.30, 0) { box(3.24, 0.20, 2.24) }
+            translate(0, 0.81, 0.78) { box(2.60, 0.08, 0.62) }
+            translate(-1.18, 0.405, 0.78) { box(0.08, 0.81, 0.54) }
+            translate(1.18, 0.405, 0.78) { box(0.08, 0.81, 0.54) }
+        """.trimIndent(), V3(0f, 0f, -0.6f))
+        val vendor = stock(0, Asset.STANDOFF, V3(0f, 0f, -0.6f))
+        val stool = mesh(2, "translate(0, 0.19, 0) { box(0.36, 0.38, 0.36) }", V3(1.6f, 0f, 1.2f))
+        val intents = listOf(
+            BlockingIntent("under", 0, 1),
+            BlockingIntent("facing", 0, 2),
+            BlockingIntent("visible", 0, 2),
+        )
+        val solved = solveBlocking(
+            listOf(vendor, stall, stool), intents,
+            CameraSetup(Camera.aimed(V3(3.2f, 1.7f, 5.2f), V3(0.4f, 1.1f, -0.4f)), 35),
+            V3(0f, 1.1f, -0.6f),
+        )
+        assertTrue(solved.warnings.toString(), solved.warnings.isEmpty())
+    }
 }

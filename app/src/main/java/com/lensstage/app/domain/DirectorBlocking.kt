@@ -375,6 +375,10 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
     private fun clearToTarget(from: SightProp, to: SightProp, a: Int, b: Int): Boolean {
         if (clear(from.focus, to.focus, a, b)) return true
         val bnd = to.bounds
+        if (to.prop.actorAsset == null) {
+            val topPoint = V3(bnd.center.x, maxOf(to.focus.y, bnd.max.y - .015f), bnd.center.z)
+            if (clear(from.focus, topPoint, a, b)) return true
+        }
         val w = bnd.max.x - bnd.min.x
         val d = bnd.max.z - bnd.min.z
         if (to.prop.actorAsset != null || bnd.max.y - bnd.min.y > .35f || minOf(w, d) < 3f) return false
@@ -400,10 +404,12 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
             }
             if (!hasBlockedSight) continue
             if (intents.any {
-                    (it.subject == id && it.kind in setOf("under", "peek", "hidden")) ||
+                    (it.subject == id && it.kind in setOf("peek", "hidden")) ||
                         (it.target == id && it.kind in setOf("peek", "hidden"))
                 }
             ) continue
+            val underCovers = intents.filter { it.kind == "under" && it.subject == id }.map { this[it.target] }
+            val underCoverIds = underCovers.mapTo(mutableSetOf()) { it.prop.id }
             val initial = BlockingScene(emptyList(), intents, this).apply { checkActors() }.warnings.toSet()
             val faceTarget = intents.firstOrNull { it.kind == "facing" && it.subject == id }?.target
             var solved = false
@@ -434,8 +440,18 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
                     if (room != null && (cb.min.x < -room.x * .5f + .07f || cb.max.x > room.x * .5f - .07f ||
                             cb.min.z < studioDeck.center.z - room.z * .5f + .07f || cb.max.z > studioDeck.center.z + room.z * .5f - .07f ||
                             cb.max.y > room.y)) continue
+                    if (underCovers.any { !it.covers(cb) }) continue
+                    if (underCovers.any { cover ->
+                            listOf(.45f, .95f, 1.45f).any { h ->
+                                val y = cb.min.y + h * candProp.scale
+                                cover.blocks(orig.prop.position.copy(y = y), candProp.position.copy(y = y)) ||
+                                    cover.blocks(V3(cb.min.x, y, candProp.position.z), V3(cb.max.x, y, candProp.position.z)) ||
+                                    cover.blocks(V3(candProp.position.x, y, cb.min.z), V3(candProp.position.x, y, cb.max.z))
+                            }
+                        }) continue
                     if (objects.values.any { other ->
-                            other.prop.id != id && other.bounds.max.y > cb.min.y + .025f && cb.overlaps(other.bounds, .07f)
+                            other.prop.id != id && other.prop.id !in underCoverIds &&
+                                other.bounds.max.y > cb.min.y + .025f && cb.overlaps(other.bounds, .07f)
                         }) continue
                     objects[id] = candSight
                     val after = BlockingScene(emptyList(), intents, this).apply { checkActors() }.warnings.toSet()

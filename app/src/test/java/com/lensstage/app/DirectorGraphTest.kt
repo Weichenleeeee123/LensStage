@@ -271,5 +271,28 @@ class DirectorGraphTest {
         assertEquals(0.12f, norm.size.z, 1e-4f)
         assertEquals(90f, norm.yaw, 1e-4f)
         assertEquals(-5f + 0.15f, norm.at.x, 1e-4f)
+
+        // Broad flat river slab must not be rejected as blocked by a boat resting in it;
+        // "near" inside relations must promote cleanly onto the subject node without throwing.
+        val pierPlan = JSONObject("""
+            {
+              "nodes": [
+                {"id": "river", "name": "河面", "kind": "block", "at": [0, -0.35, -4.2], "size": [13.2, 0.35, 5.2]},
+                {"id": "dock", "name": "木栈道", "kind": "mesh", "at": [0.8, 0.25, -1.4], "size": [1.8, 0.35, 4.6]},
+                {"id": "boat", "name": "小船", "kind": "mesh", "at": [-1.4, -0.05, -3.2], "size": [1.6, 0.75, 3.4]},
+                {"id": "person", "name": "门前坐着的人", "kind": "actor", "pose": "SEATED", "at": [-2.2, 0.25, 2.6]}
+              ],
+              "relations": [
+                {"kind": "facing", "subject": "person", "target": "river"},
+                {"kind": "visible", "subject": "person", "target": "river"},
+                {"kind": "near", "subject": "boat", "target": "dock", "side": "left", "gap": 0.2}
+              ]
+            }
+        """.trimIndent())
+        val pierGraph = decodeDirectorGraph(pierPlan, Style.SUN)
+        assertEquals("dock", pierGraph.nodes[2].near)
+        assertEquals("left", pierGraph.nodes[2].side)
+        assertEquals(0.2f, pierGraph.nodes[2].gap!!, 1e-4f)
+        assertTrue(pierGraph.relations.none { it.kind !in setOf("facing", "visible") })
     }
 }
