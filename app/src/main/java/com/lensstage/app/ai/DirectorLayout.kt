@@ -229,7 +229,10 @@ internal class DirectorLayout(private val graph: DirectorGraph) {
                     val clampedZ = if (b.max.z - b.min.z >= scaledSpan.z + .04f) {
                         center.z.coerceIn(b.min.z + halfD + .02f, b.max.z - halfD - .02f)
                     } else center.z.coerceIn(b.min.z, b.max.z)
-                    center = V3(clampedX, baseY, clampedZ)
+                    val topY = if (support.model is Model.CodeMesh) {
+                        SightProp(support).topSurfaceY(clampedX, clampedZ, halfW, halfD)
+                    } else baseY
+                    center = V3(clampedX, topY, clampedZ)
                 }
                 if (scale < .94f && (n.kind != "mesh" || src in built)) notices += "${n.name} 已按片场等比缩小"
                 prop = raw.copy(scale = scale, position = center + V3(bounds.center.x, bounds.min.y, bounds.center.z) * -scale)

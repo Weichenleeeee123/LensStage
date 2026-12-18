@@ -337,4 +337,103 @@ class SceneDresserTest {
         val placedTires = scaledDressing.first { it.direction?.key == "tires" }
         assertTrue(propBounds(placedTires).max.y <= .7f * 1.45f + .02f)
     }
+
+    @Test
+    fun raycastTabletopLandingNearWallSnapAndTruncatedBatchChunkingWork(): Unit = runBlocking {
+        // 1. Stepped counter: front tabletop y=0.86, center divider y=0.96 (at z=-0.50); prop on front counter must land at y=0.86!
+        val steppedCounter = CodeCadEngine.compileToModel(
+            "前台柜台",
+            """
+            material(0.55, 0.38, 0.25)
+            translate(0, 0.43, 0) { box(2.0, 0.86, 0.8) }
+            material(0.35, 0.24, 0.16)
+            translate(0, 0.48, -0.05) { box(1.8, 0.96, 0.12) }
+            """.trimIndent(),
+        ).first
+        val bellMesh = CodeCadEngine.compileToModel("服务铃", "material(0.85, 0.72, 0.3)\ntranslate(0, 0.05, 0){cylinder(0.06, 0.10)}").first
+        val keyRackMesh = CodeCadEngine.compileToModel("钥匙架", "material(0.45, 0.3, 0.2)\ntranslate(0, 0.35, 0){box(0.8, 0.7, 0.08)}").first
+
+        val counterGraph = decodeDirectorGraph(JSONObject("""
+            {
+              "beat": "老旅店大堂",
+              "room": [10, 3.6, 8],
+              "focus": "guest",
+              "nodes": [
+                {"id": "guest", "kind": "actor", "pose": "STANDOFF", "at": [0, 0, 1.5]},
+                {"id": "counter", "kind": "block", "at": [0, 0, -0.6], "size": [2.0, 0.96, 0.8]}
+              ],
+              "relations": [{"kind": "visible", "subject": "camera", "target": "guest"}],
+              "camera_preset": {"position": [0, 1.7, 5.8], "target": [0, 1.0, -0.5], "focal": 35}
+            }
+        """.trimIndent()), Style.SUN)
+        val layout = DirectorLayout(counterGraph)
+        val baseWithStepped = layout.snapshots().map { prop ->
+            if (prop.direction?.key == "counter") prop.copy(model = steppedCounter, position = V3(0f, 0f, -0.6f))
+            else prop
+        }
+        val dressed = placeDressingSafely(
+            baseWithStepped, counterGraph, counterGraph.camera, propBounds(baseWithStepped[0]).center,
+            listOf(
+                // Front tabletop z = -0.35 (divider is at z = -0.65): should land on y = 0.86, NOT float at 0.96!
+                DressingNode("bell", "服务铃", "mesh", V3(0.3f, 0f, -0.35f), V3(.12f, .10f, .12f), 0f, "铜铃", on = "counter"),
+                // Missing wall="back", but z = -4.55 is within 0.65m of back wall (-0.75 - 4.0 = -4.75) and y=1.5 > 0.35 -> auto-snap!
+                DressingNode("key_rack", "钥匙架", "mesh", V3(-1.5f, 1.5f, -4.55f), V3(.8f, .7f, .08f), 0f, "木钥匙架"),
+            ),
+            mapOf("bell" to bellMesh, "key_rack" to keyRackMesh),
+            remainingVertices = 10_000, remainingTriangles = 15_000, maxTotalProps = 30,
+        )
+        val placedBell = dressed.firstOrNull { it.direction?.key == "bell" }
+        assertNotNull(placedBell)
+        assertEquals(.86f, propBounds(placedBell!!).min.y, .02f)
+
+        val placedRack = dressed.firstOrNull { it.direction?.key == "key_rack" }
+        assertNotNull("Indoor item near back wall should auto-snap instead of being dropped", placedRack)
+        assertTrue(propBounds(placedRack!!).min.z < -4.5f)
+
+        // 2. Chunked compileDressingBatch (6 items -> 2 batches) & finish_reason="length" clean single-item fallback (no truncated echo)
+        val postMessages = mutableListOf<JSONArray>()
+        val sixNodes = (1..6).map { idx ->
+            DressingNode("item_$idx", "道具$idx", "mesh", V3(idx.toFloat(), 0f, 0f), V3(.4f, .5f, .4f), 0f, "道具$idx")
+        }
+        val chunkTransport = object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                val msgs = body.getJSONArray("messages")
+                synchronized(postMessages) { postMessages += msgs }
+                val userPrompt = msgs.getJSONObject(msgs.length() - 1).getString("content")
+                val isSingle = !userPrompt.contains("逐一生成风格统一")
+                val reply = if (!isSingle && userPrompt.contains("item_4")) {
+                    // Simulate length-truncated repetition loop on second chunk after emitting item_4 cleanly
+                    """
+                    === item_4 ===
+                    material(0.5, 0.4, 0.3) { translate(0, 0.25, 0) { box(0.3, 0.5, 0.3) } }
+                    === item_5 ===
+                    TRUNCATED_REPETITION_JUNK
+                    """.trimIndent() to "length"
+                } else if (!isSingle) {
+                    """
+                    === item_1 ===
+                    material(0.5, 0.4, 0.3) { translate(0, 0.25, 0) { box(0.3, 0.5, 0.3) } }
+                    === item_2 ===
+                    material(0.5, 0.4, 0.3) { translate(0, 0.25, 0) { box(0.3, 0.5, 0.3) } }
+                    === item_3 ===
+                    material(0.5, 0.4, 0.3) { translate(0, 0.25, 0) { box(0.3, 0.5, 0.3) } }
+                    """.trimIndent() to "stop"
+                } else {
+                    "material(0.5, 0.4, 0.3) { translate(0, 0.25, 0) { box(0.3, 0.5, 0.3) } }" to "stop"
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", reply.second).put("message", JSONObject().put("content", reply.first)),
+                ))
+            }
+        }
+        val compiledSix = compileDressingBatch(
+            chunkTransport, AiSettings(llmKey = "sk-test", vision = "deepseek-chat"),
+            counterGraph, sixNodes, remainingVertices = 12_000, remainingTriangles = 18_000,
+        )
+        assertEquals(setOf("item_1", "item_2", "item_3", "item_4", "item_5", "item_6"), compiledSix.keys)
+        // Verify truncated repetition output was NEVER fed back into any follow-up conversation!
+        assertTrue(postMessages.all { msgs ->
+            (0 until msgs.length()).none { i -> "TRUNCATED_REPETITION_JUNK" in msgs.getJSONObject(i).getString("content") }
+        })
+    }
 }

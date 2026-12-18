@@ -20,6 +20,20 @@ private fun Bounds3.intersects(start: V3, ray: V3): Boolean {
 private fun V3.cross(b: V3) = V3(y*b.z - z*b.y, z*b.x - x*b.z, x*b.y - y*b.x)
 private fun V3.dot(b: V3) = x*b.x + y*b.y + z*b.z
 
+private fun triangleHitT(a: V3, ab: V3, ac: V3, start: V3, ray: V3): Float? {
+    val p = ray.cross(ac)
+    val det = ab.dot(p)
+    if (abs(det) < 1e-8f) return null
+    val offset = start + a * -1f
+    val u = offset.dot(p) / det
+    if (u < -1e-5f || u > 1.00001f) return null
+    val q = offset.cross(ab)
+    val v = ray.dot(q) / det
+    if (v < -1e-5f || u + v > 1.00001f) return null
+    val t = ac.dot(q) / det
+    return if (t > .0001f && t < .9999f) t else null
+}
+
 // CodeCad emits adjacent triangles together. Split their index ranges once per solve,
 // so a ray through a doorway can skip the surrounding floors, walls and roof.
 internal class SightMesh(positions: FloatArray, private val indices: IntArray, matrix: Mat4) {
@@ -56,22 +70,39 @@ internal class SightMesh(positions: FloatArray, private val indices: IntArray, m
                 val a = vertices[indices[i]]
                 val ab = vertices[indices[i+1]] + a * -1f
                 val ac = vertices[indices[i+2]] + a * -1f
-                val p = ray.cross(ac)
-                val det = ab.dot(p)
-                if (abs(det) < 1e-8f) continue
-                val offset = start + a * -1f
-                val u = offset.dot(p) / det
-                if (u < -1e-5f || u > 1.00001f) continue
-                val q = offset.cross(ab)
-                val v = ray.dot(q) / det
-                if (v < -1e-5f || u + v > 1.00001f) continue
-                val t = ac.dot(q) / det
-                if (t > .0001f && t < .9999f) {
+                if (triangleHitT(a, ab, ac, start, ray) != null) {
                     if (firstOnly) return 1
                     hits++
                 }
             }
             return hits
+        }
+
+        fun closestHitT(start: V3, ray: V3, bestSoFar: Float = Float.POSITIVE_INFINITY): Float? {
+            if (!bounds.intersects(start, ray)) return null
+            if (left != null) {
+                val lt = left.closestHitT(start, ray, bestSoFar)
+                val limit = if (lt != null && lt < bestSoFar) lt else bestSoFar
+                val rt = checkNotNull(right).closestHitT(start, ray, limit)
+                return when {
+                    lt == null -> rt
+                    rt == null -> lt
+                    else -> minOf(lt, rt)
+                }
+            }
+            var best = bestSoFar
+            var found = false
+            for (i in first until end step 3) {
+                val a = vertices[indices[i]]
+                val ab = vertices[indices[i + 1]] + a * -1f
+                val ac = vertices[indices[i + 2]] + a * -1f
+                val t = triangleHitT(a, ab, ac, start, ray)
+                if (t != null && t < best) {
+                    best = t
+                    found = true
+                }
+            }
+            return if (found) best else null
         }
     }
 
@@ -96,6 +127,14 @@ internal class SightMesh(positions: FloatArray, private val indices: IntArray, m
 
     fun hits(start: V3, ray: V3) = root.intersections(start, ray, firstOnly = true) != 0
     fun crossings(start: V3, ray: V3) = root.intersections(start, ray, firstOnly = false)
+    fun highestYAt(x: Float, z: Float, topY: Float, bottomY: Float): Float? {
+        val dy = bottomY - topY
+        if (abs(dy) < 1e-5f) return null
+        val start = V3(x, topY, z)
+        val ray = V3(0f, dy, 0f)
+        val t = root.closestHitT(start, ray) ?: return null
+        return topY + t * dy
+    }
 }
 
 /** Read-only spatial queries. Never conflate a mesh's bounding box with a filled volume. */
@@ -120,6 +159,29 @@ internal class SightProp(val prop: Prop) {
     fun blocks(start: V3, end: V3): Boolean {
         val ray = end + start * -1f
         return bounds.intersects(start, ray) && (surfaces.isEmpty() || surfaces.any { it.hits(start, ray) })
+    }
+
+    /** Probe actual supporting triangles at (x, z) so props land on multi-level tabletops accurately. */
+    fun topSurfaceY(x: Float, z: Float, halfW: Float = 0f, halfD: Float = 0f): Float {
+        if (surfaces.isEmpty()) return bounds.max.y
+        val topY = bounds.max.y + .05f
+        val bottomY = bounds.min.y - .05f
+        fun probe(px: Float, pz: Float): Float? = surfaces.mapNotNull { it.highestYAt(px, pz, topY, bottomY) }.maxOrNull()
+        val centerY = probe(x, z)
+        val rx = minOf(halfW * .45f, .07f)
+        val rz = minOf(halfD * .45f, .07f)
+        val offsets = if (rx > .005f || rz > .005f) {
+            listOfNotNull(
+                if (rx > .005f) probe(x - rx, z) else null,
+                if (rx > .005f) probe(x + rx, z) else null,
+                if (rz > .005f) probe(x, z - rz) else null,
+                if (rz > .005f) probe(x, z + rz) else null,
+            )
+        } else emptyList()
+        if (centerY != null) {
+            return (listOf(centerY) + offsets.filter { it <= centerY + .03f }).max()
+        }
+        return offsets.maxOrNull() ?: bounds.max.y
     }
 
     /** A hollow frame or a gap between two roofs is not overhead cover. */
