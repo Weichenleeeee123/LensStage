@@ -435,5 +435,22 @@ class SceneDresserTest {
         assertTrue(postMessages.all { msgs ->
             (0 until msgs.length()).none { i -> "TRUNCATED_REPETITION_JUNK" in msgs.getJSONObject(i).getString("content") }
         })
+
+        // 3. Outdoor mid-air prop without support slab must be dropped, and side-wall shelf width/depth swaps cleanly
+        val outdoorGraph = decodeDirectorGraph(JSONObject("""
+            {"beat":"早点摊", "room":null, "focus":"a", "nodes":[{"id":"a","kind":"actor","at":[0,0,0]}]}
+        """), Style.SUN)
+        val outdoorBase = DirectorLayout(outdoorGraph).snapshots()
+        val hoverSign = DressingNode("sky_sign", "浮空价目牌", "mesh", V3(-1.5f, 1.85f, 0.35f), V3(.55f, .75f, .08f), 0f, "牌")
+        val outdoorPlaced = placeDressingSafely(
+            outdoorBase, outdoorGraph, outdoorGraph.camera, V3(0f, 1f, 0f),
+            listOf(hoverSign), mapOf("sky_sign" to keyRackMesh), remainingVertices = 8000, remainingTriangles = 12000, maxTotalProps = 30,
+        )
+        assertFalse("Unsupported outdoor mid-air dressing must be rejected", outdoorPlaced.any { it.direction?.key == "sky_sign" })
+
+        val wallShelfPlan = decodeDressingPlan("""{"nodes":[
+            {"id":"left_rack","name":"钥匙格柜","kind":"shelf","wall":"left","size":[0.42,1.1,1.55],"at":[-4.7,1.5,-1.0]}
+        ]}""", emptySet())
+        assertEquals(V3(1.55f, 1.1f, .42f), wallShelfPlan.single().size)
     }
 }

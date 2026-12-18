@@ -728,7 +728,7 @@ object CodeCadEngine {
                     val rim = asDouble(optional("rim", 0.22), line).toFloat().coerceIn(0.08f, 0.45f)
                     val spokes = optAmount("spokes", 8, 0..32)
                     val axis = axisParam("x")
-                    val segs = optAmount("segs", 28, 8..64)
+                    val segs = optAmount("segs", 20, 8..64)
                     val tireMinor = minOf(width * 0.46f, r * rim * 0.50f).coerceAtLeast(0.008f)
                     val tireMajor = (r - tireMinor).coerceAtLeast(0.01f)
                     val rimMajor = (tireMajor - tireMinor * 0.85f).coerceAtLeast(r * 0.25f)

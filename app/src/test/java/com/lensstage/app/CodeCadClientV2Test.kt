@@ -437,5 +437,28 @@ class CodeCadClientV2Test {
         assertTrue(treeReport.vertexCount in 150..900)
         assertEquals(0f, treeBounds.min.y, .005f)
         assertTrue(treeBounds.max.y > 2.2f)
+
+        // 4. Multi-level cabinet (plinth + body + countertop) and boat (keel + bottom planks) at distinct center.y must NOT trigger collapsed-stack false positives!
+        val multiElevationCabinet = """
+            material(0.4, 0.3, 0.2) { translate(1.18, 0.06, 0.10) { box(0.60, 0.08, 1.46) } }
+            material(0.5, 0.4, 0.3) { translate(1.18, 0.42, 0.10) { box(0.56, 0.82, 1.42) } }
+            material(0.6, 0.5, 0.4) { translate(1.18, 0.86, 0.10) { box(0.62, 0.06, 1.50) } }
+            material(0.3, 0.2, 0.1) { translate(1.18, 0.65, 0.10) { box(0.58, 0.12, 0.40) } }
+        """.trimIndent()
+        assertTrue(CodeCadEngine.compileGeneratedToModel("多高程货柜", multiElevationCabinet).first.parts.isNotEmpty())
+
+        val boatHullAndThwarts = """
+            material(0.30, 0.20, 0.12) {
+              stack(0.02) {
+                translate(0, 0.02, 0) { box(1.24, 0.04, 2.92) }
+                translate(0, 0.06, 0) { box(1.16, 0.04, 2.84) }
+              }
+            }
+            material(0.55, 0.38, 0.22) {
+              translate(0, 0.22, 0) { box(1.30, 0.42, 3.00) }
+              translate(0, 0.34, 0) { box(1.18, 0.05, 2.70) }
+            }
+        """.trimIndent()
+        assertTrue(CodeCadEngine.compileGeneratedToModel("小木船", boatHullAndThwarts).first.parts.isNotEmpty())
     }
 }

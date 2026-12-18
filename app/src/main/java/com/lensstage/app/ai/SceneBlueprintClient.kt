@@ -382,7 +382,11 @@ internal class SceneBlueprintClient(private val transport: AiTransport = ArkTran
         }
         if (pending.isNotEmpty()) {
             val copies = pending.sumOf { layout.instances(it).size }
-            val budget = MeshBudget(vertices / copies, triangles / copies)
+            val budget = if (copies <= 1) {
+                MeshBudget(vertices / copies, triangles / copies)
+            } else {
+                MeshBudget(minOf(vertices, maxOf(vertices / copies, 12_000)), minOf(triangles, maxOf(triangles / copies, 20_000)))
+            }
             if (budget.vertices < 24 || budget.triangles < 12) throw CustomMeshUnavailable("整场建模预算不足")
             coroutineScope {
                 val gate = Semaphore(3)

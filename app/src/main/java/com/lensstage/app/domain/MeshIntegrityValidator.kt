@@ -1,6 +1,7 @@
 package com.lensstage.app.domain
 
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -161,7 +162,8 @@ internal object MeshIntegrityValidator {
             val swallowed = structural.filter { inner ->
                 inner.line != outer.line &&
                     inner.bounds.volume > .0005 &&
-                    hypot(inner.bounds.center.x - outer.bounds.center.x, inner.bounds.center.z - outer.bounds.center.z) <= .12f &&
+                    abs(inner.bounds.center.y - outer.bounds.center.y) <= .04f &&
+                    hypot(inner.bounds.center.x - outer.bounds.center.x, inner.bounds.center.z - outer.bounds.center.z) <= .08f &&
                     intersectionVolume(inner.bounds, outer.bounds) >= inner.bounds.volume * .85
             }
             val distinctLines = swallowed.map { it.line }.distinct().sorted()

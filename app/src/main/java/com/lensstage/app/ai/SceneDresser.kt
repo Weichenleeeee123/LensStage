@@ -217,9 +217,9 @@ internal fun decodeDressingPlan(
         val wall = obj.optKey("wall")?.lowercase()?.takeIf { it in setOf("back", "left", "right") }
             ?: original?.wall?.takeIf { kind == "panel" && rawOn == null }
         if (original != null && wall != null && wall == original.wall && at == original.at) continue
-        // Some plans supply a thin side-wall panel's already rotated world dimensions.
-        val localSize = if (kind == "panel" && wall in setOf("left","right") &&
-            size.x < .25f && size.z >= 3f * size.x) V3(size.z,size.y,size.x) else size
+        // Some plans supply a thin side-wall panel or shallow wall-hugged shelf/table using world dimensions.
+        val localSize = if (kind in setOf("panel", "shelf", "table") && wall in setOf("left", "right") &&
+            size.x <= .45f && size.z >= 2.2f * size.x) V3(size.z, size.y, size.x) else size
         val rawNear = obj.optKey("near")?.takeIf { it != key && (it in existingKeys || it in acceptedByKey) }
         val side = obj.optKey("side")?.lowercase()?.takeIf { it in setOf("front", "back", "left", "right") }
         val gap = if (obj.has("gap") && !obj.isNull("gap")) {
@@ -614,24 +614,6 @@ internal fun placeDressingSafely(
 
     for (n in topologicallyOrdered(nodes)) {
         if (result.size >= maxTotalProps) break
-        val model: Model.CodeMesh = if (n.kind == "mesh") {
-            val src = n.copyOf ?: n.key
-            val compiled = compiledMeshes[src] ?: continue
-            if (n.copyOf == null) compiled
-            else Model.CodeMesh(n.name, compiled.code, compiled.parts, compiled.emissionBounds)
-        } else {
-            val basic = runCatching { basicSetModel(n.asSetNode()) }.getOrNull() ?: continue
-            if (n.kind == "panel" && n.wall != null && room != null) {
-                val relief = n.wallRelief(basic)
-                if (relief.parts.sumOf { it.positions.size / 3 } <= vertsLeft &&
-                    relief.parts.sumOf { it.indices.size / 3 } <= trisLeft) relief else basic
-            } else basic
-        }
-
-        val verts = model.parts.sumOf { it.positions.size / 3 }
-        val tris = model.parts.sumOf { it.indices.size / 3 }
-        if (verts > vertsLeft || tris > trisLeft) continue
-
         val support = if (n.on != null) keyMap[n.on] ?: continue else null
         val anchor = if (n.near != null) keyMap[n.near] else null
         val isCeilingFixture = "吊灯" in n.name || "吸顶" in n.name || "chandel" in n.key.lowercase()
@@ -648,12 +630,36 @@ internal fun placeDressingSafely(
         if (room != null && wall == null && support == null && !isCeilingFixture &&
             (n.at.y > .45f || listOf("挂墙", "壁灯", "挂画").any(n.name::contains))
         ) continue
+        if (room == null && support == null && supportSlabFor(n) == null && n.at.y > .45f) continue
+
+        val effectiveSize = if (n.wall == null && wall in setOf("left", "right") &&
+            n.kind in setOf("panel", "shelf", "table") && n.size.x <= .45f && n.size.z >= 2.2f * n.size.x
+        ) V3(n.size.z, n.size.y, n.size.x) else n.size
+        val effectiveNode = if (wall != n.wall || effectiveSize != n.size) n.copy(wall = wall, size = effectiveSize) else n
+
+        val model: Model.CodeMesh = if (effectiveNode.kind == "mesh") {
+            val src = effectiveNode.copyOf ?: effectiveNode.key
+            val compiled = compiledMeshes[src] ?: continue
+            if (effectiveNode.copyOf == null) compiled
+            else Model.CodeMesh(effectiveNode.name, compiled.code, compiled.parts, compiled.emissionBounds)
+        } else {
+            val basic = runCatching { basicSetModel(effectiveNode.asSetNode()) }.getOrNull() ?: continue
+            if (effectiveNode.kind == "panel" && wall != null && room != null) {
+                val relief = effectiveNode.wallRelief(basic)
+                if (relief.parts.sumOf { it.positions.size / 3 } <= vertsLeft &&
+                    relief.parts.sumOf { it.indices.size / 3 } <= trisLeft) relief else basic
+            } else basic
+        }
+
+        val verts = model.parts.sumOf { it.positions.size / 3 }
+        val tris = model.parts.sumOf { it.indices.size / 3 }
+        if (verts > vertsLeft || tris > trisLeft) continue
 
         val yaw = when (wall) {
             "left" -> 90f
             "right" -> -90f
             "back" -> 0f
-            else -> n.yaw
+            else -> effectiveNode.yaw
         }
         val raw = Prop(
             id = nextId, model = model, position = V3(), rotation = V3(y = yaw),
@@ -665,8 +671,7 @@ internal fun placeDressingSafely(
         val maxD = (room?.z ?: 11.4f) - .24f
         val baseY = when {
             support != null -> supportSight(support).topSurfaceY(n.at.x, n.at.z)
-            (wall != null || isCeilingFixture) && n.at.y > .15f -> n.at.y.coerceIn(.15f, (room?.y ?: 7.0f) - .2f)
-            room == null && n.at.y > .15f -> n.at.y.coerceIn(.15f, 6.8f)
+            room != null && (wall != null || isCeilingFixture) && n.at.y > .15f -> n.at.y.coerceIn(.15f, room.y - .2f)
             else -> floorYAt(n.at.x, n.at.z)
         }
         val maxH = ((room?.y ?: 7.5f) - baseY - .05f).coerceAtLeast(.12f)
@@ -757,7 +762,7 @@ internal fun placeDressingSafely(
                     for (dist in listOf(.38f, .76f, 1.14f)) for ((ux, uz) in dirs) {
                         val cx = initialCenter.x + ux * dist
                         val cz = initialCenter.z + uz * dist
-                        val cy = if (room == null && n.at.y > .15f) baseY else floorYAt(cx, cz)
+                        val cy = floorYAt(cx, cz)
                         add(propAtCenter(clampToSlab(cx, cy, cz)))
                     }
                 }.distinctBy { it.position }

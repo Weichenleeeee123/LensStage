@@ -315,10 +315,11 @@ $code
     companion object {
         internal const val SCENE_PROP_PROMPT = """为片场搭建高辨识度白模道具。只输出可执行 DSL，无 Markdown。尺寸、支撑面、开口与可站立净空优先。用 10 到 28 个主要构件刻画清晰剪影与真实建筑/器物层次（重复件用循环，禁止逐行复制同类结构）：包含踢脚/底座、立面凹凸分格、台面出檐/倒角、把手/灯罩/窗槽/栏杆等特征细节，用 3 到 4 组明度对比清晰的 material(r,g,b)。多层柜台/展台等实心叠层结构直接用 stack(0.02) { ... } 或显式 translate(x, baseY+h/2, z) 分开各层高度，严禁把多个未平移的 box 全叠在 y=0 互相吞没；独立立柱底部贴地须 translate(x,h/2,z){cylinder(r,h)}。不要给道具额外加地面、人物或背景。
 结构与造型铁律（高辨识度、零悬空且更精炼）：
-- stack(0.02) { ... }：按书写顺序从底向上自动咬合 2cm 堆叠多层结构，零高度心算误差；注意块内子件严禁写 Y 高度偏移 translate(x,y,z)（直接写 box/cylinder/lathe/frustum，否则会重复抬高悬空）；
+- stack(0.02) { ... }：按书写顺序从下往上自动咬合 2cm 堆叠多层结构（底脚/底座写最前，顶面/座面写最后；四腿椅凳/桌架用 translate(x, baseY+h/2, z) 或 rod 建腿接座面，严禁倒置写进 stack），注意块内子件严禁写 Y 高度偏移 translate(x,y,z)；
+- mirror("x") { mirror("z") { ... } } 一次即可生成全部 4 个对称车轮，严禁对 +z 和 -z 重复写两遍产生 8 个重叠车轮；
 - grounded { ... }：将整组一起平移使最低点落到 y=0，不改变块内相对高度；块内 box/cylinder 仍须按中心 y=baseY+h/2 放置（如高 0.86 的柱放 y=0.43，勿放 y=0），否则整组上抬导致上方横梁悬空；
 - 车辆造型：必须区分底盘、下车身与收窄约 18% 的上部驾驶舱，加深色前后风挡与侧窗凹面、前后保险杠、车灯，四个 wheel 嵌于轮拱，严禁整块扁平挤出方砖；
-- 绿植/树木：盆栽优先用 plant(potR,potH,plantH,leaves=10)，户外树木优先用 tree(trunkR,trunkH,crownR,crownH,branches=5)（底缘均在 y=0，自带陶盆/树干与自然枝叶），严禁用 3~5 个光滑大球堆成仙人掌或气球；
+- 绿植/树木：盆栽直接单行调用 plant(potR,potH,plantH,leaves=10)（已自带完整陶盆与盆土，严禁再套花盆或放进 stack 叠双层花盆），户外树木优先用 tree(trunkR,trunkH,crownR,crownH,branches=5)（底缘均在 y=0），严禁用 3~5 个光滑大球堆成仙人掌或气球；
 - extrude([[x,y],...], 深度)：二维轮廓沿 Z 挤出整块剪影（车体侧面剪影、尖头船身、拱门、扶手沙发），**严禁逐行叠 30 个薄方片**；
 - along(count, [x1,y1,z1], [x2,y2,z2]) { ... } 与 beam(p1, p2, w, d)：3 行批量布列栈道木板、栏杆立柱、棚架梁柱；注意 along 已将子件移到路径点，块内严禁再叠加 Y 高度偏移 translate(0,y,0)；沿长度布列间隔木板时须在下方加居中于中点 z=0 的通长纵梁 box(w,h,全长) 承托全部板材（切勿把端点当 box 中心）或让板深 >= 步距；
 - 植物枝叶、灯头、车镜、扶手等附属件须用 rod(主体内部点, 末端点, r) 或与主体坐标重叠 >= 0.02m 咬合；挂墙板/洞洞板上的挂钩与工具须从背板内部 z=0 伸出或在 Z 轴与背板重叠 >= 0.02m；严禁用球体或圆片模拟烟雾、蒸汽、水花、光晕或飘浮微粒（如“冒热气/蒸汽”只建模蒸笼、锅盖与器物实体）。
@@ -331,7 +332,7 @@ material(0.18,0.18,0.20){ mirror("x"){ mirror("z"){ translate(0.78,0.32,1.25){ w
 material(0.72,0.74,0.76){ rotate(0,90,0){ extrude([[-1.9,0.22],[-1.8,0.68],[-0.8,0.74],[-0.2,1.25],[0.9,1.25],[1.5,0.74],[1.9,0.62],[1.9,0.22]],1.56) } }"""
 
         internal const val DRESSING_PROP_PROMPT = """为片场环境陈设搭建轻量高辨识度白模。只输出可执行 DSL，无 Markdown。控制为 18 到 42 行，用 2 组左右明度对比清晰的 material(r,g,b) 与简洁轮廓一眼认出物体；不要额外加地面、墙体或人物，不需要 part/join。
-语法铁律：translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁后置！严禁把 material(...) 赋给 let 变量！多层立式造型优先用 stack(0.02) { ... }（块内子件严禁写 Y 偏移 translate(x,y,z)）或 grounded { ... }（块内仍以中心为原点放 y=baseY+h/2）避免悬空或 y=0 重叠吞没；独立摆件中 box/rounded_box/cylinder/frustum 以中心为原点，底面在 baseY 须外包 translate(x, baseY + h/2, z) { ... }；盆栽用 plant(potR,potH,plantH,leaves=10)，户外树木用 tree(trunkR,trunkH,crownR,crownH,branches=5)，严禁用多个球体堆出绿植或仙人掌；植物枝叶、灯罩、画框内衬须用 rod(底座内部点, 末端点, 半径) 或坐标重叠 >= 0.02m 咬合；严禁用球体/圆片模拟烟雾、蒸汽、水花、光晕或飘浮微粒（如“冒热气”只建蒸笼与锅盖实体）。
+语法铁律：translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁后置！严禁把 material(...) 赋给 let 变量！多层立式造型优先用 stack(0.02) { ... } 按从下往上顺序堆叠（底脚写最前、顶盖写最后；四腿椅凳用 translate(x, baseY+h/2, z) 或 rod 建腿接座面，勿倒置写进 stack；块内子件严禁写 Y 偏移 translate(x,y,z)）或 grounded { ... }（块内仍以中心为原点放 y=baseY+h/2）；独立摆件中 box/rounded_box/cylinder/frustum 以中心为原点，底面在 baseY 须外包 translate(x, baseY + h/2, z) { ... }；盆栽直接单行调用 plant(potR,potH,plantH,leaves=10)（已自带陶盆，严禁外再套花盆或放进 stack），户外树木用 tree(trunkR,trunkH,crownR,crownH,branches=5)，严禁用多个球体堆出绿植或仙人掌；植物枝叶、灯罩、画框内衬须用 rod(底座内部点, 末端点, 半径) 或坐标重叠 >= 0.02m 咬合；严禁用球体/圆片模拟烟雾、蒸汽、水花、光晕或飘浮微粒（如“冒热气”只建蒸笼与锅盖实体）。
 范式一（带花盆与弧叶绿植）：plant(0.18, 0.28, 0.82, 10)
 范式二（stack 多层摆件）：stack(0.02){ material(0.42,0.32,0.22){ rounded_box(0.50,0.64,0.42,0.015) }; material(0.84,0.78,0.70){ rounded_box(0.56,0.06,0.48,0.012) } }
 可用原语：box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h,18)、frustum(rb,rt,h,segs=16)、sphere(r,12)、disc(r,h,axis="z"|"y")、ring(R,r,axis="z"|"y")、wheel(r,w,axis="z"|"x")、dome(r,h,segs=14,thickness=0.012)、lathe([[r,y],...],14,open=true,thickness=0.008)、extrude([[x,y],...],d)、wedge(w,h,d)、arc_tube([x,y,z],r,a,b,tubeR,axis="z")、rod(p1,p2,r)、taper_rod(p1,p2,rb,rt)、along(n,p1,p2){...}、lantern(r,h)、gable_roof(w,h,d,overhang)、plant(potR,potH,plantH,leaves=10)、tree(trunkR,trunkH,crownR,crownH,branches=5)（wedge/dome/gable_roof/plant/tree 底缘均在 y=0）。"""
