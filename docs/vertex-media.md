@@ -1,6 +1,6 @@
 # LensStage 媒体服务设置
 
-在「⚙ 设置」的「生图与生视频服务」选择「Google Vertex AI」。现有安装默认使用火山方舟，可随时在同一处切回。此设置用于快门生图、录制运镜后的首尾帧生图和「动态片花」。
+在「⚙ 设置」的「生图与生视频服务」可切换「免费体验」、 「Google Vertex AI」、「Vertex 代理」或「火山方舟」。全新安装默认使用内置免费体验网关（支持语音转写、造景、四视图复核与限额剧照生成），可随时在同一处切回自有服务。此设置用于快门生图、录制运镜后的首尾帧生图和「动态片花」。
 
 | 设置 | 填写内容 |
 | --- | --- |
@@ -44,4 +44,4 @@ VERTEX_PROXY_URL=https://your-service.run.app
 VERTEX_PROXY_ACCESS_TOKEN=
 ```
 
-将 Secret Manager 中 `lensstage-proxy-key` 的值填入 `VERTEX_PROXY_ACCESS_TOKEN`，启动模拟器后，在仓库根目录运行 `.\gradlew.bat installDebug`，然后重新打开应用。Gradle 会读取主机上的 `.env` 并把新配置装进 Debug APK。每次修改 `.env` 后执行同一条命令即可同步。该值只会用于同一份 `.env` 中的有效 HTTPS 代理地址。留空可继续使用应用设置里保存的凭证。填入凭证的 Debug APK 仅供本机使用，Release 构建不会注入这些值。
+将 Secret Manager 中 `lensstage-proxy-key` 的值填入 `VERTEX_PROXY_ACCESS_TOKEN`，启动模拟器后，在仓库根目录运行 `.\gradlew.bat -PembedLocalDebugKeys=true installDebug`，然后重新打开应用。Gradle 会读取主机上的 `.env` 并把新配置装进 Debug APK。每次修改 `.env` 后执行同一条命令即可同步。该值只会用于同一份 `.env` 中的有效 HTTPS 代理地址。留空可继续使用应用设置里保存的凭证。填入凭证的 Debug APK 仅供本机使用，Release 构建不会注入这些值。
