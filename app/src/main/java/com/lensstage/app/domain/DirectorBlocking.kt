@@ -513,7 +513,7 @@ private class BlockingScene(props: List<Prop>, requests: List<BlockingIntent>, c
     }
 }
 
-private class Composition(private val scene: BlockingScene, private val target: V3) {
+private class Composition(private val scene: BlockingScene, private val target: V3, private val room: V3? = null) {
     private val framed = scene.intents.filter { it.kind == "frame" }
         .flatMap { listOf(it.subject, it.target) }.distinct()
     private val hidden = scene.intents.filter { it.kind == "occlude" || it.kind == "hidden" && it.subject == -1 }
@@ -641,7 +641,7 @@ private class Composition(private val scene: BlockingScene, private val target: 
             if (!minDepth.isFinite() || minDepth >= targetDepth - .15f) continue
             val ox = (minOf(maxX, .35f) - maxOf(minX, -.35f)).coerceAtLeast(0f)
             val oy = (minOf(maxY, .35f) - maxOf(minY, -.45f)).coerceAtLeast(0f)
-            if (ox > .30f && oy > .30f) total += 40f
+            if (ox > .30f && oy > .30f) total += 35f
         }
         val focusBounds = (framed.map { scene[it].bounds } + listOfNotNull(subject?.bounds))
             .reduceOrNull(Bounds3::union)
@@ -682,10 +682,31 @@ private class Composition(private val scene: BlockingScene, private val target: 
                 val proj = project(pt) ?: continue
                 if (abs(proj.first) <= .96f && abs(proj.second) <= .94f) inFrame++
             }
-            if (inFrame < 2) total += 55f
+            if (inFrame < 2) total += 45f
+        }
+        if (room != null) {
+            val minX = -room.x * .5f
+            val maxX = room.x * .5f
+            val maxZ = studioDeck.center.z + room.z * .5f
+            val edgeHeights = listOf(.4f, 1.4f, minOf(room.y - .3f, 2.4f))
+            val exposesSideEdge = listOf(minX, maxX).any { ex ->
+                edgeHeights.any { ey ->
+                    val proj = project(V3(ex, ey, maxZ)) ?: return@any false
+                    abs(proj.first) <= 1.03f && abs(proj.second) <= 1.05f
+                }
+            }
+            val exposesFrontFloor = eye.z > maxZ + .05f && listOf(minX * .5f, 0f, maxX * .5f).any { fx ->
+                val proj = project(V3(fx, .02f, maxZ)) ?: return@any false
+                abs(proj.first) <= 1.03f && abs(proj.second) <= 1.05f
+            }
+            val exposesCutaway = exposesSideEdge || exposesFrontFloor
+            if (exposesCutaway) total += 55f
+            if (eye.z > maxZ + .45f && (eye.x < minX + .25f || eye.x > maxX - .25f)) total += 30f
+            if (eye.y > minOf(2.20f, room.y - .65f)) total += 25f
+            if (camera.pitch < -15f) total += 25f
         }
         // Foreground clutter is a soft cost. It must not outweigh a blocked subject.
-        return total.coerceAtMost(120f)
+        return total.coerceAtMost(110f)
     }
 
     fun choose(initial: CameraSetup): CameraSetup {
@@ -712,16 +733,19 @@ private class Composition(private val scene: BlockingScene, private val target: 
         val offset = (start + baseCenter * -1f).let { if (hypot(it.x, it.z) < .3f) V3(0f, .3f, 4f) else it }
         var best = first
         var bestCost = firstPenalty
-        val focals = listOf(first.focal, 24).distinct()
+        val focals = if (room != null) listOf(first.focal, 24, 35).distinct() else listOf(first.focal, 24).distinct()
         // A side view at the original camera distance can be outside a small room.
-        val distances = if (blocked in problems) listOf(1f, .75f, .55f, .4f, 1.35f, 1.65f)
+        val distances = if (room != null) listOf(1f, .80f, .62f, .46f, .35f, 1.20f)
+            else if (blocked in problems) listOf(1f, .75f, .55f, .4f, 1.35f, 1.65f)
             else listOf(1f, .75f, 1.35f, 1.65f)
         val hasShell = scene.objects.values.any { it.prop.buildRole == BuildRole.SHELL }
+        val deltas = if (room != null) listOf(V3(), V3(y = .35f), V3(y = -.35f), V3(y = -.65f))
+            else listOf(V3(), V3(y = .85f), V3(y = -.55f), offset * .65f)
         for (center in centers) {
             for (angle in listOf(0f, -10f, 10f, -24f, 24f, -45f, 45f, -80f, 80f, 150f)) {
                 // Reversing an indoor shot can expose the open camera side of a three-wall set.
                 val reverse = if (angle == 150f && hasShell) 45f else 0f
-                for (delta in listOf(V3(), V3(y = .85f), V3(y = -.55f), offset * .65f)) {
+                for (delta in deltas) {
                     for (distScale in distances) {
                         val baseVec = offset * distScale + delta
                         val position = Camera(center + baseVec.turn(angle)).bounded().position
@@ -740,14 +764,40 @@ private class Composition(private val scene: BlockingScene, private val target: 
                     }
                 }
             }
+            if (room != null) {
+                val maxZ = studioDeck.center.z + room.z * .5f
+                val xSpan = (room.x * .38f).coerceAtLeast(.5f)
+                val inRoomYs = listOf(1.45f, 1.75f).map { it.coerceAtMost(room.y - .75f) }.distinct()
+                val inRoomZs = listOf(maxZ - .25f, maxZ - .85f).filter { it > studioDeck.center.z - room.z * .35f }
+                val inRoomXs = listOf(-xSpan, 0f, xSpan)
+                for (px in inRoomXs) {
+                    for (py in inRoomYs) {
+                        for (pz in inRoomZs) {
+                            val position = Camera(V3(px, py, pz)).bounded().position
+                            val camera = Camera.aimed(position, center).copy(roll = first.camera.roll)
+                            for (focal in focals) {
+                                val change = position.distance(start) + abs(focal - first.focal) * .08f
+                                if (change >= bestCost) continue
+                                val candidate = CameraSetup(camera, focal)
+                                val score = change + penalty(issues(candidate, head = performer?.focus)) +
+                                    compositionPenalty(candidate, performer?.prop?.id)
+                                if (score < bestCost) {
+                                    best = candidate
+                                    bestCost = score
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         return best
     }
 
     private fun penalty(errors: List<String>) = errors.fold(0f) { sum, issue -> sum + when (issue) {
         proximity -> 300f
-        blocked -> 100f
-        else -> 50f
+        blocked -> 200f
+        else -> 120f
     } }
 }
 
@@ -782,7 +832,7 @@ internal fun solveBlocking(
     scene.adjustWallTargets(wallTargets,room)
     scene.unblockActors(room)
     scene.checkActors()
-    val shots = Composition(scene, target)
+    val shots = Composition(scene, target, room)
     val camera = shots.choose(initial)
     val warnings = (scene.warnings + shots.issues(camera)).distinct()
     return BlockingResult(props.map { scene.objects[it.id]?.prop ?: it }, camera, warnings)

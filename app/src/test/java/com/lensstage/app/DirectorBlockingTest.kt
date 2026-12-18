@@ -391,4 +391,42 @@ class DirectorBlockingTest {
         }
         assertTrue("Expected behind toolwall in frame after camera solve, got inFrame=$inFrame at ${solved.camera}", inFrame >= 2)
     }
+
+    @Test fun indoorCameraAvoidsCutawayWallEdgeAndCeilingSurveillanceAngle() {
+        val room = V3(10f, 4.2f, 8f)
+        val car = mesh(1, "translate(0, 0.70, 0) { box(4.2, 1.4, 1.8) }", V3(-0.2f, 0f, -1.0f))
+        val master = stock(0, Asset.STOOP, V3(2.8f, 0f, -0.5f), yaw = -90f)
+        val toolwall = mesh(2, "translate(0, 1.1, 0) { box(3.2, 2.0, 0.14) }", V3(4.85f, 0f, -1.0f), yaw = -90f)
+        val intents = listOf(
+            BlockingIntent("facing", 0, 1),
+            BlockingIntent("visible", 0, 1),
+            BlockingIntent("behind", 2, 0),
+            BlockingIntent("frame", 0, 2),
+        )
+        // High exterior 24mm surveillance preset that exposes the +Z cutaway front edge of the right wall
+        val cutawayPreset = CameraSetup(Camera.aimed(V3(3.63f, 2.92f, 6.29f), V3(0f, 1.0f, -1.0f)), 24)
+        val solved = solveBlocking(
+            listOf(master, car, toolwall), intents, cutawayPreset,
+            V3(-0.2f, 0.7f, -1.0f), room = room,
+        )
+        assertTrue(solved.warnings.toString(), solved.warnings.isEmpty())
+        val cam = solved.camera.camera
+        assertTrue("Expected eye-level indoor camera, got y=${cam.position.y}", cam.position.y <= 2.25f)
+        assertTrue("Expected non-steep pitch, got ${cam.pitch}", cam.pitch >= -15f)
+
+        val maxZ = -0.75f + room.z * 0.5f
+        val halfW = room.x * 0.5f
+        val m = Mat4.rotateEulerDeg(cam.pitch, cam.yaw, cam.roll).m
+        val exposesEdge = listOf(-halfW, halfW).any { ex ->
+            listOf(0.4f, 1.4f, 2.4f).any { ey ->
+                val d = V3(ex, ey, maxZ) + cam.position * -1f
+                val lx = d.x * m[0] + d.y * m[1] + d.z * m[2]
+                val ly = d.x * m[4] + d.y * m[5] + d.z * m[6]
+                val depth = -(d.x * m[8] + d.y * m[9] + d.z * m[10])
+                val half = depth * 18f / solved.camera.focal
+                depth >= 0.05f && kotlin.math.abs(lx / half) <= 1.0f && kotlin.math.abs(ly / (half * 9f / 16f)) <= 1.0f
+            }
+        }
+        assertFalse("Solved indoor camera must not expose cutaway front wall edge: ${solved.camera}", exposesEdge)
+    }
 }

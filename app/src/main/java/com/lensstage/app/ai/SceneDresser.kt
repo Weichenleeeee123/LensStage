@@ -67,6 +67,29 @@ internal const val DRESSER_SYSTEM_PROMPT = """你是电影美术指导与片场�
 节点格式：
 {"id":"短英文ID","name":"简短中文名","kind":"mesh|table|shelf|column|panel|block","at":[x,y,z],"size":[w,h,d],"yaw":0,"brief":"清晰的白模造型、2~3个特征构件与2组配色","copyOf":"可选复用ID","on":"可选已有台面ID","wall":"可选back|left|right","near":"可选已有目标ID","side":"可选front|back|left|right","gap":0.15,"tint":[0.5,0.4,0.3],"count":4}"""
 
+internal fun isValidSupportSurface(prop: Prop, coverKeys: Set<String> = emptySet()): Boolean {
+    if (prop.lamp != null || prop.actorAsset != null || prop.buildRole == BuildRole.SHELL) return false
+    val key = prop.direction?.key
+    if (key != null && key in coverKeys) return false
+    val b = propBounds(prop)
+    val w = b.max.x - b.min.x
+    val d = b.max.z - b.min.z
+    val h = b.max.y - b.min.y
+    val lowerLabel = prop.label.lowercase()
+    val roofLike = listOf(
+        "棚", "篷", "亭", "屋", "房", "门", "楼", "车", "船", "树", "墙", "伞", "帐",
+        "stall", "canopy", "pergola", "gazebo", "cabin", "house", "gate", "car", "boat", "kiosk", "booth", "awning", "tent",
+    ).any(lowerLabel::contains)
+    return b.max.y in .25f..1.50f && w >= .40f && d >= .30f && h >= .20f && !roofLike
+}
+
+private fun coverTargetKeys(graph: DirectorGraph): Set<String> = buildSet {
+    graph.nodes.mapNotNullTo(this) { it.under }
+    for (link in graph.relations) {
+        if (link.kind == "under") graph.nodes.getOrNull(link.target)?.key?.let(::add)
+    }
+}
+
 internal fun buildDressingPrompt(
     graph: DirectorGraph,
     script: String,
@@ -111,6 +134,7 @@ internal fun buildDressingPrompt(
     appendLine("真实最终机位：pos=${vec(cam.position)} yaw=${fmt(cam.yaw)} pitch=${fmt(cam.pitch)} focal=${solvedCamera.focal}mm")
     appendLine("推荐前景左右翼参考坐标（严禁遮挡中心主视线）：左翼=(${fmt(leftWingX)},0.00,${fmt(leftWingZ)})，右翼=(${fmt(rightWingX)},0.00,${fmt(rightWingZ)})")
 
+    val coverKeys = coverTargetKeys(graph)
     val supportRows = mutableListOf<String>()
     appendLine("已锁定物件（请勿碰撞、勿堵门窗与通道）：")
     for (prop in layoutItems) {
@@ -123,18 +147,16 @@ internal fun buildDressingPrompt(
             else -> "prop"
         }
         appendLine("- id=$key ($kindTag) 「${prop.label}」 pos=${vec(prop.position)} min=${vec(b.min)} max=${vec(b.max)}")
-        val w = b.max.x - b.min.x
-        val d = b.max.z - b.min.z
-        val h = b.max.y - b.min.y
-        if (prop.actorAsset == null && prop.buildRole != BuildRole.SHELL &&
-            b.max.y in .35f..1.45f && w >= .45f && d >= .35f && h >= .3f
-        ) {
+        if (isValidSupportSurface(prop, coverKeys)) {
             supportRows += "- 台面 id=$key 「${prop.label}」 顶y=${fmt(b.max.y)} X[${fmt(b.min.x)}..${fmt(b.max.x)}] Z[${fmt(b.min.z)}..${fmt(b.max.z)}]"
         }
     }
     if (supportRows.isNotEmpty()) {
         appendLine("可摆放桌面物支撑台面（推荐用 on 填以下 ID 摆放小道具）：")
         supportRows.forEach(::appendLine)
+    }
+    if (coverKeys.isNotEmpty()) {
+        appendLine("严禁对带顶棚/遮盖结构（${coverKeys.joinToString("、")}）或高于 1.5m 的物体、车辆、屋舍填 on，以免道具落到棚顶/车顶；无独立低矮台面时请直接放地面 y=0。")
     }
     val openings = graph.nodes.filter { it.wall != null && it.kind in setOf("door", "window") }
     if (openings.isNotEmpty()) {
@@ -616,9 +638,11 @@ internal fun placeDressingSafely(
         }
     }
 
+    val coverKeys = coverTargetKeys(active)
     for (n in topologicallyOrdered(nodes)) {
         if (result.size >= maxTotalProps) break
         val support = if (n.on != null) keyMap[n.on] ?: continue else null
+        if (support != null && !isValidSupportSurface(support, coverKeys)) continue
         val anchor = if (n.near != null) keyMap[n.near] else null
         val isCeilingFixture = "吊灯" in n.name || "吸顶" in n.name || "chandel" in n.key.lowercase()
         val inferredWall = if (room != null && support == null && n.wall == null && !isCeilingFixture) {
@@ -715,7 +739,9 @@ internal fun placeDressingSafely(
                     V3(n.at.x - .14f, 0f, n.at.z),
                     V3(n.at.x, 0f, n.at.z + .14f),
                     V3(n.at.x, 0f, n.at.z - .14f),
-                ).map { propAtCenter(clampedCenter(it.x, it.z)) }.distinctBy { it.position }
+                ).map { propAtCenter(clampedCenter(it.x, it.z)) }
+                    .filter { propBounds(it).min.y <= 1.55f }
+                    .distinctBy { it.position }
             }
             wall != null && room != null -> {
                 val isBack = wall == "back"

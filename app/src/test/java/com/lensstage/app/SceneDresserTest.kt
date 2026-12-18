@@ -460,4 +460,55 @@ class SceneDresserTest {
         ]}""", emptySet())
         assertEquals(listOf("mist_trees", "steam_basket"), mistFilterPlan.map { it.key })
     }
+
+    @Test
+    fun canopyShelterAndTallStructuresAreRejectedAsOnSupports() {
+        val stallMesh = CodeCadEngine.compileToModel(
+            "早点摊棚",
+            """
+            mirror("x"){ mirror("z"){ translate(1.4, 1.3, 0.9){ cylinder(0.04, 0.04, 2.6, 12) } } }
+            translate(0, 2.56, 0){ box(3.2, 0.08, 2.2) }
+            translate(0, 0.45, -0.5){ box(2.6, 0.9, 0.6) }
+            """.trimIndent(),
+        ).first
+        val plan = JSONObject("""
+            {
+              "beat": "早点摊",
+              "room": null,
+              "focus": "vendor",
+              "nodes": [
+                {"id": "vendor", "kind": "actor", "pose": "STANDOFF", "at": [0, 0, -0.6], "under": "stall"},
+                {"id": "stall", "name": "早点摊棚", "kind": "mesh", "at": [0, 0, -0.6], "size": [3.2, 2.6, 2.2]},
+                {"id": "counter", "name": "长条边桌", "kind": "table", "at": [2.2, 0, -0.6], "size": [1.4, 0.85, 0.6]}
+              ],
+              "relations": [{"kind": "under", "subject": "vendor", "target": "stall"}],
+              "camera_preset": {"position": [2.5, 1.7, 5.2], "target": [0, 1.1, -0.5], "focal": 35}
+            }
+        """.trimIndent())
+        val graph = decodeDirectorGraph(plan, Style.SUN)
+        val vendorProp = stock(0, Asset.STANDOFF, V3(0f, 0f, -0.6f)).copy(direction = DirectionTag("vendor", "早点摊", emptyList()))
+        val stallProp = Prop(1, stallMesh, V3(0f, 0f, -0.6f), buildRole = BuildRole.DRESSING, direction = DirectionTag("stall", "早点摊", emptyList()))
+        val counterProp = Prop(2, CodeCadEngine.compileToModel("长条边桌", "translate(0,0.425,0){box(1.4,0.85,0.6)}").first, V3(2.2f, 0f, -0.6f), buildRole = BuildRole.DRESSING, direction = DirectionTag("counter", "早点摊", emptyList()))
+
+        val prompt = buildDressingPrompt(graph, "早点摊", listOf(vendorProp, stallProp, counterProp))
+        assertFalse(prompt, "台面 id=stall " in prompt)
+        assertTrue(prompt, "台面 id=counter " in prompt)
+        assertTrue(prompt, "严禁对带顶棚/遮盖结构（stall）" in prompt)
+
+        val steamerMesh = CodeCadEngine.compileToModel("蒸笼", "translate(0,0.2,0){cylinder(0.22,0.22,0.4,16)}").first
+        val kettleMesh = CodeCadEngine.compileToModel("水壶", "translate(0,0.15,0){cylinder(0.15,0.15,0.3,16)}").first
+        val placed = placeDressingSafely(
+            listOf(vendorProp, stallProp, counterProp), graph, graph.camera, V3(0f, 1.1f, -0.6f),
+            listOf(
+                DressingNode("rooftop_steamer", "蒸笼", "mesh", V3(0f, 0.9f, -0.6f), V3(.44f, .4f, .44f), 0f, "蒸笼", on = "stall"),
+                DressingNode("counter_kettle", "水壶", "mesh", V3(2.2f, 0.85f, -0.6f), V3(.3f, .3f, .3f), 0f, "水壶", on = "counter"),
+            ),
+            mapOf("rooftop_steamer" to steamerMesh, "counter_kettle" to kettleMesh),
+            remainingVertices = 10_000, remainingTriangles = 15_000, maxTotalProps = 20,
+        )
+        assertFalse("Steamer targeting canopy must be rejected", placed.any { it.direction?.key == "rooftop_steamer" })
+        val placedKettle = placed.firstOrNull { it.direction?.key == "counter_kettle" }
+        assertNotNull("Expected counter_kettle to land on counter", placedKettle)
+        assertEquals(.85f, propBounds(placedKettle!!).min.y, .02f)
+    }
 }
