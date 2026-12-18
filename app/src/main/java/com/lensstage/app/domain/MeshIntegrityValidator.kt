@@ -61,7 +61,7 @@ internal object MeshIntegrityValidator {
 
     data class Part(val bounds: Bounds3, val floating: Boolean, val line: Int)
 
-    fun validate(parts: List<Part>, strict: Boolean = false) {
+    fun validate(parts: List<Part>, strict: Boolean = false, groundShift: Float = 0f, deepestLine: Int = 0) {
         val structural = parts.filterNot { it.floating }
         if (structural.isEmpty()) return
         val ground = if (strict) STRICT_GROUND else LEGACY_GROUND
@@ -129,8 +129,12 @@ internal object MeshIntegrityValidator {
         } else {
             "请使用 stack {}、roof(...) 或 lantern(...)，或调整坐标使部件与主体连接。"
         }
+        val shiftNote = if (strict && groundShift > .05f && deepestLine > 0) {
+            " 注意：第${deepestLine}行构件原始底面在 y=-${fmt(groundShift)}m，系统自动整体上移了 +${fmt(groundShift)}m！" +
+                "这通常是因为该行 box/cylinder/frustum 误把底面 y 写成了中心 y，请将第${deepestLine}行 y 改为 baseY + h/2（不要只下调上方横梁/屋顶）。"
+        } else ""
         throw CodeCadException(
-            "检测到 ${detached.size} 个悬空碎片$details，中心坐标 $centers。主体包围盒 $range。$hint",
+            "检测到 ${detached.size} 个悬空碎片$details，中心坐标 $centers。主体包围盒 $range。$hint$shiftNote",
             detached.first().line
         )
     }

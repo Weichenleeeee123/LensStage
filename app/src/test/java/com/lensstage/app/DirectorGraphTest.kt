@@ -159,5 +159,37 @@ class DirectorGraphTest {
             }
         """.trimIndent())
         assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(splitRoof, Style.SUN) }
+
+        val impossibleBehind = JSONObject("""
+            {
+              "room": [9, 4.0, 8],
+              "nodes": [
+                {"id": "car", "kind": "mesh", "at": [0, 0, -0.4], "size": [4.2, 1.5, 1.9]},
+                {"id": "master", "kind": "actor", "pose": "STOOP", "at": [1.35, 0, 1.2]},
+                {"id": "toolwall", "kind": "mesh", "at": [1.35, 0, -4.5], "size": [2.4, 2.0, 0.15]}
+              ],
+              "relations": [
+                {"kind": "facing", "subject": "master", "target": "car"},
+                {"kind": "behind", "subject": "toolwall", "target": "master"}
+              ]
+            }
+        """.trimIndent())
+        assertThrows(CustomMeshUnavailable::class.java) { decodeDirectorGraph(impossibleBehind, Style.SUN) }
+
+        val validBehind = JSONObject("""
+            {
+              "room": [9, 4.0, 8],
+              "nodes": [
+                {"id": "car", "kind": "mesh", "at": [0, 0, 0.2], "size": [4.2, 1.5, 1.9]},
+                {"id": "master", "kind": "actor", "pose": "STOOP", "at": [1.35, 0, -2.1]},
+                {"id": "toolwall", "kind": "mesh", "at": [1.35, 0, -4.5], "size": [2.4, 2.0, 0.15]}
+              ],
+              "relations": [
+                {"kind": "facing", "subject": "master", "target": "car"},
+                {"kind": "behind", "subject": "toolwall", "target": "master"}
+              ]
+            }
+        """.trimIndent())
+        assertEquals(3, decodeDirectorGraph(validBehind, Style.SUN).nodes.size)
     }
 }

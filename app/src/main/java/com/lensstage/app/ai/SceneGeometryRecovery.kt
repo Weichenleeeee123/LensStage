@@ -9,8 +9,11 @@ internal object SceneGeometryRecovery {
     private val layer = Regex(
         """material\(($NUMBER),($NUMBER),($NUMBER)\)\{(?:translate\(0(?:\.0+)?,($NUMBER),0(?:\.0+)?\)\{)?(?:rounded_)?box\(($NUMBER),($NUMBER),($NUMBER)(?:,$NUMBER)?\)\}(\}?)"""
     )
-    private val upright = Regex(
+    private val uprightCylinder = Regex(
         """translate\(\s*(-?$NUMBER)\s*,\s*0(?:\.0+)?\s*,\s*(-?$NUMBER)\s*\)\s*\{\s*cylinder\(\s*($NUMBER)\s*,\s*($NUMBER)\s*(?:,\s*\d+\s*)?\)\s*\}"""
+    )
+    private val uprightBox = Regex(
+        """translate\(\s*(-?$NUMBER)\s*,\s*0(?:\.0+)?\s*,\s*(-?$NUMBER)\s*\)\s*\{\s*(?:rounded_)?box\(\s*($NUMBER)\s*,\s*($NUMBER)\s*,\s*($NUMBER)(?:\s*,\s*$NUMBER)?\s*\)\s*\}"""
     )
 
     private data class Course(val color: String, val w: Float, val h: Float, val d: Float)
@@ -18,20 +21,29 @@ internal object SceneGeometryRecovery {
 
     fun candidate(code: String, size: V3, truncated: Boolean): String? {
         if (code.length > 64000 || Regex("""\b(join|part|floating)\b""").containsMatchIn(code)) return null
-        if (!truncated && "grounded" in code && "cylinder" in code) {
-            // A group grounded as a whole raises its caps by half a post if the
-            // generator placed each upright's centre on the floor.
-            val posts = upright.findAll(code).filter {
-                val h = it.groupValues[4].toFloat()
-                h > it.groupValues[3].toFloat()*3 && h in size.y*.45f..size.y*1.1f
-            }.toList()
-            if (posts.size in 2..24 && "rotate(" !in code && "scale(" !in code) {
+        if (!truncated && "grounded" in code && "rotate(" !in code && "scale(" !in code) {
+            // A group grounded as a whole raises its caps/rails if the generator placed
+            // each upright's center at y=0 (whether cylinder or box posts inside or outside along).
+            val cylPosts = uprightCylinder.findAll(code).mapNotNull { m ->
+                val h = m.groupValues[4].toFloat()
+                val r = m.groupValues[3].toFloat()
+                if (h > r * 3f && h in size.y * .45f..size.y * 1.1f) Triple(m, h, m.groupValues[1] to m.groupValues[2]) else null
+            }
+            val boxPosts = uprightBox.findAll(code).mapNotNull { m ->
+                val w = m.groupValues[3].toFloat()
+                val h = m.groupValues[4].toFloat()
+                val d = m.groupValues[5].toFloat()
+                if (h > maxOf(w, d) * 2.5f && h in size.y * .45f..size.y * 1.1f) Triple(m, h, m.groupValues[1] to m.groupValues[2]) else null
+            }
+            val posts = (cylPosts + boxPosts).sortedBy { it.first.range.first }.toList()
+            val minCount = if ("along(" in code) 1 else 2
+            if (posts.size in minCount..24) {
                 val fixed = StringBuilder(code)
-                for (post in posts.asReversed()) {
-                    val (_,x,z,_,height) = post.groupValues
-                    val geometry = post.value.substringAfter('{')
-                    fixed.replace(post.range.first,post.range.last+1,
-                        "translate($x,${(height.toFloat()/2).decimal()},$z){$geometry")
+                for ((m, height, coords) in posts.asReversed()) {
+                    val (x, z) = coords
+                    val geometry = m.value.substringAfter('{')
+                    fixed.replace(m.range.first, m.range.last + 1,
+                        "translate($x,${(height / 2f).decimal()},$z){$geometry")
                 }
                 return fixed.toString()
             }

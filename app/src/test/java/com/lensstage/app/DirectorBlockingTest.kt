@@ -239,5 +239,21 @@ class DirectorBlockingTest {
         val opaque = mesh(3, "box(4,3,.1)", V3(z=2f))
         assertTrue(inspectRelations(solved.props + opaque,intents,solved.camera,propBounds(pergola).center)
             .last().isNotEmpty())
+
+        // Even when actor torso intersects camera -> cover geometric center ray (focus), under context keeps probe clear.
+        val stall = mesh(1, """
+            mirror("x") { mirror("z") { translate(1.4, 1.25, 0.9) { box(0.08, 2.5, 0.08) } } }
+            translate(0, 1.25, -0.75) { box(2.8, 0.10, 0.3) }
+            translate(0, 2.48, 0) { box(3.0, 0.10, 2.0) }
+        """.trimIndent(), V3(0f, 0f, -1.2f))
+        val vendor = stock(2, Asset.REACH, V3(0f, 0f, -1.1f))
+        val stallCam = CameraSetup(Camera.aimed(V3(0f, 1.4f, 6.2f), V3(0f, 1.2f, -1.2f)), 24)
+        val stallIntents = listOf(
+            BlockingIntent("under", 2, 1),
+            BlockingIntent("visible", -1, 1),
+            BlockingIntent("frame", 2, 1),
+        )
+        val stallChecked = inspectRelations(listOf(stall, vendor), stallIntents, stallCam, propBounds(stall).center)
+        assertTrue(stallChecked.toString(), stallChecked.all { it.isEmpty() })
     }
 }

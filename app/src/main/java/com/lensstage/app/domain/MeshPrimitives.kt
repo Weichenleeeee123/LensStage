@@ -1186,11 +1186,13 @@ internal class MeshCollector(
         if (batches.isEmpty() || totalTriangles == 0) {
             throw CodeCadException("建模代码未输出任何几何体")
         }
-        val minY = emissions.filterNot { it.part.floating }.minOfOrNull { it.part.bounds.min.y }
-            ?: emissions.minOf { it.part.bounds.min.y }
+        val deepest = emissions.filterNot { it.part.floating }.minByOrNull { it.part.bounds.min.y }
+        val minY = deepest?.part?.bounds?.min?.y ?: emissions.minOf { it.part.bounds.min.y }
+        val groundShift = if (minY < -.05f) -minY else 0f
+        val deepestLine = deepest?.part?.line ?: 0
         moveY(0, -minY)
         validateJoints()
-        MeshIntegrityValidator.validate(emissions.map { it.part }, strict = strictIntegrity)
+        MeshIntegrityValidator.validate(emissions.map { it.part }, strict = strictIntegrity, groundShift = groundShift, deepestLine = deepestLine)
         val bottom = emissions.minOf { it.part.bounds.min.y }
         val highestBase = emissions.filter { it.batch.emissive <= .5f }.maxOfOrNull { it.part.bounds.min.y } ?: bottom
         val span = (highestBase - bottom).coerceAtLeast(.001f)

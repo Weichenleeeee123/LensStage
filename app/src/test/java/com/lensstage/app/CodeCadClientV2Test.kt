@@ -259,4 +259,34 @@ class CodeCadClientV2Test {
         assertTrue(repairPrompt, "存在悬空碎片" in repairPrompt)
         assertFalse(repairPrompt, "保留所有 part 和 join" in repairPrompt)
     }
+
+    @Test
+    fun groundShiftDiagnosticAndGroundedBoxAlongPostRecoveryWork() {
+        val cabinError = assertThrows(CodeCadException::class.java) {
+            CodeCadEngine.compileGeneratedToModel(
+                "岸边小屋",
+                """
+                translate(0, 0.30, 0) { box(3.00, 1.90, 2.40) }
+                translate(0, 2.20, 0) { box(3.20, 0.12, 2.60) }
+                """.trimIndent(),
+            )
+        }
+        assertTrue(cabinError.message.orEmpty(), "系统自动整体上移了 +0.650m" in cabinError.message.orEmpty())
+        assertTrue(cabinError.message.orEmpty(), "第1行" in cabinError.message.orEmpty())
+
+        val railingCode = """
+            material(0.42,0.30,0.20){
+              grounded {
+                along(5, [-1.44,0,0], [1.44,0,0]) {
+                  translate(0,0,0){ box(0.10,0.86,0.10) }
+                }
+                translate(0,0.86,0){ box(3.16,0.09,0.14) }
+              }
+            }
+        """.trimIndent()
+        val recovered = com.lensstage.app.ai.SceneGeometryRecovery.candidate(railingCode, V3(3.2f, 0.9f, 0.2f), truncated = false)
+        assertNotNull(recovered)
+        val compiled = CodeCadEngine.compileGeneratedToModel("矮栏杆", recovered!!)
+        assertTrue(compiled.first.parts.isNotEmpty())
+    }
 }

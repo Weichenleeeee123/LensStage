@@ -30,10 +30,10 @@ internal const val DIRECTOR_PROMPT = """你是空间导演兼美术指导，听�
 有人在遮盖物下方时，演员节点必须写 under，遮盖物需要留出可站立空间。有演员在下方（under）的凉棚、屋檐或雨棚，须把立柱与棚顶合建在同一个 mesh 内（总高 >= 2.3m、底部留空可站人），严禁把棚顶和立柱拆成独立节点。near/side 按参考物局部方向填写。明确“某物在某人背后”时必须写 {"kind":"behind","subject":"物件ID","target":"演员ID"}，按人物面向判断前后，不能按摄影机或房间的前后来代替。检查人物转身后，背后的物件仍在视线反方向。
 字段 beat 是一句给导演看的调度简报，risks 是最多三条待验证的疑问或冲突，style 为 RAIN/NEON/SUN 之一，仅决定氛围。默认空台（open），不要输出旧版 stage_shell、hero 或 props。
 字段 set_dressing 用简短一句中文概括适合本场室内或户外的 5 到 8 组氛围陈设（区分前景侧缘、中景桌面/地面、背景墙面或远景层次，不含人物与房间外壳），由美术组后续安全摆入空区；仅当用户做单品、几何练习或明确要求极简空台时留空串 ""。
-room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙，前侧敞开供摄影。室外或单品用 null。严禁再造套房。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
+room 仅室内需要，写 [宽,层高,深] 米，最大 [12,6,10]。中心在 [0,0,-0.75]，自动生成左、右、后墙、护墙板与地板，前侧敞开供摄影。room 非空时严禁再建任何“房间外壳/厅堂/cafe_room/shop”等 kind="mesh" 节点，也不得写入 requirements！室外或单品用 null。世界坐标 +X 向右、+Y 向上、+Z 朝观众。范围 X ±6.6，Z -6.4 到 4.8。物件不能隔空悬浮，留演员站位。
 nodes 是 1..22 个独立对象数组。每个节点格式 {"id":"短英文ID","name":"简短中文名","kind":"mesh","at":[x,底部y,z],"size":[宽,高,深],"yaw":0,"brief":"局部几何要求"}。at 是底面中心，yaw 绕 Y 轴的角度，零度正面朝 +Z。focus 填一个需突出的物件ID。演员必须独立建节点，绝不能画进物件网格。kind 仅可选：
 actor 另给 pose 为 STANDOFF、GLANCE、REACH、SPRINT、STOOP、SEATED 或 KNEEL。SEATED 自带座椅，只另建空椅子。人不需要 size。尺寸比喻不引入额外物件或人物，actor 总是完整演员，不能用来表示一只手。必须写 risks 数组，列出具体的拍摄难点，确无疑问可填 []。
-mesh 代表特色造型物件（每场最多 7 种，请充分用于家具、车辆、看板、门楼、特色器物）。brief 只写局部几何。位置、朝向与邻接由 nodes 调度，不能写进几何代码。相同立柱、椅子、灯笼或同类物件必须用 column 或通过 copyOf 填前一 mesh 的 ID 复用，切勿为同款建多个独立 mesh。
+mesh 代表核心主体与大件特征家具（Pass 1 严格控制在 2 到 5 种、硬上限 7 种！切勿把盆栽、水杯、台灯、画框、菜单牌、吊灯、零星箱桶等小件氛围陈设写成 Pass 1 的 mesh，它们一律留给 set_dressing 由 Pass 2 统一铺设；能用 table/shelf/column/panel/block 的简单几何也不要占用 mesh 名额）。brief 只写局部几何。位置、朝向与邻接由 nodes 调度，不能写进几何代码。相同立柱、椅子、灯笼或同类物件必须用 column 或通过 copyOf 填前一 mesh 的 ID 复用，切勿为同款建多个独立 mesh。
 block 矩形台基/石阶，column 圆柱，table 桌子，shelf 书架（可给 count 层数），panel 隔断，door 门，window 窗。基础体按 size 精确搭建。室内门窗必须另给 wall 为 back、left 或 right，程序按 at 投影到墙面并开洞，门窗不得重叠。门需要看出门扇和厚度时请给 open_deg（例如 25 到 55，形成微开或敞开门扇与把手）。靠墙摆放的桌柜/书架/吧台/床也可填 wall，自动贴齐墙面并朝向室内。物件可写 on 为另一支撑物 ID，自动贴合其顶面，at 的 X/Z 仍为世界坐标；写 near（目标ID）与 side（front/back/left/right）及可选 gap（米）可按真实包围盒贴靠摆位（如人和桌、并排道具）；演员站在凉棚/檐下时可写 under 填棚架ID。三面靠墙书架拆成三件，按房间尺寸分别沿墙排布。请为各主次物件分配协调的 tint（0..1 的 RGB），避免全场景单一灰白。
 relations 是可验证的关系数组，每条 {"kind":"visible","subject":"a","target":"b","via":"c"}，via 可选，引用节点 id。facing 表示 a 面向 b，visible 为 a 看见 b，hidden 为 a 看不见 b，peek 为 a 借 c 掩护偷看 b（必填 via，b 视线应朝别处），path 为 a 到 b 有通道，frame 为 a 和 b 同框，occlude 为镜头看去 a 遮住 b。visible/hidden 的 subject 也可填 camera。涉及对视、等门、躲藏或多人关系，务必给出关系和关键同框，先想好谁挡谁，不能让双方同时沿同一条视线单向穿墙。
 camera_preset 写 {"position":[0,1.7,6.5],"target":[0,1.2,-1],"focal":24}，按实际场景选 24/35/50/85。单品全景应完整入镜。lights 默认省略，用户明确要求布光才给 1..3 个 {"asset":"AMBER","position":[-3,4,3],"target":[0,1,0],"intensity":18000}，asset 选 AMBER、CYAN、SOFT，Y 2.5..5.5，X ±6，Z -6.5..4.5。
@@ -186,7 +186,9 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         }
         if (duplicate != null) invalid("${actor.name} 已自带座椅，请移除重叠的 ${duplicate.key}，将其引用改为 ${actor.key}，保留独立空椅")
     }
-    if (nodes.count { it.kind == "mesh" && it.copyOf == null } > 7) invalid("独立复杂模型超过七种，可将相同物件设为复用")
+    if (nodes.count { it.kind == "mesh" && it.copyOf == null } > 7) {
+        invalid("独立复杂模型超过七种：Pass 1 仅保留 2-6 种核心主体 mesh，切勿建房间外壳 mesh（如 cafe_room/shop，已由 room 自动生成），小件装饰（花草/杯碟/灯具/挂画/菜单牌）请移除并改写进 set_dressing，同类物件用 copyOf 或改用 table/shelf/panel，确保独立 mesh <= 7")
+    }
     val focus = plan.key("focus")?.let { keys[it] } ?: nodes.indexOfFirst { it.kind == "mesh" }.coerceAtLeast(0)
     val primary = if (nodes[focus].kind != "actor") focus else nodes.indexOfFirst { it.kind != "actor" }
     if (primary >= 0) nodes[primary] = nodes[primary].copy(role=BuildRole.HERO)
@@ -240,6 +242,29 @@ internal fun decodeDirectorGraph(plan: JSONObject, fallbackStyle: Style): Direct
         if (d.x*beyond.x + d.z*beyond.z > 0f) {
             nodes[a] = nodes[a].copy(at = second)
             nodes[b] = nodes[b].copy(at = first)
+        }
+    }
+    for (link in relations.filter { it.kind == "behind" }) {
+        val actorNode = nodes[link.target]
+        if (actorNode.pose in setOf(Asset.SEATED, Asset.GLANCE)) continue
+        val facingTarget = relations.firstOrNull { it.kind == "facing" && it.subject == link.target }?.target ?: continue
+        val actorPos = actorNode.at
+        val targetPos = nodes[facingTarget].at
+        val subjPos = nodes[link.subject].at
+        val gazeX = targetPos.x - actorPos.x
+        val gazeZ = targetPos.z - actorPos.z
+        val subX = subjPos.x - actorPos.x
+        val subZ = subjPos.z - actorPos.z
+        val gazeLen = kotlin.math.hypot(gazeX, gazeZ)
+        val subLen = kotlin.math.hypot(subX, subZ)
+        if (gazeLen > .15f && subLen > .15f) {
+            val cos = (gazeX * subX + gazeZ * subZ) / (gazeLen * subLen)
+            if (cos > .1f) {
+                invalid(
+                    "${nodes[link.subject].name}应位于${actorNode.name}背后，但当前${actorNode.name}面向${nodes[facingTarget].name}时${nodes[link.subject].name}也在前方同侧；" +
+                        "请把${actorNode.name}移到${nodes[link.subject].name}与${nodes[facingTarget].name}之间，或将${nodes[link.subject].name}移至${actorNode.name}面向的反侧墙面/方位"
+                )
+            }
         }
     }
     val camera = plan.optJSONObject("camera_preset") ?: JSONObject()
