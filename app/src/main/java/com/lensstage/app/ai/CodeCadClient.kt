@@ -166,6 +166,9 @@ $currentCode
                 if ("along(" in code) {
                     append(" 注意：along(n,p1,p2) 已按插值点放置子件，块内严禁再叠加 translate 高度；若沿长度布列间隔木板，须在下方用居中于中点的通长纵梁 box(w,h,全长) 承托全部板材（切勿把端点坐标当 box 中心）。")
                 }
+                if ("translate(" in code && "rod(" in code) {
+                    append(" 特别检查：rod([x1,y1,z1],[x2,y2,z2],r) 的两端点已是局部三维坐标，严禁外包重复的 translate(...) 导致双重平移悬空，请把 rod(...) 直接放在顶层或仅放相对坐标。")
+                }
                 if ("水平脱节" in detail) {
                     append(" 若悬空件是侧挂招牌/小饰件且不在立柱或主梁的 XZ 位置，直接移贴至立柱坐标或用横向 beam/rod 连回两侧立柱；无法连接时可直接删去多余小饰件。")
                 }
@@ -344,16 +347,16 @@ $code
     companion object {
         internal const val SCENE_PROP_PROMPT = """为片场搭建高辨识度白模道具。只输出可执行 DSL，无 Markdown。尺寸、支撑面、开口与可站立净空优先。用 8 到 18 个主要构件（全篇控制在 55 行以内）刻画清晰剪影与真实建筑/器物层次（重复件用 mirror/along/for，写完大轮廓与关键特征件即止，严禁堆叠 <0.05m 细碎装饰片或逐行递减重复块）：包含踢脚/底座、立面凹凸分格、台面出檐/倒角、把手/灯罩/窗槽/栏杆等特征细节，用 3 到 4 组明度对比清晰的 material(r,g,b)。多层柜台/展台等实心叠层结构直接用 stack(0.02) { ... } 或显式 translate(x, baseY+h/2, z) 分开各层高度，严禁把多个未平移的 box 全叠在 y=0 互相吞没；独立立柱底部贴地须 translate(x,h/2,z){cylinder(r,h)}。不要给道具额外加地面、人物或背景。
 结构与造型铁律（高辨识度、零悬空且更精炼）：
-- stack(0.02) { ... }：按书写顺序从下往上自动咬合 2cm 堆叠多层结构（底脚/底座写最前，顶面/座面写最后；四腿椅凳/桌架用 translate(x, baseY+h/2, z) 或 rod 建腿接座面，严禁倒置写进 stack），注意块内子件严禁写 Y 高度偏移 translate(x,y,z)；
+- stack(0.02) { ... }：按书写顺序从下往上自动咬合 2cm 堆叠多层实心结构（底脚/底座写最前，顶面/台面写最后）；注意块内子件严禁写 Y 高度偏移 translate(x,y,z)。椅凳/桌架严禁用 stack：先建 4 条腿 translate(±x, legH/2, ±z){cylinder(r,legH)}，再在腿顶放座面 translate(0, legH+seatT/2, 0){rounded_box(w,seatT,d,0.015)}，严禁把座面写进 stack 落在地面而腿朝上伸出；
 - mirror("x") { mirror("z") { ... } } 一次即可生成全部 4 个对称车轮，严禁对 +z 和 -z 重复写两遍产生 8 个重叠车轮；
 - grounded { ... }：将整组一起平移使最低点落到 y=0，不改变块内相对高度；块内 box/cylinder 仍须按中心 y=baseY+h/2 放置（如高 0.86 的柱放 y=0.43，勿放 y=0），否则整组上抬导致上方横梁悬空；
 - 车辆造型：必须区分底盘、下车身与收窄约 18% 的上部驾驶舱，加深色前后风挡与侧窗凹面、前后保险杠、车灯，四个 wheel 嵌于轮拱，严禁整块扁平挤出方砖；
 - 绿植/树木：盆栽直接单行调用 plant(potR,potH,plantH,leaves=10)（已自带完整陶盆与盆土，严禁再套花盆或放进 stack 叠双层花盆），户外树木优先用 tree(trunkR,trunkH,crownR,crownH,branches=5)（底缘均在 y=0），严禁用 3~5 个光滑大球堆成仙人掌或气球；
-- extrude([[x,y],...], 深度)：二维轮廓沿 Z 挤出整块剪影（车体侧面剪影、尖头船身、拱门、扶手沙发），**严禁逐行叠 30 个薄方片**；
+- extrude([[x,y],...], 深度)：二维轮廓沿 Z 挤出整块剪影（车体侧面剪影、尖头船身、拱门、扶手沙发），**严禁逐行叠 30 个薄方片**；同一模型内的船身/车身与座板/车轮须沿同一长轴对齐（默认船/车沿 Z 时，侧剪影 extrude 统一包 rotate(0,90,0)，横断面 extrude 则不旋转，严禁同一模型混用旋转与未旋转两套 extrude 形成十字交叉）；
 - along(count, [x1,y1,z1], [x2,y2,z2]) { ... } 与 beam(p1, p2, w, d)：3 行批量布列栈道木板、栏杆立柱、棚架梁柱；注意 along 已将子件移到路径点，块内严禁再叠加 Y 高度偏移 translate(0,y,0)；沿长度布列间隔木板时须在下方加居中于中点 z=0 的通长纵梁 box(w,h,全长) 承托全部板材（切勿把端点当 box 中心）或让板深 >= 步距；
 - 植物枝叶、灯头、车镜、扶手等附属件须用 rod(主体内部点, 末端点, r) 或与主体坐标重叠 >= 0.02m 咬合；挂墙板/洞洞板上的挂钩与工具须从背板内部 z=0 伸出或在 Z 轴与背板重叠 >= 0.02m；严禁用球体或圆片模拟烟雾、蒸汽、水花、光晕或飘浮微粒（如“冒热气/蒸汽”只建模蒸笼、锅盖与器物实体）。
 语法铁律（错一条即失败）：所有 translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁写成 box(...) translate(...)；box(w,h,d)、rounded_box(w,h,d,r=0.02)、cylinder(r,h,24)、frustum(rb,rt,h,segs=20)、sphere(r,12)、disc(r,厚度,axis="x"|"y"|"z")、ring(R,r,axis="x"|"y"|"z") 均以中心为原点，底面位于 baseY 须外包 translate(x, baseY + h/2, z) { ... }；相邻件间距 <= 0.04m（建议重叠 >= 0.02m）。
-完整原语：wedge(w,h,d)、dome(r,h,segs=16,thickness=0.015)、gable_roof(w,h,d,overhang)、plant(potR,potH,plantH,leaves=10) 与 tree(trunkR,trunkH,crownR,crownH,branches=5) 底缘在局部 y=0；wheel(r,width,rim=0.22,spokes=8,axis="x"|"z") 落地中心放 y=r；lathe([[r,y],...],segs=16,open=true,thickness=0.008) 做杯瓶伞盆；arc_tube([x,y,z],r,startDeg,endDeg,tubeR,axis="z") 做弯管；rod(p1,p2,r) 与 taper_rod(p1,p2,rb,rt) 连接两点；arch(span,h,d,thick)、lantern(r,h)。可用 let h=1.0; for(i in 0..<4){...}; mirror("x",cx){...}; mirror("z",cz){...}。不要定义函数，仅明确需要连接时使用 part/join。
+完整原语：wedge(w,h,d)、dome(r,h,segs=16,thickness=0.015)、gable_roof(w,h,d,overhang)、plant(potR,potH,plantH,leaves=10) 与 tree(trunkR,trunkH,crownR,crownH,branches=5) 底缘在局部 y=0；wheel(r,width,rim=0.22,spokes=8,axis="x"|"z") 落地中心放 y=r；lathe([[r,y],...],segs=16,open=true,thickness=0.008) 做杯瓶伞盆；arc_tube([x,y,z],r,startDeg,endDeg,tubeR,axis="z") 做弯管；rod(p1,p2,r) 与 taper_rod(p1,p2,rb,rt) 的两端点已是局部三维坐标（直接放顶层，严禁外包重复 translate(x,y,z) 导致双重平移悬空）；arch(span,h,d,thick)、lantern(r,h)。可用 let h=1.0; for(i in 0..<4){...}; mirror("x"){...} / mirror("z"){...}（默认以 0 为对称面把 +x 镜像到 -x；严禁写 mirror("x",1.72){translate(1.72,...)} 导致原地重叠漏掉另一侧柱子）。不要定义函数，仅明确需要连接时使用 part/join。
 范式一（stack 自动咬合）：
 stack(0.02){ material(0.45,0.34,0.24){ box(0.86,0.12,0.86) }; material(0.62,0.48,0.34){ rounded_box(0.78,0.80,0.78,0.02) }; material(0.84,0.78,0.70){ rounded_box(0.90,0.06,0.90,0.015) } }
 范式二（深 Z > 宽 X 时的 extrude 整车 + wheel；若目标宽 X > 深 Z，则去掉 rotate(0,90,0) 并改 wheel axis="z"，保证车轮与车身沿同一长轴咬合）：
@@ -361,7 +364,7 @@ material(0.18,0.18,0.20){ mirror("x"){ mirror("z"){ translate(0.78,0.32,1.25){ w
 material(0.72,0.74,0.76){ rotate(0,90,0){ extrude([[-1.9,0.22],[-1.8,0.68],[-0.8,0.74],[-0.2,1.25],[0.9,1.25],[1.5,0.74],[1.9,0.62],[1.9,0.22]],1.56) } }"""
 
         internal const val DRESSING_PROP_PROMPT = """为片场环境陈设搭建轻量高辨识度白模。只输出可执行 DSL，无 Markdown。控制为 18 到 42 行，用 2 组左右明度对比清晰的 material(r,g,b) 与简洁轮廓一眼认出物体；不要额外加地面、墙体或人物，不需要 part/join。
-语法铁律：translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁后置！严禁把 material(...) 赋给 let 变量！多层立式造型优先用 stack(0.02) { ... } 按从下往上顺序堆叠（底脚写最前、顶盖写最后；四腿椅凳用 translate(x, baseY+h/2, z) 或 rod 建腿接座面，勿倒置写进 stack；块内子件严禁写 Y 偏移 translate(x,y,z)）或 grounded { ... }（块内仍以中心为原点放 y=baseY+h/2）；独立摆件中 box/rounded_box/cylinder/frustum 以中心为原点，底面在 baseY 须外包 translate(x, baseY + h/2, z) { ... }；盆栽直接单行调用 plant(potR,potH,plantH,leaves=10)（已自带陶盆，严禁外再套花盆或放进 stack），户外树木用 tree(trunkR,trunkH,crownR,crownH,branches=5)，严禁用多个球体堆出绿植或仙人掌；植物枝叶、灯罩、画框内衬须用 rod(底座内部点, 末端点, 半径) 或坐标重叠 >= 0.02m 咬合；严禁用球体/圆片模拟烟雾、蒸汽、水花、光晕或飘浮微粒（如“冒热气”只建蒸笼与锅盖实体）。
+语法铁律：translate/rotate/mirror/material 必须用 { ... } 外层包住几何体，严禁后置！严禁把 material(...) 赋给 let 变量！多层立式造型优先用 stack(0.02) { ... } 按从下往上顺序堆叠（底脚写最前、顶盖写最后；块内子件严禁写 Y 偏移 translate(x,y,z)）或 grounded { ... }（块内仍以中心为原点放 y=baseY+h/2）；椅凳/桌架严禁用 stack（先放 4 条腿再在腿顶放座面）；rod(p1,p2,r) 端点已是局部坐标，严禁外包重复 translate 造成双重偏移；独立摆件中 box/rounded_box/cylinder/frustum 以中心为原点，底面在 baseY 须外包 translate(x, baseY + h/2, z) { ... }；盆栽直接单行调用 plant(potR,potH,plantH,leaves=10)（已自带陶盆，严禁外再套花盆或放进 stack），户外树木用 tree(trunkR,trunkH,crownR,crownH,branches=5)，严禁用多个球体堆出绿植或仙人掌；植物枝叶、灯罩、画框内衬须用 rod(底座内部点, 末端点, 半径) 或坐标重叠 >= 0.02m 咬合；严禁用球体/圆片模拟烟雾、蒸汽、水花、光晕或飘浮微粒（如“冒热气”只建蒸笼与锅盖实体）。
 范式一（带花盆与弧叶绿植）：plant(0.18, 0.28, 0.82, 10)
 范式二（stack 多层摆件）：stack(0.02){ material(0.42,0.32,0.22){ rounded_box(0.50,0.64,0.42,0.015) }; material(0.84,0.78,0.70){ rounded_box(0.56,0.06,0.48,0.012) } }
 可用原语：box(w,h,d)、rounded_box(w,h,d,r)、cylinder(r,h,18)、frustum(rb,rt,h,segs=16)、sphere(r,12)、disc(r,h,axis="z"|"y")、ring(R,r,axis="z"|"y")、wheel(r,w,axis="z"|"x")、dome(r,h,segs=14,thickness=0.012)、lathe([[r,y],...],14,open=true,thickness=0.008)、extrude([[x,y],...],d)、wedge(w,h,d)、arc_tube([x,y,z],r,a,b,tubeR,axis="z")、rod(p1,p2,r)、taper_rod(p1,p2,rb,rt)、along(n,p1,p2){...}、lantern(r,h)、gable_roof(w,h,d,overhang)、plant(potR,potH,plantH,leaves=10)、tree(trunkR,trunkH,crownR,crownH,branches=5)（wedge/dome/gable_roof/plant/tree 底缘均在 y=0）。"""

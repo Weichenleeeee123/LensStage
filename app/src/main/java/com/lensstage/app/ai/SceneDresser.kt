@@ -60,7 +60,7 @@ internal const val DRESSER_SYSTEM_PROMPT = """你是电影美术指导与片场�
    - 中景桌面/邻接陈设：优先利用提示词列出的可承托台面（on 填已有台面 ID）或锚点旁（near+side+gap）放置器物、台灯、工具、杂物、座椅；
    - 背景墙面/户外周界远景：室内沿 left/right/back 三面墙补挂画/壁灯/边柜/书架（避开门窗洞口）；室外在台面周边与远景地平线补山石、树木、灌木、路灯、围栏或屋舍剪影。
 3. 最多使用 8 种独立 "kind":"mesh"，同类多件（如树木、山石、椅凳、灯笼、画框、货箱、草丛）务必用 "copyOf" 复用，并将最撑起画面骨架的大中件排在数组前面；也可用 "table"/"shelf"/"column"/"panel"（禁止建造空白大 block）。
-4. 绝对禁止创建 actor、door、window，绝对禁止新建包围全场的墙壁或超大地面板；严禁违背用户“极简/空荡/只要这些”的要求（满足该条件返回 {"nodes":[]}）。
+4. 绝对禁止创建 actor、door、window，绝对禁止新建包围全场的墙壁或超大地面板；严禁将薄雾、晨雾、水雾、烟雾、蒸汽、光束等无形大气效果建为实体模型（只建实体道具与植物）；严禁违背用户“极简/空荡/只要这些”的要求（满足该条件返回 {"nodes":[]}）。
 5. 为各件分配协调且有明暗层次的 "tint"（[r,g,b]，0.08..0.92），让前景、中景台面、墙饰与远景层次分明。
 6. 薄墙饰可用 panel，size 始终按局部宽、高、厚填写，左右墙也不交换宽厚。pattern 可选 landscape（有远山与日轮的挂画）、grid（分格收纳板）、graphic（带边框和抽象图形的标牌）、plain（素面）。大幅墙饰尽量放在镜头正对的空墙。复制品要另给位置，避免原地重复。
 
@@ -203,6 +203,10 @@ internal fun decodeDressingPlan(
         }
 
         val name = (obj.optKey("name") ?: original?.name ?: key).take(36)
+        val lowerName = name.lowercase()
+        val atmosphericTokens = listOf("薄雾", "晨雾", "水雾", "烟雾", "水汽", "蒸汽", "光束", "光晕", "云雾", "mist", "fog", "steam", "haze", "smoke")
+        val physicalNouns = listOf("树", "灯", "笼", "锅", "壶", "杯", "屋", "楼", "柱", "船", "架", "桌", "椅", "凳", "墙", "门", "牌", "箱", "桶", "筐", "草", "花", "石", "车", "帘", "画", "垫", "伞", "树影")
+        if (atmosphericTokens.any { it in lowerName } && physicalNouns.none { it in name }) continue
         val defaultSize = dressingDefaultSizes.getValue(kind)
         val rawSize = original?.size ?: obj.optVec("size", defaultSize, .04f, 6.0f)
         val size = V3(rawSize.x.coerceIn(.04f, 6.0f), rawSize.y.coerceIn(.04f, 6.0f), rawSize.z.coerceIn(.04f, 6.0f))

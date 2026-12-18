@@ -452,5 +452,12 @@ class SceneDresserTest {
             {"id":"left_rack","name":"钥匙格柜","kind":"shelf","wall":"left","size":[0.42,1.1,1.55],"at":[-4.7,1.5,-1.0]}
         ]}""", emptySet())
         assertEquals(V3(1.55f, 1.1f, .42f), wallShelfPlan.single().size)
+
+        val mistFilterPlan = decodeDressingPlan("""{"nodes":[
+            {"id":"river_mist","name":"河面薄雾","kind":"mesh","at":[0,0,-4],"size":[4.2,1.0,0.08]},
+            {"id":"mist_trees","name":"晨雾树影","kind":"mesh","at":[-4,0,-5],"size":[1.2,3.0,1.2]},
+            {"id":"steam_basket","name":"冒热气蒸笼","kind":"mesh","at":[0,0.8,0],"size":[0.4,0.3,0.4]}
+        ]}""", emptySet())
+        assertEquals(listOf("mist_trees", "steam_basket"), mistFilterPlan.map { it.key })
     }
 }

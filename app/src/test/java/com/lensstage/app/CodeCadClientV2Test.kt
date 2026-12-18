@@ -501,5 +501,41 @@ class CodeCadClientV2Test {
         assertEquals("截断主干恢复", res.source)
         assertTrue(retrySnippet, "已整篇丢弃" in retrySnippet)
         assertTrue(res.model.parts.size >= 4)
+
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("镜"))
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("严禁外包重复 translate"))
+        assertTrue(CodeCadClient.SCENE_PROP_PROMPT.contains("严禁用 stack"))
+
+        var rodCalls = 0
+        var rodRepairPrompt = ""
+        val brokenRodChair = """
+            material(0.4,0.3,0.2){
+              mirror("x"){ mirror("z"){ translate(0.19,0.22,0.19){ cylinder(0.02,0.44,12) } } }
+              translate(0,0.44,0){ box(0.44,0.04,0.44) }
+              translate(0,0.20,0.19){ rod([-0.19,0.20,0.19],[0.19,0.20,0.19],0.014) }
+            }
+        """.trimIndent()
+        val fixedRodChair = """
+            material(0.4,0.3,0.2){
+              mirror("x"){ mirror("z"){ translate(0.19,0.22,0.19){ cylinder(0.02,0.44,12) } } }
+              translate(0,0.44,0){ box(0.44,0.04,0.44) }
+              rod([-0.19,0.20,0.19],[0.19,0.20,0.19],0.014)
+            }
+        """.trimIndent()
+        val rodClient = CodeCadClient(object : AiTransport by ArkTransport {
+            override suspend fun post(settings: AiSettings, route: String, body: JSONObject): JSONObject {
+                rodCalls++
+                val content = if (rodCalls == 1) brokenRodChair else {
+                    rodRepairPrompt = body.getJSONArray("messages").getJSONObject(3).getString("content")
+                    fixedRodChair
+                }
+                return JSONObject().put("choices", JSONArray().put(
+                    JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", content))
+                ))
+            }
+        })
+        rodClient.generate(AiSettings(llmKey = "sk-test", vision = "deepseek-flash"), "木椅", requireGenerated = true, sceneProp = true)
+        assertEquals(2, rodCalls)
+        assertTrue(rodRepairPrompt, "双重平移悬空" in rodRepairPrompt)
     }
 }
